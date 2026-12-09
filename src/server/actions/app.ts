@@ -1,0 +1,66 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { AuthError } from "next-auth";
+import { and, eq, isNull } from "drizzle-orm";
+import { signIn, signOut } from "@/auth";
+import { db, schema } from "@/db";
+import { LOCALE_COOKIE, type Locale } from "@/i18n/shared";
+import { cleanCard, layoutSchema, type DashCard } from "@/lib/dash";
+import { can } from "@/lib/rbac";
+import { getCurrentUser } from "@/server/session";
+
+export type LoginState = { error?: boolean };
+
+export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
+  try {
+    await signIn("credentials", {
+      email: String(formData.get("email") ?? ""),
+      password: String(formData.get("password") ?? ""),
+      redirectTo: "/",
+    });
+    return {};
+  } catch (e) {
+    if (e instanceof AuthError) return { error: true };
+    throw e; // the redirect on success is thrown too
+  }
+}
+
+export async function logoutAction() {
+  await signOut({ redirectTo: "/login" });
+}
+
+export async function setLocaleAction(locale: Locale) {
+  (await cookies()).set(LOCALE_COOKIE, locale === "en" ? "en" : "id", {
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
+    sameSite: "lax",
+  });
+  revalidatePath("/", "layout");
+}
+
+export async function markNotificationsReadAction() {
+  const user = await getCurrentUser();
+  if (!user) return;
+  await db
+    .update(schema.notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(schema.notifications.userId, user.id), isNull(schema.notifications.readAt)));
+  revalidatePath("/", "layout");
+}
+
+/** Saves the user's own dashboard cards; null goes back to the default layout. */
+export async function saveDashLayoutAction(cards: DashCard[] | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  const user = await getCurrentUser();
+  if (!user || !can(user.role.permissions, "dash", "V")) return { ok: false, error: "common.forbidden" };
+  let layout: DashCard[] | null = null;
+  if (cards !== null) {
+    const parsed = layoutSchema.safeParse(cards);
+    if (!parsed.success) return { ok: false, error: "dash.errLayout" };
+    layout = parsed.data.map(cleanCard);
+  }
+  await db.update(schema.users).set({ dashLayout: layout }).where(eq(schema.users.id, user.id));
+  revalidatePath("/dashboard");
+  return { ok: true };
+}

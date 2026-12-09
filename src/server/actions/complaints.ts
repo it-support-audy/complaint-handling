@@ -1,0 +1,575 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { and, desc, eq, ilike, inArray, isNull, ne, or } from "drizzle-orm";
+import { z } from "zod";
+import { db, schema } from "@/db";
+import {
+  CATEGORIES,
+  CLASSIFICATIONS,
+  PAYMENT_METHODS,
+  PRIORITIES,
+  ROOT_CAUSE_CATEGORIES,
+  SEVERITIES,
+  SOLUTION_TYPES,
+  SOURCES,
+  STAGE_CLOSED,
+  STAGE_SOLUTION_SENT,
+  handlingScore,
+  type Severity, awayReason } from "@/lib/domain";
+import { can, type Action } from "@/lib/rbac";
+import { docToText, sanitizeDoc } from "@/lib/rich";
+import { linkAttachments } from "@/server/attachments";
+import { autoJoinUserIds, createComplaintRecord } from "@/server/complaint-service";
+import { branchesForUser } from "@/server/queries";
+import { getCurrentUser, withVisibility, type CurrentUser } from "@/server/session";
+
+const { postBoosts, complaints, complaintMembers, complaintPosts, stageLog, completions, notifications, patients, branches, users, roles, taxonomyNodes, taxonomyUnits, auditLog } =
+  schema;
+
+export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
+
+const uuid = z.string().uuid();
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+async function userWith(mod: "log" | "case", action: Action): Promise<CurrentUser | null> {
+  const user = await getCurrentUser();
+  return user && can(user.role.permissions, mod, action) ? user : null;
+}
+
+/** The complaint with this code, if the user may see it. */
+async function visibleCase(user: CurrentUser, code: string) {
+  const [row] = await db
+    .select()
+    .from(complaints)
+    .where(withVisibility(user, "case", eq(complaints.code, String(code ?? "").slice(0, 20))));
+  return row ?? null;
+}
+
+async function systemPost(complaintId: string, authorId: string, key: string, arg: string | number = "") {
+  await db.insert(complaintPosts).values({ complaintId, authorId, kind: "system", body: `${key}:${arg}` });
+}
+
+function touch(code: string | null) {
+  revalidatePath("/", "layout");
+  if (code) revalidatePath(`/complaints/${code}`);
+}
+
+/* ---------------- log a complaint ---------------- */
+
+export async function searchPatientsAction(q: string) {
+  const user = await userWith("log", "C");
+  const needle = String(q ?? "").trim().slice(0, 60);
+  if (!user || needle.length < 2) return [];
+  const like = `%${needle.replace(/[%_\\]/g, "\\$&")}%`;
+  return db
+    .select({ id: patients.id, name: patients.name, phone: patients.phone, mrNumber: patients.mrNumber })
+    .from(patients)
+    .where(or(ilike(patients.name, like), ilike(patients.phone, like), ilike(patients.mrNumber, like)))
+    .orderBy(patients.name)
+    .limit(8);
+}
+
+/** Open cases of a patient, to warn about duplicates. Only the code and branch are exposed. */
+export async function patientOpenCasesAction(patientId: string) {
+  const user = await userWith("log", "C");
+  if (!user || !uuid.safeParse(patientId).success) return [];
+  const [rows, allowed] = await Promise.all([
+    db
+      .select({ code: complaints.code, branchId: complaints.branchId, branchName: branches.name, createdAt: complaints.createdAt })
+      .from(complaints)
+      .innerJoin(branches, eq(branches.id, complaints.branchId))
+      .where(and(eq(complaints.patientId, patientId), eq(complaints.status, "open")))
+      .orderBy(desc(complaints.createdAt))
+      .limit(5),
+    branchesForUser(user, true),
+  ]);
+  return rows.map((r) => ({ code: r.code, branchName: r.branchName, createdAt: r.createdAt, canMerge: allowed.some((b) => b.id === r.branchId) }));
+}
+
+const mergeSchema = z.object({
+  code: z.string().max(20),
+  patientId: uuid,
+  source: z.enum(SOURCES),
+  summary: z.string().trim().min(3).max(200),
+  chronology: z.unknown(),
+});
+
+/** "Add to that case": the new report becomes a post in the patient's open case instead of a second case. */
+export async function mergeIntoCaseAction(input: z.input<typeof mergeSchema>): Promise<Result<{ code: string; canOpen: boolean }>> {
+  const user = await userWith("log", "C");
+  if (!user) return fail("common.forbidden");
+  const parsed = mergeSchema.safeParse(input);
+  if (!parsed.success) return fail("log.errMerge");
+  const v = parsed.data;
+  const [c] = await db
+    .select()
+    .from(complaints)
+    .where(and(eq(complaints.code, v.code), eq(complaints.patientId, v.patientId), eq(complaints.status, "open")));
+  const allowed = await branchesForUser(user, true);
+  if (!c || !allowed.some((b) => b.id === c.branchId)) return fail("common.forbidden");
+
+  const text = docToText(sanitizeDoc(v.chronology)).trim();
+  await db.transaction(async (tx) => {
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `merged:${v.source}` });
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, body: text ? `${v.summary}\n\n${text}` : v.summary });
+    await tx
+      .insert(complaintMembers)
+      .values({ complaintId: c.id, userId: user.id, addedById: user.id })
+      .onConflictDoUpdate({ target: [complaintMembers.complaintId, complaintMembers.userId], set: { pending: false } });
+    await tx.update(complaints).set({ updatedAt: new Date() }).where(eq(complaints.id, c.id));
+    const others = await tx
+      .select({ userId: complaintMembers.userId })
+      .from(complaintMembers)
+      .where(and(eq(complaintMembers.complaintId, c.id), eq(complaintMembers.pending, false), ne(complaintMembers.userId, user.id)));
+    if (others.length) {
+      await tx.insert(notifications).values(others.map((m) => ({ userId: m.userId, complaintId: c.id, kind: "merged" as const, actorId: user.id })));
+    }
+  });
+  touch(c.code);
+  return { ok: true, code: c.code!, canOpen: can(user.role.permissions, "case", "V") };
+}
+
+export async function autoMembersAction(branchId: string) {
+  const user = await userWith("log", "C");
+  if (!user || !uuid.safeParse(branchId).success) return [];
+  const ids = await autoJoinUserIds(branchId);
+  if (!ids.length) return [];
+  const rows = await db.select({ id: users.id, name: users.name, team: users.team, leaveUntil: users.leaveUntil }).from(users).where(inArray(users.id, ids)).orderBy(users.name);
+  return rows.map((r) => ({ id: r.id, name: r.name, away: awayReason(r) }));
+}
+
+const newComplaintSchema = z.object({
+  source: z.enum(SOURCES),
+  category: z.enum(CATEGORIES),
+  severity: z.enum(SEVERITIES),
+  priority: z.enum(PRIORITIES),
+  summary: z.string().trim().min(3).max(200),
+  chronology: z.unknown(),
+  branchId: uuid,
+  treatmentDate: z.union([dateStr, z.literal("")]),
+  patient: z.union([
+    z.object({ mode: z.literal("existing"), id: uuid, mrNumber: z.string().trim().max(40).optional() }),
+    z.object({
+      mode: z.literal("new"),
+      name: z.string().trim().min(2).max(120),
+      phone: z.string().trim().max(40),
+      mrNumber: z.string().trim().max(40),
+    }),
+  ]),
+  extraMemberIds: z.array(uuid).max(30),
+  attachmentIds: z.array(uuid).max(5).optional().default([]),
+  /** "Call back today before 17:00" was promised to the patient. */
+  callback: z.boolean().optional().default(false),
+});
+
+/** Today 17:00 in Jakarta. */
+function callbackDeadline(now = new Date()) {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(now);
+  return new Date(`${day}T17:00:00+07:00`);
+}
+
+export async function createComplaintAction(input: z.input<typeof newComplaintSchema>): Promise<Result<{ code: string; canOpen: boolean }>> {
+  const user = await userWith("log", "C");
+  if (!user) return fail("common.forbidden");
+  const parsed = newComplaintSchema.safeParse(input);
+  if (!parsed.success) return fail("log.errRequired");
+  const v = parsed.data;
+
+  const allowed = await branchesForUser(user, true);
+  if (!allowed.some((b) => b.id === v.branchId)) return fail("common.forbidden");
+  if (v.patient.mode === "existing") {
+    const [p] = await db.select({ id: patients.id, mrNumber: patients.mrNumber }).from(patients).where(eq(patients.id, v.patient.id));
+    if (!p) return fail("log.errRequired");
+    // The MR number is typed in by hand (from CIS), also for a patient who registered after their first complaint.
+    const mr = v.patient.mrNumber;
+    if (mr && mr !== p.mrNumber) await db.update(patients).set({ mrNumber: mr }).where(eq(patients.id, p.id));
+  }
+  const extra = v.extraMemberIds.length
+    ? await db.select({ id: users.id }).from(users).where(and(inArray(users.id, v.extraMemberIds), eq(users.active, true)))
+    : [];
+  const extraIds = v.extraMemberIds.filter((id) => extra.some((u) => u.id === id));
+
+  const doc = sanitizeDoc(v.chronology);
+  const { id, code } = await createComplaintRecord({
+    source: v.source,
+    category: v.category,
+    severity: v.severity,
+    priority: v.priority,
+    summary: v.summary,
+    chronology: doc,
+    chronologyText: docToText(doc),
+    branchId: v.branchId,
+    treatmentDate: v.treatmentDate || null,
+    patient:
+      v.patient.mode === "existing"
+        ? { id: v.patient.id }
+        : { name: v.patient.name, phone: v.patient.phone || null, mrNumber: v.patient.mrNumber || null },
+    extraMemberIds: extraIds,
+    createdById: user.id,
+  });
+  await linkAttachments(db, user.id, v.attachmentIds, { complaintId: id });
+  if (v.callback) await db.update(complaints).set({ callbackDueAt: callbackDeadline() }).where(eq(complaints.id, id));
+  touch(code);
+  return { ok: true, code, canOpen: can(user.role.permissions, "case", "V") };
+}
+
+/* ---------------- conversation ---------------- */
+
+const postSchema = z.object({
+  code: z.string(),
+  body: z.string().trim().max(5000),
+  replyToId: uuid.nullable().optional(),
+  tag: z.enum(["chronology", "solution"]).nullable().optional(),
+  /** Progress update sent along with the post: forward only, up to "solution sent". */
+  progress: z.object({ stage: z.number().int().min(1).max(STAGE_SOLUTION_SENT), contactedById: uuid }).nullable().optional(),
+  attachmentIds: z.array(uuid).max(5).optional().default([]),
+});
+
+/** People who actually are in the case (a call out that was not answered yet does not count). */
+async function joinedMembers(complaintId: string) {
+  return db
+    .select({ id: users.id, name: users.name, team: users.team })
+    .from(complaintMembers)
+    .innerJoin(users, eq(users.id, complaintMembers.userId))
+    .where(and(eq(complaintMembers.complaintId, complaintId), eq(complaintMembers.pending, false)));
+}
+
+export async function addPostAction(input: z.input<typeof postSchema>): Promise<Result> {
+  const user = await userWith("case", "V");
+  const parsed = postSchema.safeParse(input);
+  if (!user) return fail("common.forbidden");
+  if (!parsed.success) return fail("common.failed");
+  const v = parsed.data;
+  if (!v.body && !v.progress && !v.attachmentIds.length) return fail("common.failed");
+  const c = await visibleCase(user, v.code);
+  if (!c || c.status !== "open") return fail("common.forbidden");
+
+  const members = await joinedMembers(c.id);
+  const contact = v.progress ? members.find((m) => m.id === v.progress!.contactedById && m.team !== "management") : null;
+  if (v.progress) {
+    // Only the Patrel team moves a case forward, and it records who contacted the patient.
+    if (user.team !== "patrel" || !can(user.role.permissions, "case", "E")) return fail("case.progLock");
+    if (v.progress.stage <= c.stage || !contact) return fail("case.errProgress");
+  }
+  if (v.replyToId) {
+    const [parent] = await db.select({ id: complaintPosts.id }).from(complaintPosts).where(and(eq(complaintPosts.id, v.replyToId), eq(complaintPosts.complaintId, c.id)));
+    if (!parent) return fail("common.failed");
+  }
+
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    if (v.progress && contact) {
+      const stage = v.progress.stage;
+      await tx
+        .update(complaints)
+        .set({ stage, solutionSentAt: stage >= STAGE_SOLUTION_SENT ? (c.solutionSentAt ?? now) : c.solutionSentAt })
+        .where(eq(complaints.id, c.id));
+      await tx.insert(stageLog).values({ complaintId: c.id, stage, byUserId: user.id, contactedById: contact.id, createdAt: now });
+      await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `progress:${stage}|${contact.team}|${contact.name}`, createdAt: now });
+    }
+    if (v.body || v.attachmentIds.length) {
+      const [post] = await tx
+        .insert(complaintPosts)
+        .values({ complaintId: c.id, authorId: user.id, body: v.body, replyToId: v.replyToId ?? null, tag: v.tag ?? null, createdAt: new Date(now.getTime() + 1) })
+        .returning({ id: complaintPosts.id });
+      await linkAttachments(tx, user.id, v.attachmentIds, { complaintId: c.id, postId: post.id });
+    }
+    await tx.update(complaints).set({ updatedAt: now }).where(eq(complaints.id, c.id));
+    const mentioned = members.filter((m) => m.id !== user.id && v.body.includes(`@${m.name}`));
+    if (mentioned.length) {
+      await tx.insert(notifications).values(mentioned.map((m) => ({ userId: m.id, complaintId: c.id, kind: "mention" as const, actorId: user.id })));
+    }
+  });
+  touch(c.code);
+  return { ok: true };
+}
+
+/** "+1" on a post; pressing again takes it back. */
+export async function toggleBoostAction(postId: string): Promise<Result> {
+  const user = await userWith("case", "V");
+  if (!user || !uuid.safeParse(postId).success) return fail("common.forbidden");
+  const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
+  if (!post || post.kind !== "post") return fail("common.failed");
+  const [c] = await db.select().from(complaints).where(withVisibility(user, "case", eq(complaints.id, post.complaintId)));
+  if (!c) return fail("common.forbidden");
+  const removed = await db
+    .delete(postBoosts)
+    .where(and(eq(postBoosts.postId, postId), eq(postBoosts.userId, user.id)))
+    .returning({ postId: postBoosts.postId });
+  if (!removed.length) await db.insert(postBoosts).values({ postId, userId: user.id }).onConflictDoNothing();
+  touch(c.code);
+  return { ok: true };
+}
+
+export async function setPostTagAction(postId: string, tag: "chronology" | "solution" | null): Promise<Result> {
+  const user = await userWith("case", "E");
+  if (!user || !uuid.safeParse(postId).success || ![null, "chronology", "solution"].includes(tag)) return fail("common.forbidden");
+  const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
+  if (!post || post.kind !== "post") return fail("common.failed");
+  const [c] = await db.select().from(complaints).where(withVisibility(user, "case", eq(complaints.id, post.complaintId)));
+  if (!c || c.status !== "open") return fail("common.forbidden");
+  await db.update(complaintPosts).set({ tag }).where(eq(complaintPosts.id, postId));
+  touch(c.code);
+  return { ok: true };
+}
+
+/* ---------------- members, call out, handover ---------------- */
+
+async function activeUser(id: string) {
+  if (!uuid.safeParse(id).success) return null;
+  const [u] = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.id, id), eq(users.active, true)));
+  return u ?? null;
+}
+
+/**
+ * Call out: asks people to join a case, with a message. They show up as "called out" and
+ * become members once they press "Join case".
+ */
+export async function callOutAction(code: string, userIds: string[], note: string): Promise<Result<{ names: string[] }>> {
+  const user = await userWith("case", "E");
+  const ids = z.array(uuid).min(1).max(20).safeParse(userIds);
+  if (!user || !ids.success) return fail("common.forbidden");
+  const c = await visibleCase(user, code);
+  if (!c || c.status !== "open") return fail("common.forbidden");
+  const text = String(note ?? "").trim().slice(0, 1000) || null;
+  const targets = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(inArray(users.id, ids.data), eq(users.active, true), ne(users.id, user.id)));
+  const names: string[] = [];
+  await db.transaction(async (tx) => {
+    for (const target of targets) {
+      const added = await tx
+        .insert(complaintMembers)
+        .values({ complaintId: c.id, userId: target.id, addedById: user.id, pending: true, calledOut: true, note: text })
+        .onConflictDoNothing()
+        .returning({ userId: complaintMembers.userId });
+      if (!added.length) continue;
+      names.push(target.name);
+      await tx.insert(notifications).values({ userId: target.id, complaintId: c.id, kind: "callout", actorId: user.id, note: text });
+      await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `called:${target.name}` });
+    }
+  });
+  touch(c.code);
+  return { ok: true, names };
+}
+
+/** The person who was called out accepts and becomes a member of the case. */
+export async function joinCaseAction(code: string): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user) return fail("common.forbidden");
+  const [c] = await db.select().from(complaints).where(eq(complaints.code, String(code ?? "").slice(0, 20)));
+  if (!c || c.status !== "open") return fail("common.forbidden");
+  const joined = await db
+    .update(complaintMembers)
+    .set({ pending: false })
+    .where(and(eq(complaintMembers.complaintId, c.id), eq(complaintMembers.userId, user.id), eq(complaintMembers.pending, true)))
+    .returning({ userId: complaintMembers.userId });
+  if (!joined.length) return fail("common.forbidden");
+  await systemPost(c.id, user.id, "joined", user.name);
+  await db
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(notifications.userId, user.id), eq(notifications.complaintId, c.id), eq(notifications.kind, "callout"), isNull(notifications.readAt)));
+  touch(c.code);
+  return { ok: true };
+}
+
+export async function removeMemberAction(code: string, userId: string): Promise<Result> {
+  const user = await userWith("case", "E");
+  if (!user || !uuid.safeParse(userId).success) return fail("common.forbidden");
+  const c = await visibleCase(user, code);
+  if (!c || c.status !== "open" || c.ownerId === userId) return fail("common.forbidden");
+  const [target] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
+  const removed = await db
+    .delete(complaintMembers)
+    .where(and(eq(complaintMembers.complaintId, c.id), eq(complaintMembers.userId, userId)))
+    .returning({ userId: complaintMembers.userId, pending: complaintMembers.pending });
+  if (removed.length && target) {
+    if (removed[0].pending) {
+      await db.delete(notifications).where(and(eq(notifications.userId, userId), eq(notifications.complaintId, c.id), eq(notifications.kind, "callout"), isNull(notifications.readAt)));
+    } else {
+      await systemPost(c.id, user.id, "left", target.name);
+    }
+  }
+  touch(c.code);
+  return { ok: true };
+}
+
+export async function handoverAction(code: string, userId: string, note: string): Promise<Result> {
+  const user = await userWith("case", "E");
+  if (!user) return fail("common.forbidden");
+  const c = await visibleCase(user, code);
+  const target = await activeUser(userId);
+  if (!c || c.status !== "open" || !target) return fail("common.forbidden");
+  const text = String(note ?? "").trim().slice(0, 1000);
+  await db.update(complaints).set({ ownerId: target.id, updatedAt: new Date() }).where(eq(complaints.id, c.id));
+  await db
+    .insert(complaintMembers)
+    .values({ complaintId: c.id, userId: target.id, addedById: user.id })
+    .onConflictDoUpdate({ target: [complaintMembers.complaintId, complaintMembers.userId], set: { pending: false } });
+  if (target.id !== user.id) {
+    await db.insert(notifications).values({ userId: target.id, complaintId: c.id, kind: "handover", actorId: user.id, note: text || null });
+  }
+  await systemPost(c.id, user.id, "handover", target.name);
+  if (text) await db.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, body: text });
+  touch(c.code);
+  return { ok: true };
+}
+
+/* ---------------- complete & close ---------------- */
+
+const optUuid = z.preprocess((v) => (v === "" || v == null ? null : v), uuid.nullable());
+
+const completeSchema = z.object({
+  source: z.enum(SOURCES),
+  classification: z.enum(CLASSIFICATIONS),
+  priority: z.enum(PRIORITIES),
+  treatmentDate: dateStr,
+  paymentMethod: z.enum(PAYMENT_METHODS),
+  patientType: z.enum(["old", "new"]),
+  patientResponse: z.enum(["pos", "neg"]),
+  unitId: uuid,
+  doctorName: z.string().trim().max(120),
+  domainId: uuid,
+  categoryId: uuid,
+  treatmentId: optUuid,
+  subTreatmentId: optUuid,
+  hasIc: z.boolean(),
+  hasIo: z.boolean(),
+  chronologyText: z.string().trim().min(1).max(10_000),
+  solutionType: z.enum(SOLUTION_TYPES),
+  solutionDate: dateStr,
+  solutionText: z.string().trim().min(1).max(10_000),
+  rootCauseCategory: z.enum(ROOT_CAUSE_CATEGORIES),
+  rootCause: z.string().trim().max(5000),
+});
+export type CompleteInput = z.input<typeof completeSchema>;
+
+const SEVERITY_OF: Partial<Record<(typeof CLASSIFICATIONS)[number], Severity>> = { Mild: "mild", Hard: "hard", "Special Case": "special" };
+
+export async function completeCaseAction(code: string, input: CompleteInput): Promise<Result<{ score: number }>> {
+  const user = await userWith("case", "A");
+  if (!user) return fail("common.forbidden");
+  const parsed = completeSchema.safeParse(input);
+  if (!parsed.success) return fail("case.errComplete");
+  const v = parsed.data;
+  const c = await visibleCase(user, code);
+  if (!c || c.status !== "open") return fail("common.forbidden");
+
+  // The taxonomy picks must form one chain: domain › category › treatment › sub-treatment.
+  const ids = [v.domainId, v.categoryId, v.treatmentId, v.subTreatmentId].filter((x): x is string => Boolean(x));
+  const nodes = await db.select().from(taxonomyNodes).where(inArray(taxonomyNodes.id, ids));
+  const node = (id: string | null) => nodes.find((n) => n.id === id);
+  const domain = node(v.domainId);
+  const category = node(v.categoryId);
+  const treatment = node(v.treatmentId);
+  const sub = node(v.subTreatmentId);
+  if (!domain || domain.level !== 1 || !category || category.parentId !== domain.id) return fail("case.errComplete");
+  const [hasTreatments] = await db
+    .select({ id: taxonomyNodes.id })
+    .from(taxonomyNodes)
+    .where(and(eq(taxonomyNodes.parentId, category.id), eq(taxonomyNodes.active, true)))
+    .limit(1);
+  if (hasTreatments ? !treatment || treatment.parentId !== category.id : Boolean(v.treatmentId)) return fail("case.errComplete");
+  // Sub-treatment is required as soon as the chosen treatment has sub-items.
+  const [hasSubs] = treatment
+    ? await db
+        .select({ id: taxonomyNodes.id })
+        .from(taxonomyNodes)
+        .where(and(eq(taxonomyNodes.parentId, treatment.id), eq(taxonomyNodes.active, true)))
+        .limit(1)
+    : [];
+  if (hasSubs ? !sub || sub.parentId !== treatment!.id : Boolean(v.subTreatmentId)) return fail("case.errComplete");
+  const [unit] = await db.select().from(taxonomyUnits).where(eq(taxonomyUnits.id, v.unitId));
+  if (!unit) return fail("case.errComplete");
+  const isDoctor = /dokter gigi/i.test(unit.name);
+  if (isDoctor && !v.doctorName) return fail("case.errComplete");
+
+  const now = new Date();
+  const solutionAt = new Date(`${v.solutionDate}T00:00:00+07:00`);
+  const scores = handlingScore({
+    hasIc: v.hasIc,
+    hasIo: v.hasIo,
+    hasChronology: true,
+    hasSolution: true,
+    solutionOnTime: solutionAt.getTime() <= c.solutionDueAt.getTime(),
+    resolvedOnTime: now.getTime() <= c.resolveDueAt.getTime(),
+    positiveResponse: v.patientResponse === "pos",
+  });
+  const severity = SEVERITY_OF[v.classification] ?? c.severity;
+
+  await db.transaction(async (tx) => {
+    await tx.insert(completions).values({
+      complaintId: c.id,
+      classification: v.classification,
+      paymentMethod: v.paymentMethod,
+      patientType: v.patientType,
+      patientResponse: v.patientResponse,
+      unitId: v.unitId,
+      doctorName: isDoctor ? v.doctorName : null,
+      domainId: v.domainId,
+      categoryId: v.categoryId,
+      treatmentId: v.treatmentId,
+      subTreatmentId: v.subTreatmentId,
+      hasInformedConsent: v.hasIc,
+      hasInformedOption: v.hasIo,
+      chronologyText: v.chronologyText,
+      solutionType: v.solutionType,
+      solutionDate: v.solutionDate,
+      solutionText: v.solutionText,
+      rootCauseCategory: v.rootCauseCategory,
+      rootCause: v.rootCause || null,
+      scoreCompleteness: scores.completeness,
+      scoreSolution: scores.solution,
+      scoreResolved: scores.resolved,
+      scoreFeedback: scores.feedback,
+      scoreTotal: scores.total,
+      completedById: user.id,
+      completedAt: now,
+    });
+    await tx
+      .update(complaints)
+      .set({
+        status: "closed",
+        closedAt: now,
+        updatedAt: now,
+        stage: STAGE_CLOSED,
+        solutionSentAt: c.solutionSentAt ?? solutionAt,
+        source: v.source,
+        severity,
+        priority: v.priority,
+        treatmentDate: v.treatmentDate,
+      })
+      .where(eq(complaints.id, c.id));
+    await tx.insert(stageLog).values({ complaintId: c.id, stage: 5, byUserId: user.id });
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `closed:${scores.total}` });
+
+    // Everyone in the case hears about the closure; Hard also reaches Head of Patrel, Special also Management.
+    const memberRows = await tx
+      .select({ userId: complaintMembers.userId })
+      .from(complaintMembers)
+      .where(and(eq(complaintMembers.complaintId, c.id), eq(complaintMembers.pending, false)));
+    // A call out nobody answered ends with the case.
+    await tx.delete(complaintMembers).where(and(eq(complaintMembers.complaintId, c.id), eq(complaintMembers.pending, true)));
+    const notify = new Set(memberRows.map((m) => m.userId));
+    const escalate = severity === "special" ? ["head", "mgmt"] : severity === "hard" ? ["head"] : [];
+    if (escalate.length) {
+      const extra = await tx
+        .select({ id: users.id })
+        .from(users)
+        .innerJoin(roles, eq(roles.id, users.roleId))
+        .where(and(eq(users.active, true), inArray(roles.key, escalate)));
+      for (const u of extra) notify.add(u.id);
+    }
+    notify.delete(user.id);
+    if (notify.size) {
+      await tx.insert(notifications).values([...notify].map((userId) => ({ userId, complaintId: c.id, kind: "closed" as const, actorId: user.id })));
+    }
+    await tx.insert(auditLog).values({ userId: user.id, action: "close", entity: "complaint", entityId: c.code, detail: { score: scores.total, classification: v.classification } });
+  });
+  touch(c.code);
+  return { ok: true, score: scores.total };
+}

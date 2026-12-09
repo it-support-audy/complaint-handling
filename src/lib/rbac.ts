@@ -1,0 +1,81 @@
+import type { Scope } from "./domain";
+
+/** V view · C create · E edit · D delete · X export (.xlsx) · A approve (close a case). */
+export const ACTIONS = ["V", "C", "E", "D", "X", "A"] as const;
+export type Action = (typeof ACTIONS)[number];
+
+export const MODULES = [
+  { key: "dash", group: "main", actions: "VX" },
+  { key: "mine", group: "main", actions: "V" },
+  { key: "log", group: "main", actions: "C" },
+  { key: "case", group: "main", actions: "VEA" },
+  { key: "users", group: "master", actions: "VCEDX" },
+  { key: "roles", group: "master", actions: "VCED" },
+  { key: "branches", group: "master", actions: "VCEDX" },
+  { key: "tax", group: "master", actions: "VCED" },
+] as const;
+
+export type ModuleKey = (typeof MODULES)[number]["key"];
+export type Permissions = Partial<Record<ModuleKey, string>>;
+
+export function can(perms: Permissions | Record<string, string>, mod: ModuleKey, action: Action) {
+  return ((perms as Record<string, string>)[mod] ?? "").includes(action);
+}
+
+/** Drops unknown modules and actions a module does not offer. */
+export function sanitizePermissions(input: Record<string, string>): Permissions {
+  const out: Permissions = {};
+  for (const m of MODULES) {
+    const granted = [...(input[m.key] ?? "")].filter((a) => m.actions.includes(a));
+    if (granted.length) out[m.key] = [...new Set(granted)].join("");
+  }
+  return out;
+}
+
+export type RoleSeed = {
+  key: string;
+  name: string;
+  scope: Scope;
+  autoJoin: boolean;
+  isSystem?: boolean;
+  seesAllOpen?: boolean;
+  dataView?: DataView;
+  permissions: Permissions;
+};
+
+/** Menus whose list of complaints can be narrowed to the user's own cases. */
+export const DATA_VIEW_MODULES = ["dash", "mine", "case"] as const;
+export type DataViewModule = (typeof DATA_VIEW_MODULES)[number];
+export type DataView = Partial<Record<DataViewModule, "all" | "own">>;
+
+export function sanitizeDataView(input: Record<string, string>): DataView {
+  const out: DataView = {};
+  for (const m of DATA_VIEW_MODULES) if (input[m] === "own" || input[m] === "all") out[m] = input[m];
+  return out;
+}
+
+const MASTER_ALL = { users: "VCEDX", roles: "VCED", branches: "VCEDX", tax: "VCED" } as const;
+
+export const DEFAULT_ROLES: RoleSeed[] = [
+  { key: "it", name: "IT Admin", scope: "all", autoJoin: false, isSystem: true, seesAllOpen: true, permissions: { dash: "V", mine: "V", case: "V", ...MASTER_ALL, tax: "V" } },
+  { key: "head", name: "Head of Patrel", scope: "all", autoJoin: true, seesAllOpen: true, permissions: { dash: "VX", mine: "V", log: "C", case: "VEA", users: "V", roles: "V", branches: "V", tax: "VCED" } },
+  { key: "spvp", name: "SPV Patrel", scope: "all", autoJoin: true, seesAllOpen: true, permissions: { dash: "VX", mine: "V", log: "C", case: "VEA", users: "V", roles: "V", branches: "V", tax: "VCED" } },
+  { key: "asman", name: "Asisten Manajer", scope: "all", autoJoin: false, permissions: { dash: "VX", mine: "V", log: "C", case: "VE", branches: "V" } },
+  { key: "patrel", name: "Patrel", scope: "all", autoJoin: true, permissions: { dash: "V", mine: "V", log: "C", case: "VEA", branches: "V", tax: "VCED" } },
+  { key: "pic", name: "PIC Patrel", scope: "branch", autoJoin: true, permissions: { dash: "V", mine: "V", log: "C", case: "VEA", branches: "V", tax: "V" } },
+  { key: "spv", name: "SPV", scope: "branch", autoJoin: false, permissions: { dash: "V", mine: "V", log: "C", case: "VE", branches: "V" } },
+  { key: "am", name: "Area Manager", scope: "area", autoJoin: false, permissions: { dash: "VX", mine: "V", log: "C", case: "VE", branches: "V" } },
+  { key: "mgmt", name: "Management", scope: "all", autoJoin: false, permissions: { dash: "VX", mine: "V", case: "V", branches: "V" } },
+  { key: "clinic", name: "Clinic head", scope: "branch", autoJoin: false, dataView: { mine: "own", case: "own" }, permissions: { mine: "V", log: "C", case: "VE" } },
+  { key: "rcp", name: "Reception", scope: "own", autoJoin: false, dataView: { mine: "own" }, permissions: { mine: "V", log: "C" } },
+  { key: "fin", name: "Finance", scope: "all", autoJoin: false, permissions: { mine: "V", case: "VE" } },
+  { key: "mkt", name: "Marketing", scope: "all", autoJoin: false, permissions: { mine: "V", case: "VE" } },
+];
+
+/** Role keys that act in the compensation flow. */
+export const COMP_APPROVER_ROLE = { area: "am", patrel: "head", ceo: "mgmt" } as const;
+export const COMP_HANDLER_ROLE = { refund: "fin", voucher: "mkt" } as const;
+/** Example mapping from the prototype: ≤ Rp 1 jt Manager Area · ≤ Rp 5 jt Manager Patrel · above CEO. */
+export function approverFor(total: number): keyof typeof COMP_APPROVER_ROLE {
+  return total <= 1_000_000 ? "area" : total <= 5_000_000 ? "patrel" : "ceo";
+}

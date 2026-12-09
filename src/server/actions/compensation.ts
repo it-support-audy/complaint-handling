@@ -1,0 +1,160 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db, schema } from "@/db";
+import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, approverFor, can } from "@/lib/rbac";
+import { VOUCHER_TYPES } from "@/lib/domain";
+import { getCurrentUser, withVisibility, type CurrentUser } from "@/server/session";
+
+const { compensations, complaints, complaintMembers, complaintPosts, notifications, users, roles, branches } = schema;
+
+type Result = { ok: true } | { ok: false; error: string };
+const fail = (error: string): Result => ({ ok: false, error });
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const money = z.number().int().min(0).max(1_000_000_000);
+
+const requestSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("refund"),
+    invoiceNo: z.string().trim().min(1).max(60),
+    refundAmount: money,
+    depositAmount: money,
+    reason: z.string().trim().min(5).max(2000),
+  }),
+  z.object({
+    type: z.literal("voucher"),
+    voucherType: z.enum(VOUCHER_TYPES),
+    voucherValue: money,
+    validUntil: dateStr,
+    reason: z.string().trim().min(5).max(2000),
+  }),
+]);
+export type CompensationInput = z.input<typeof requestSchema>;
+
+function touch(code: string | null) {
+  revalidatePath("/", "layout");
+  if (code) revalidatePath(`/complaints/${code}`);
+}
+
+/** Users holding the role for an approver level (Area Manager: the branch's AM first, else the area's). */
+async function approversFor(level: keyof typeof COMP_APPROVER_ROLE, branchId: string) {
+  const roleKey = COMP_APPROVER_ROLE[level];
+  const rows = await db
+    .select({ id: users.id, name: users.name, areaId: users.areaId })
+    .from(users)
+    .innerJoin(roles, eq(roles.id, users.roleId))
+    .where(and(eq(roles.key, roleKey), eq(users.active, true)));
+  if (level !== "area") return rows;
+  const [b] = await db.select({ am: branches.amUserId, areaId: branches.areaId }).from(branches).where(eq(branches.id, branchId));
+  const own = rows.filter((r) => r.id === b?.am);
+  return own.length ? own : rows.filter((r) => r.areaId && r.areaId === b?.areaId);
+}
+
+async function handlersFor(type: keyof typeof COMP_HANDLER_ROLE) {
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .innerJoin(roles, eq(roles.id, users.roleId))
+    .where(and(eq(roles.key, COMP_HANDLER_ROLE[type]), eq(users.active, true)));
+}
+
+/** People taking part in the flow join the case so they can open it. */
+async function addMembers(tx: Pick<typeof db, "insert">, complaintId: string, userIds: string[], by: string) {
+  if (!userIds.length) return;
+  await tx
+    .insert(complaintMembers)
+    .values(userIds.map((userId) => ({ complaintId, userId, addedById: by })))
+    .onConflictDoUpdate({ target: [complaintMembers.complaintId, complaintMembers.userId], set: { pending: false } });
+}
+
+async function caseOf(user: CurrentUser, complaintId: string) {
+  const [c] = await db.select().from(complaints).where(withVisibility(user, "case", eq(complaints.id, complaintId)));
+  return c ?? null;
+}
+
+export async function requestCompensationAction(code: string, input: CompensationInput): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user || !can(user.role.permissions, "case", "E")) return fail("common.forbidden");
+  const parsed = requestSchema.safeParse(input);
+  if (!parsed.success) return fail("comp.errForm");
+  const v = parsed.data;
+  const [c] = await db.select().from(complaints).where(withVisibility(user, "case", eq(complaints.code, code.slice(0, 20))));
+  if (!c || c.status !== "open") return fail("common.forbidden");
+
+  const total = v.type === "refund" ? v.refundAmount + v.depositAmount : v.voucherValue;
+  if (v.type === "refund" && total <= 0) return fail("comp.errAmount");
+  const level = approverFor(total);
+  const approvers = await approversFor(level, c.branchId);
+  if (!approvers.length) return fail("comp.errNoApprover");
+
+  await db.transaction(async (tx) => {
+    await tx.insert(compensations).values({
+      complaintId: c.id,
+      type: v.type,
+      invoiceNo: v.type === "refund" ? v.invoiceNo : null,
+      refundAmount: v.type === "refund" ? v.refundAmount : 0,
+      depositAmount: v.type === "refund" ? v.depositAmount : 0,
+      voucherType: v.type === "voucher" ? v.voucherType : null,
+      voucherValue: v.type === "voucher" ? v.voucherValue : 0,
+      validUntil: v.type === "voucher" ? v.validUntil : null,
+      reason: v.reason,
+      total,
+      approver: level,
+      requestedById: user.id,
+    });
+    await addMembers(tx, c.id, approvers.map((a) => a.id), user.id);
+    await tx.insert(notifications).values(approvers.map((a) => ({ userId: a.id, complaintId: c.id, kind: "approval" as const, actorId: user.id, note: v.reason.slice(0, 200) })));
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `comp:requested|${v.type}|${total}` });
+  });
+  touch(c.code);
+  return { ok: true };
+}
+
+/** Approver: the role matching the request's level (Area Manager / Head of Patrel / Management). */
+export async function decideCompensationAction(id: string, approve: boolean, note: string): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user || !z.string().uuid().safeParse(id).success) return fail("common.forbidden");
+  const [comp] = await db.select().from(compensations).where(eq(compensations.id, id));
+  if (!comp || comp.status !== "pending") return fail("comp.errState");
+  if (user.role.key !== COMP_APPROVER_ROLE[comp.approver]) return fail("comp.errNotApprover");
+  const c = await caseOf(user, comp.complaintId);
+  if (!c) return fail("common.forbidden");
+  const text = note.trim().slice(0, 1000);
+  if (!approve && !text) return fail("comp.errNote");
+  const handlers = approve ? await handlersFor(comp.type) : [];
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(compensations)
+      .set({ status: approve ? "approved" : "rejected", decidedById: user.id, decidedAt: new Date(), decisionNote: text || null })
+      .where(eq(compensations.id, id));
+    await tx.insert(notifications).values({ userId: comp.requestedById, complaintId: c.id, kind: "decision", actorId: user.id, note: text || null });
+    if (handlers.length) {
+      await addMembers(tx, c.id, handlers.map((h) => h.id), user.id);
+      await tx.insert(notifications).values(handlers.map((h) => ({ userId: h.id, complaintId: c.id, kind: "ticket" as const, actorId: user.id, note: comp.reason.slice(0, 200) })));
+    }
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `comp:${approve ? "approved" : "rejected"}|${comp.type}|${comp.total}` });
+  });
+  touch(c.code);
+  return { ok: true };
+}
+
+/** Finance (refund / deposit) or Marketing (voucher) marks the approved request as processed. */
+export async function finishCompensationAction(id: string): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user || !z.string().uuid().safeParse(id).success) return fail("common.forbidden");
+  const [comp] = await db.select().from(compensations).where(eq(compensations.id, id));
+  if (!comp || comp.status !== "approved") return fail("comp.errState");
+  if (user.role.key !== COMP_HANDLER_ROLE[comp.type]) return fail("comp.errNotHandler");
+  const c = await caseOf(user, comp.complaintId);
+  if (!c) return fail("common.forbidden");
+  await db.transaction(async (tx) => {
+    await tx.update(compensations).set({ status: "done", handledById: user.id, doneAt: new Date() }).where(eq(compensations.id, id));
+    await tx.insert(notifications).values({ userId: comp.requestedById, complaintId: c.id, kind: "decision", actorId: user.id, note: null });
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `comp:done|${comp.type}|${comp.total}` });
+  });
+  touch(c.code);
+  return { ok: true };
+}

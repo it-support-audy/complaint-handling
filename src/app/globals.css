@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-jakarta), system-ui, sans-serif;
+
+  --color-ink: #1a2b33;
+  --color-soft: #3d5059;
+  --color-muted: #5b6b73;
+  --color-canvas: #f2f8f9;
+  --color-line: #e2eef0;
+  --color-line-strong: #d5e5e8;
+  --color-chip: #f0f5f6;
+
+  --color-brand: #0b7f70;
+  --color-brand-dark: #0b6b5d;
+  --color-brand-soft: #e3f7f1;
+  --color-navy: #1f2f6b;
+
+  --color-mild: #1b5e8a;
+  --color-mild-soft: #ddeffb;
+  --color-hard: #8a3f06;
+  --color-hard-soft: #ffebd6;
+  --color-special: #a63a22;
+  --color-special-soft: #ffe4de;
+  --color-warn: #7a5200;
+  --color-warn-soft: #fff1c9;
+  --color-ok: #0b6b5d;
+  --color-ok-soft: #d9f3ec;
+}
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+/* Rich text written in the chronology editor */
+.rich p {
+  margin: 0 0 0.5em;
+}
+.rich h3 {
+  font-weight: 800;
+  font-size: 0.95rem;
+  margin: 0.8em 0 0.3em;
+}
+.rich blockquote {
+  border-left: 3px solid var(--color-line-strong);
+  padding-left: 0.75rem;
+  color: var(--color-soft);
+  margin: 0.5em 0;
+}
+.rich ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.rich ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+.ProseMirror {
+  min-height: 180px;
+  outline: none;
+}

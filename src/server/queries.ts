@@ -1,0 +1,129 @@
+import { and, asc, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { db, schema } from "@/db";
+import { slaState, type SlaState } from "@/lib/domain";
+import { fmtDuration, type T } from "@/i18n/shared";
+import type { DataViewModule } from "@/lib/rbac";
+import { withVisibility, type CurrentUser } from "./session";
+
+const { complaints, complaintMembers, complaintPosts, patients, branches, users, areas } = schema;
+
+export type ComplaintFilter = {
+  /** The menu the list is shown on; decides how much the user sees. */
+  mod: DataViewModule;
+  status?: "open" | "closed";
+  branchId?: string;
+  from?: Date;
+  to?: Date;
+  /** Only cases the user is a member of. */
+  mine?: boolean;
+  limit?: number;
+  order?: "newest" | "due";
+};
+
+export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
+  const owner = alias(users, "owner");
+  const conds: (SQL | undefined)[] = [
+    f.status ? eq(complaints.status, f.status) : undefined,
+    f.branchId ? eq(complaints.branchId, f.branchId) : undefined,
+    f.from ? gte(complaints.createdAt, f.from) : undefined,
+    f.to ? lt(complaints.createdAt, f.to) : undefined,
+    f.mine
+      ? sql`exists (select 1 from ${complaintMembers} where ${complaintMembers.complaintId} = ${complaints.id} and ${complaintMembers.userId} = ${user.id} and ${complaintMembers.pending} = false)`
+      : undefined,
+  ];
+  const rows = await db
+    .select({
+      id: complaints.id,
+      code: complaints.code,
+      summary: complaints.summary,
+      source: complaints.source,
+      category: complaints.category,
+      severity: complaints.severity,
+      priority: complaints.priority,
+      stage: complaints.stage,
+      status: complaints.status,
+      createdAt: complaints.createdAt,
+      solutionDueAt: complaints.solutionDueAt,
+      resolveDueAt: complaints.resolveDueAt,
+      solutionSentAt: complaints.solutionSentAt,
+      closedAt: complaints.closedAt,
+      branchId: complaints.branchId,
+      branchName: branches.name,
+      patientName: patients.name,
+      ownerId: complaints.ownerId,
+      ownerName: owner.name,
+      postCount: sql<number>`(select count(*)::int from ${complaintPosts} where ${complaintPosts.complaintId} = ${complaints.id} and ${complaintPosts.kind} = 'post')`,
+    })
+    .from(complaints)
+    .innerJoin(patients, eq(patients.id, complaints.patientId))
+    .innerJoin(branches, eq(branches.id, complaints.branchId))
+    .leftJoin(owner, eq(owner.id, complaints.ownerId))
+    .where(withVisibility(user, f.mod, ...conds))
+    .orderBy(f.order === "due" ? asc(complaints.solutionDueAt) : desc(complaints.createdAt))
+    .limit(f.limit ?? 500);
+
+  const ids = rows.map((r) => r.id);
+  const members = ids.length
+    ? await db
+        .select({ complaintId: complaintMembers.complaintId, userId: users.id, name: users.name, pending: complaintMembers.pending })
+        .from(complaintMembers)
+        .innerJoin(users, eq(users.id, complaintMembers.userId))
+        .where(inArray(complaintMembers.complaintId, ids))
+    : [];
+  const byComplaint = new Map<string, typeof members>();
+  for (const m of members) byComplaint.set(m.complaintId, [...(byComplaint.get(m.complaintId) ?? []), m]);
+  return rows.map((r) => {
+    const all = byComplaint.get(r.id) ?? [];
+    return {
+      ...r,
+      /** People in the case; someone called out who has not joined yet is not counted. */
+      memberNames: all.filter((m) => !m.pending).map((m) => m.name),
+      /** Everyone already in or called out, so they are not called out twice. */
+      memberIds: all.map((m) => m.userId),
+    };
+  });
+}
+
+export type ComplaintRow = Awaited<ReturnType<typeof fetchComplaints>>[number];
+
+/** The deadline that matters now: the solution SLA until a solution is sent, then the resolution SLA. */
+export function slaInfo(
+  r: Pick<ComplaintRow, "status" | "solutionDueAt" | "resolveDueAt" | "solutionSentAt" | "closedAt">,
+  t: T,
+  now = new Date(),
+): { state: SlaState; text: string } {
+  if (r.status === "closed") {
+    const state = slaState(r.resolveDueAt, r.closedAt ?? now);
+    return { state, text: state === "done" ? t("sla.onTime") : t("sla.late") };
+  }
+  const due = r.solutionSentAt ? r.resolveDueAt : r.solutionDueAt;
+  const state = slaState(due, null, now);
+  const dur = fmtDuration(due.getTime() - now.getTime(), t);
+  return { state, text: state === "breach" ? t("sla.over", { t: dur }) : t("sla.left", { t: dur }) };
+}
+
+/** Branches the user may pick or filter by (their data scope), active first. */
+export async function branchesForUser(user: CurrentUser, onlyActive = false) {
+  const conds: (SQL | undefined)[] = [onlyActive ? eq(branches.active, true) : undefined];
+  if (user.role.scope === "area") conds.push(user.areaId ? eq(branches.areaId, user.areaId) : sql`false`);
+  if (user.role.scope === "branch" || user.role.scope === "own") {
+    if (user.branchIds.length) conds.push(inArray(branches.id, user.branchIds));
+    else if (user.role.scope === "branch") conds.push(sql`false`);
+  }
+  return db
+    .select({ id: branches.id, code: branches.code, name: branches.name, areaName: areas.name, active: branches.active })
+    .from(branches)
+    .leftJoin(areas, eq(areas.id, branches.areaId))
+    .where(and(...conds))
+    .orderBy(asc(branches.name));
+}
+
+export async function activeUsers() {
+  return db
+    .select({ id: users.id, name: users.name, roleName: schema.roles.name, team: users.team, leaveUntil: users.leaveUntil })
+    .from(users)
+    .innerJoin(schema.roles, eq(schema.roles.id, users.roleId))
+    .where(eq(users.active, true))
+    .orderBy(asc(users.name));
+}
