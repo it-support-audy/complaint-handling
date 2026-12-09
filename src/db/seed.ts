@@ -4,9 +4,34 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "./index";
 import { DEFAULT_ROLES } from "../lib/rbac";
 import { createComplaintRecord } from "../server/complaint-service";
-import type { Category, Priority, Severity, Source } from "../lib/domain";
+import { jakartaDay, type Category, type Priority, type Severity, type Source } from "../lib/domain";
+import { monthKey, shiftMonth } from "../lib/period";
+import { SURVEY_UNITS } from "../lib/survey";
 
-const { areas, roles, users, branches, userBranches, taxonomyUnits, taxonomyNodes, complaints, complaintPosts, complaintMembers, stageLog, compensations, notifications } = schema;
+const {
+  areas,
+  roles,
+  users,
+  branches,
+  userBranches,
+  taxonomyUnits,
+  taxonomyNodes,
+  complaints,
+  complaintPosts,
+  complaintMembers,
+  stageLog,
+  compensations,
+  notifications,
+  completions,
+  surveyBatches,
+  surveyResponses,
+  googleReviews,
+  kbArticles,
+  sopViolations,
+  surveySamples,
+  userLeaves,
+  appSettings,
+} = schema;
 
 const demo = process.argv.includes("--demo");
 
@@ -198,8 +223,229 @@ async function main() {
   await db.insert(notifications).values({ userId: u.septi, complaintId: refundCase, kind: "approval", actorId: u.dewi, note: "Deposit sudah dibayar dua kali" });
   await db.insert(complaintPosts).values({ complaintId: refundCase, authorId: u.dewi, kind: "system", body: "comp:requested|refund|750000" });
 
+  await seedPhase2(u, ids, branchId);
   console.log(`Seeded ${DEMO_USERS.length} demo users and ${CASES.length} demo complaints.`);
   process.exit(0);
+}
+
+/** Demo data for survey, Google Reviews, raport, performance, knowledge base and profile. */
+async function seedPhase2(u: Record<string, string>, ids: Record<string, string>, branchId: (name: string) => string) {
+  // Deterministic pseudo-random numbers so every reseed looks the same.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
+  const now = Date.now();
+  const thisMonth = monthKey();
+  const lastMonth = shiftMonth(thisMonth, -1);
+
+  const TIERS: Record<string, [string, number]> = {
+    Kemang: ["Luxury", 9],
+    BSD: ["Luxury", 6],
+    Tebet: ["Premiere", 7],
+    Bekasi: ["Premiere", 8],
+    Surabaya: ["Premiere", 8],
+    Depok: ["New 2025", 6],
+    "Bandung Gatsu": ["New 2024", 6],
+    "Kebon Sirih": ["Premiere", 8],
+  };
+  for (const [name, [tier, target]] of Object.entries(TIERS)) {
+    await db
+      .update(branches)
+      .set({ tier, surveyTarget: target, mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`Audy Dental ${name}`)}` })
+      .where(eq(branches.id, branchId(name)));
+  }
+
+  // Close three cases with a full completion (history, insight, raport, performance).
+  const unitRows = await db.select().from(taxonomyUnits);
+  const nodes = await db.select().from(taxonomyNodes);
+  const node = (label: string, parentId?: string) => nodes.find((n) => n.label === label && (parentId === undefined || n.parentId === parentId));
+  // summary, doctor, specialist, closed by, transaction, root-cause category, root cause, unit, domain › category › treatment
+  const CLOSE: [string, string, string, string, number, string, string, string, string[]][] = [
+    ["Nyeri setelah tambal gigi", "drg. Arif W.", "GP", "theola", 450_000, "clinical", "Oklusi belum dicek sebelum pasien pulang.", "Dokter Gigi", ["Clinical", "Treatment Result", "Penambalan Permanen"]],
+    ["Aligner tertukar antar pasien", "drg. Bima S., Sp.Ort", "Sp.Ort", "annisa", 12_500_000, "process", "Label aligner tidak dicek ulang saat serah terima lab.", "Dokter Gigi", ["Clinical", "Treatment Result", "Braces"]],
+    ["Tagihan deposit dobel", "", "", "dewi", 1_500_000, "system", "EDC diulang tanpa cek status transaksi pertama.", "Resepsionis (RCP)", ["Management", "Finance and Billing"]],
+  ];
+  for (const [summary, doctor, spec, by, trx, cause, root, unitName, path] of CLOSE) {
+    const id = ids[summary];
+    const unit = unitRows.find((x) => x.name === unitName);
+    const domain = node(path[0]);
+    const cat = domain ? node(path[1], domain.id) : undefined;
+    const treat = cat && path[2] ? node(path[2], cat.id) : undefined;
+    const [c] = await db.select().from(complaints).where(eq(complaints.id, id));
+    const closedAt = new Date(Math.min(now - 3_600_000, c.createdAt.getTime() + 2 * 86_400_000));
+    await db.update(complaints).set({ status: "closed", stage: 4, closedAt, solutionSentAt: c.solutionSentAt ?? closedAt }).where(eq(complaints.id, id));
+    await db.insert(completions).values({
+      complaintId: id,
+      classification: c.severity === "special" ? "Special Case" : c.severity === "hard" ? "Hard" : "Mild",
+      paymentMethod: "card",
+      patientType: "old",
+      patientResponse: summary.startsWith("Tagihan") ? "neg" : "pos",
+      unitId: unit?.id,
+      doctorName: doctor || null,
+      specialist: spec || null,
+      transactionValue: trx,
+      domainId: domain?.id,
+      categoryId: cat?.id,
+      treatmentId: treat?.id,
+      chronologyText: `Kronologi\n${summary}.\nSubjective: pasien mengeluh.\nObjective: dicek tim cabang.\nAssessment: ${root}`,
+      solutionType: "apology",
+      solutionDate: jakartaDay(closedAt),
+      solutionText: "Pasien dihubungi, diberi penjelasan dan tindak lanjut sudah disepakati.",
+      rootCauseCategory: cause,
+      rootCause: root,
+      scoreCompleteness: 30,
+      scoreSolution: summary.startsWith("Aligner") ? 20 : 40,
+      scoreResolved: 20,
+      scoreFeedback: summary.startsWith("Tagihan") ? 0 : 10,
+      scoreTotal: summary.startsWith("Aligner") ? 80 : summary.startsWith("Tagihan") ? 90 : 100,
+      completedById: u[by],
+      completedAt: closedAt,
+    });
+  }
+
+  // Survey answers for this month and last month.
+  const DOCTORS: [string, string][] = [
+    ["drg. Arif W.", "GP"],
+    ["drg. Bima S., Sp.Ort", "Sp.Ort"],
+    ["drg. Laras K., Sp.KGA", "Sp.KGA"],
+    ["drg. Nadia Putri", "GP"],
+    ["drg. Raka P., Sp.Pros", "Sp.Pros"],
+  ];
+  const AWARE = ["Instagram", "Google Maps", "Teman / keluarga", "TikTok", "Website"];
+  const PRAISE: [string, string, string][] = [
+    ["aprDoctor", "Dokternya sabar sekali menjelaskan pilihan perawatan.", "drg. Arif W."],
+    ["aprRcp", "Resepsionis ramah dan cepat.", "Salsa (RCP)"],
+    ["aprNurse", "Perawat sangat telaten.", "Mita (Perawat)"],
+    ["aprClinic", "Klinik bersih dan nyaman.", ""],
+  ];
+  const INPUT: [string, string][] = [
+    ["mskFacility", "Parkir sempit, mohon ditambah."],
+    ["mskRcp", "Antrean di registrasi agak lama."],
+    ["mskDoctor", "Dokter datang terlambat dari jadwal."],
+  ];
+  for (const month of [lastMonth, thisMonth]) {
+    const [batch] = await db.insert(surveyBatches).values({ month, fileName: `survei-${month}.csv`, rowCount: 0, importedById: u.annisa }).returning();
+    const rows: (typeof surveyResponses.$inferInsert)[] = [];
+    for (const [name, [tier]] of Object.entries(TIERS)) {
+      const n = 4 + Math.floor(rnd() * 6);
+      for (let i = 0; i < n; i++) {
+        const low = rnd() < 0.12;
+        const scores: Record<string, number> = {};
+        for (const unitKey of SURVEY_UNITS) {
+          if ((unitKey === "appointment" || unitKey === "payment") && tier !== "Luxury") continue;
+          scores[unitKey] = low && rnd() < 0.4 ? pick([2, 3]) : pick([4, 5, 5, 5, 5]);
+        }
+        const [doctor, spec] = pick(DOCTORS);
+        const r = rnd();
+        const praise = r < 0.25 ? pick(PRAISE) : null;
+        const input = !praise && (low || r < 0.4) ? pick(INPUT) : null;
+        const day = month === thisMonth ? Math.max(1, Math.min(Number(jakartaDay().slice(8)), 1 + Math.floor(rnd() * 28))) : 1 + Math.floor(rnd() * 28);
+        rows.push({
+          batchId: batch.id,
+          branchId: branchId(name),
+          month,
+          submittedAt: new Date(`${month}-${String(day).padStart(2, "0")}T${String(9 + Math.floor(rnd() * 9)).padStart(2, "0")}:15:00+07:00`),
+          doctorName: doctor,
+          specialist: spec,
+          scores,
+          recommend: low ? pick([3, 5, 6]) : pick([8, 9, 9, 10, 10]),
+          awareness: pick(AWARE),
+          comment: praise?.[1] ?? input?.[1] ?? null,
+          respondentName: `Pasien ${name} ${i + 1}`,
+          respondentPhone: `0812-0000-${String(1000 + rows.length).slice(-4)}`,
+          tag: praise?.[0] ?? (input && month === lastMonth ? input[0] : null),
+          mentionedName: praise?.[2] || null,
+        });
+      }
+    }
+    await db.insert(surveyResponses).values(rows);
+    await db.update(surveyBatches).set({ rowCount: rows.length }).where(eq(surveyBatches.id, batch.id));
+  }
+
+  // Google Reviews.
+  const REVIEWS: [string, number, string, string, number, string?][] = [
+    ["Kebon Sirih", 1, "Doni A.", "Dokter datang terlambat 40 menit, tidak ada informasi dari resepsionis.", 2],
+    ["Bandung Gatsu", 2, "Rina S.", "Parkir sempit dan satpam kurang membantu. Perawatannya oke.", 3],
+    ["Kemang", 5, "Bagus P.", "Dokter sabar menjelaskan pilihan perawatan behel anak saya. Klinik bersih.", 4, "Terima kasih Bapak Bagus, sampai jumpa di kontrol berikutnya!"],
+    ["Tebet", 3, "Maya L.", "Hasil scaling bagus, tapi antrean cukup lama padahal sudah booking.", 4],
+    ["BSD", 4, "Fikri H.", "Pelayanan ramah, harga sesuai penjelasan di awal.", 5, "Terima kasih Kak Fikri atas ulasannya!"],
+    ["Bekasi", 1, "Ayu K.", "Ditagih dua kali waktu bayar pakai kartu, refund lama.", 6],
+    ["Surabaya", 5, "Sarah W.", "Implant saya hasilnya natural, dokternya teliti. Recommended!", 7],
+    ["Depok", 2, "Hendra G.", "Jadwal kontrol dipindah tanpa konfirmasi.", 8],
+    ["Tebet", 5, "Putri A.", "", 8],
+    ["Bekasi", 3, "Wawan S.", "", 9],
+    ["Kemang", 5, "Laras M.", "Drg. Arif sangat teliti, anak saya tidak takut lagi ke dokter gigi.", 10],
+    ["Kemang", 4, "Yoga P.", "Tempatnya nyaman, resepsionis Salsa ramah.", 11],
+    ["BSD", 5, "Ningsih", "Pelayanan cepat.", 12],
+    ["Surabaya", 4, "Agus T.", "", 13],
+  ];
+  for (const [i, [branch, rating, author, text, daysAgo, reply]] of REVIEWS.entries()) {
+    const at = new Date(now - daysAgo * 86_400_000);
+    await db.insert(googleReviews).values({
+      externalId: `demo-${i}`,
+      branchId: branchId(branch),
+      author,
+      rating,
+      text,
+      reviewedAt: at,
+      reply: reply ?? null,
+      repliedAt: reply ? new Date(at.getTime() + 3_600_000) : null,
+      appreciation: rating === 5 && text.length > 0,
+      unidentified: author === "Rina S." || author === "Hendra G." || author === "Wawan S.",
+      unidStatus: author === "Wawan S." ? "rep" : "not",
+      ackRcp: author === "Fikri H." || author === "Yoga P." ? "Salsa" : null,
+      ackMention: author === "Fikri H." ? "drg. Arif W." : author === "Yoga P." ? "Salsa (RCP)" : null,
+      ackById: author === "Fikri H." || author === "Yoga P." ? u.dewi : null,
+      ackAt: author === "Fikri H." || author === "Yoga P." ? at : null,
+      complaintId: author === "Doni A." ? ids["Review bintang 1: dokter terlambat"] : null,
+    });
+  }
+
+  // Knowledge base.
+  const KB: ["sop" | "tpl" | "script" | "policy" | "file", string, string, boolean, string?][] = [
+    [
+      "sop",
+      "Format input data komplain",
+      "Setiap komplain wajib berisi:\n1. Sumber dan cabang\n2. Pasien (terdaftar atau baru) dan no. HP\n3. Kronologi format SOAP\n4. Jenis (Klinis / Operasional) dan tingkat kasus\n5. Lampiran bila ada (foto, struk)\n\nUnit, domain, dan kategori diverifikasi Tim Patrel saat kasus ditutup.",
+      true,
+    ],
+    [
+      "policy",
+      "SLA dan penilaian handling complaint",
+      "SLA solusi: Mild 1 hari · Hard 3 hari · Special Case 7 hari\nSLA penyelesaian: Mild 7 hari · Hard 30 hari · Special Case 365 hari\n\nSkor handling: kelengkapan 30 · solusi tepat waktu 40 · selesai tepat waktu 20 · feedback pasien 10.",
+      false,
+    ],
+    ["tpl", "Balasan Google Review negatif", "Halo [NAMA], terima kasih atas masukannya dan mohon maaf atas pengalaman Anda di [CABANG]. Tim Patient Relation kami akan menghubungi Anda maks. 1 hari.", false],
+    ["script", "Skrip telepon: pasien marah", "1. Biarkan pasien selesai bicara.\n2. Minta maaf atas pengalamannya.\n3. Konfirmasi nama, no. HP, dan cabang.\n4. Sampaikan siapa yang akan menelepon balik dan kapan.\n5. Masih sakit atau bengkak? Tawarkan kunjungan darurat.", false],
+    ["policy", "Kebijakan refund deposit", "Tagihan dobel direfund maks. 3 hari kerja setelah disetujui Finance. PR mengonfirmasi ke pasien via WhatsApp setelah transfer selesai.", false],
+    ["file", "Rekap PSI", "Indeks kepuasan pasien bulanan per cabang.", false, "https://docs.google.com/spreadsheets/"],
+  ];
+  for (const [category, title, body, pinned, link] of KB) {
+    await db.insert(kbArticles).values({ category, title, body, pinned, link: link ?? null, createdById: u.annisa });
+  }
+
+  // Pricing SOP violations, survey samples, leave and emergency contact.
+  await db.insert(sopViolations).values([
+    { month: thisMonth, branchId: branchId("Kemang"), doctorName: "drg. Bima S., Sp.Ort", kind: 0, amount: 750_000, createdById: u.annisa },
+    { month: thisMonth, branchId: branchId("Bekasi"), doctorName: "drg. Nadia Putri", kind: 1, amount: 300_000, createdById: u.annisa },
+    { month: lastMonth, branchId: branchId("Kemang"), doctorName: "drg. Bima S., Sp.Ort", kind: 2, amount: 1_200_000, createdById: u.annisa },
+    { month: lastMonth, branchId: branchId("BSD"), doctorName: "drg. Arif W.", kind: 0, amount: 400_000, createdById: u.annisa },
+  ]);
+  const today = jakartaDay();
+  const yesterday = jakartaDay(new Date(now - 86_400_000));
+  for (const [slug, filled, sent] of [
+    ["theola", 41, 380],
+    ["dewi", 35, 362],
+    ["annisa", 12, 120],
+  ] as const) {
+    await db.insert(surveySamples).values([
+      { userId: u[slug], day: today, filled, sent },
+      { userId: u[slug], day: yesterday, filled: filled - 6, sent: sent - 30 },
+    ]);
+  }
+  await db.update(users).set({ weeklyOff: [3] }).where(eq(users.id, u.dio));
+  await db.insert(userLeaves).values({ userId: u.hana, fromDate: jakartaDay(new Date(now + 3 * 86_400_000)), toDate: jakartaDay(new Date(now + 4 * 86_400_000)), reason: "annual" });
+  await db.insert(appSettings).values({ key: "patrelEmergency", value: { name: "Annisa", wa: "+62 812-0000-0000" } }).onConflictDoNothing();
 }
 
 main().catch((e) => {

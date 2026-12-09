@@ -1,5 +1,6 @@
 "use server";
 
+import { onLeaveIds } from "@/server/away";
 import { revalidatePath } from "next/cache";
 import { and, desc, eq, ilike, inArray, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
@@ -136,8 +137,11 @@ export async function autoMembersAction(branchId: string) {
   if (!user || !uuid.safeParse(branchId).success) return [];
   const ids = await autoJoinUserIds(branchId);
   if (!ids.length) return [];
-  const rows = await db.select({ id: users.id, name: users.name, team: users.team, leaveUntil: users.leaveUntil }).from(users).where(inArray(users.id, ids)).orderBy(users.name);
-  return rows.map((r) => ({ id: r.id, name: r.name, away: awayReason(r) }));
+  const [rows, leave] = await Promise.all([
+    db.select({ id: users.id, name: users.name, team: users.team, leaveUntil: users.leaveUntil, weeklyOff: users.weeklyOff }).from(users).where(inArray(users.id, ids)).orderBy(users.name),
+    onLeaveIds(),
+  ]);
+  return rows.map((r) => ({ id: r.id, name: r.name, away: awayReason({ ...r, onLeave: leave.has(r.id) }) }));
 }
 
 const newComplaintSchema = z.object({
@@ -433,6 +437,8 @@ const completeSchema = z.object({
   patientResponse: z.enum(["pos", "neg"]),
   unitId: uuid,
   doctorName: z.string().trim().max(120),
+  specialist: z.string().trim().max(40),
+  transactionValue: z.number().int().min(0).max(2_000_000_000).nullable(),
   domainId: uuid,
   categoryId: uuid,
   treatmentId: optUuid,
@@ -510,6 +516,8 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
       patientResponse: v.patientResponse,
       unitId: v.unitId,
       doctorName: isDoctor ? v.doctorName : null,
+      specialist: isDoctor && v.specialist ? v.specialist : null,
+      transactionValue: v.transactionValue,
       domainId: v.domainId,
       categoryId: v.categoryId,
       treatmentId: v.treatmentId,

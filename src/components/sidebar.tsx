@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { can, type ModuleKey } from "@/lib/rbac";
 import type { CurrentUser } from "@/server/session";
 import type { T } from "@/i18n/shared";
@@ -11,6 +12,15 @@ const MAIN: { mod: ModuleKey; action: "V" | "C"; href: string }[] = [
   { mod: "mine", action: "V", href: "/my-cases" },
   { mod: "log", action: "C", href: "/complaints/new" },
 ];
+const DATA: { mod: ModuleKey; href: string }[] = [
+  { mod: "survey", href: "/surveys" },
+  { mod: "reviews", href: "/reviews" },
+  { mod: "history", href: "/history" },
+  { mod: "raport", href: "/raport" },
+  { mod: "insights", href: "/insights" },
+  { mod: "perf", href: "/performance" },
+  { mod: "kb", href: "/kb" },
+];
 const MASTER: { mod: ModuleKey; href: string }[] = [
   { mod: "users", href: "/master/users" },
   { mod: "roles", href: "/master/roles" },
@@ -22,6 +32,7 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
   const perms = user.role.permissions;
   const main = MAIN.filter((m) => can(perms, m.mod, m.action));
   const master = MASTER.filter((m) => can(perms, m.mod, "V"));
+  const data = DATA.filter((m) => can(perms, m.mod, "V"));
   return (
     <nav
       aria-label="Main"
@@ -34,6 +45,9 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
       {main.map((m) => (
         <NavLink key={m.mod} href={m.href} icon={m.mod} label={t(`nav.${m.mod}`)} badge={m.mod === "mine" ? openCount : undefined} />
       ))}
+      {data.map((m) => (
+        <NavLink key={m.mod} href={m.href} icon={m.mod} label={t(`nav.${m.mod}`)} />
+      ))}
       {master.length ? (
         <span className="flex-none px-3 pt-0 pb-0 text-[11px] font-extrabold tracking-[0.06em] whitespace-nowrap text-muted uppercase max-lg:ml-1.5 max-lg:border-l max-lg:border-line lg:pt-[18px] lg:pb-1.5">
           {t("nav.master")}
@@ -43,11 +57,13 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
         <NavLink key={m.mod} href={m.href} icon={m.mod} label={t(`nav.${m.mod}`)} />
       ))}
       <div className="mt-auto flex flex-none items-center gap-2.5 border-line max-lg:ml-auto max-lg:pl-3 lg:border-t lg:px-2.5 lg:pt-4">
-        <Avatar name={user.name} size={36} />
-        <div className="flex min-w-0 flex-col max-lg:hidden">
-          <span className="truncate text-sm font-bold">{user.name}</span>
-          <span className="truncate text-xs text-muted">{user.role.name}</span>
-        </div>
+        <Link href="/profile" title={t("nav.profile")} className="flex min-w-0 items-center gap-2.5 rounded-xl hover:bg-chip">
+          <Avatar name={user.name} size={36} />
+          <div className="flex min-w-0 flex-col max-lg:hidden">
+            <span className="truncate text-sm font-bold">{user.name}</span>
+            <span className="truncate text-xs text-muted">{user.role.name}</span>
+          </div>
+        </Link>
         <form action={logoutAction} className="ml-auto">
           <button type="submit" title={t("common.signOut")} aria-label={t("common.signOut")} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-soft hover:bg-chip">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

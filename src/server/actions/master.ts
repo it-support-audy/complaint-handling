@@ -195,6 +195,9 @@ const branchSchema = z.object({
   picUserId: optUuid,
   spvUserId: optUuid,
   amUserId: optUuid,
+  tier: z.string().trim().max(40).optional().default(""),
+  surveyTarget: z.number().int().min(0).max(100_000).optional().default(0),
+  mapsUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ }).max(500)]).optional().default(""),
   active: z.boolean(),
 });
 
@@ -221,6 +224,9 @@ export async function saveBranchAction(input: z.input<typeof branchSchema>): Pro
       picUserId: v.picUserId,
       spvUserId: v.spvUserId,
       amUserId: v.amUserId,
+      tier: v.tier || null,
+      surveyTarget: v.surveyTarget,
+      mapsUrl: v.mapsUrl || null,
       active: v.active,
     };
     if (v.id) await db.update(branches).set(values).where(eq(branches.id, v.id));

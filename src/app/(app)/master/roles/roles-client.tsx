@@ -214,10 +214,10 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
                   </tr>
                 </thead>
                 <tbody>
-                  {(["main", "master"] as const).flatMap((group) => [
+                  {(["main", "data", "master"] as const).flatMap((group) => [
                     <tr key={group}>
                       <td colSpan={ACTIONS.length + 2} className="px-2 pt-3 pb-1 text-[11px] font-extrabold tracking-wide text-muted uppercase">
-                        {t(group === "main" ? "roles.gMain" : "roles.gMaster")}
+                        {t(group === "main" ? "roles.gMain" : group === "data" ? "roles.gData" : "roles.gMaster")}
                       </td>
                     </tr>,
                     ...MODULES.filter((m) => m.group === group).map((m) => (

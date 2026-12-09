@@ -19,7 +19,7 @@ import { relations } from "drizzle-orm";
 
 export const scopeEnum = pgEnum("data_scope", ["own", "branch", "area", "all"]);
 export const teamEnum = pgEnum("team", ["patrel", "branch", "management"]);
-export const sourceEnum = pgEnum("complaint_source", ["pr", "gr", "ots", "email", "sosmed"]);
+export const sourceEnum = pgEnum("complaint_source", ["pr", "gr", "ots", "email", "sosmed", "survey"]);
 export const categoryEnum = pgEnum("complaint_category", ["clinical", "ops"]);
 export const severityEnum = pgEnum("complaint_severity", ["mild", "hard", "special"]);
 export const priorityEnum = pgEnum("complaint_priority", ["critical", "high", "medium", "low"]);
@@ -36,7 +36,11 @@ export const notifKindEnum = pgEnum("notification_kind", [
   "approval",
   "decision",
   "ticket",
+  "report",
 ]);
+export const kbCategoryEnum = pgEnum("kb_category", ["sop", "tpl", "script", "policy", "file"]);
+/** Reviews that cannot be matched to a patient: not yet reported / reported / no owner. */
+export const unidStatusEnum = pgEnum("review_unid_status", ["not", "rep", "noowner"]);
 export const compTypeEnum = pgEnum("compensation_type", ["refund", "voucher"]);
 export const compStatusEnum = pgEnum("compensation_status", ["pending", "approved", "rejected", "done"]);
 export const approverEnum = pgEnum("approver_level", ["area", "patrel", "ceo"]);
@@ -87,6 +91,8 @@ export const users = pgTable("users", {
   active: boolean("active").notNull().default(true),
   /** On leave up to and including this date (day-off warnings). */
   leaveUntil: date("leave_until"),
+  /** Weekly days off, 0 = Monday … 6 = Sunday. */
+  weeklyOff: jsonb("weekly_off").$type<number[]>().notNull().default([]),
   /** Personal dashboard cards; null = default layout. */
   dashLayout: jsonb("dash_layout"),
   lastLoginAt: ts("last_login_at"),
@@ -103,6 +109,12 @@ export const branches = pgTable("branches", {
   picUserId: uuid("pic_user_id").references((): AnyPgColumn => users.id),
   spvUserId: uuid("spv_user_id").references((): AnyPgColumn => users.id),
   amUserId: uuid("am_user_id").references((): AnyPgColumn => users.id),
+  /** Clinic class shown in survey recaps (Luxury, Premiere, New 2025 …). */
+  tier: text("tier"),
+  /** Monthly target of patients filling the survey link (Raport Clinic). */
+  surveyTarget: integer("survey_target").notNull().default(0),
+  /** Google Maps link of the branch profile. */
+  mapsUrl: text("maps_url"),
   active: boolean("active").notNull().default(true),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
@@ -278,6 +290,12 @@ export const completions = pgTable("complaint_completions", {
   solutionText: text("solution_text").notNull(),
   rootCauseCategory: text("root_cause_category"),
   rootCause: text("root_cause"),
+  specialist: text("specialist"),
+  /** Value of the complained transaction (Rp). */
+  transactionValue: integer("transaction_value"),
+  /** Taxonomy (unit, domain, category) checked by Tim Patrel. */
+  verifiedById: uuid("verified_by_id").references(() => users.id),
+  verifiedAt: ts("verified_at"),
   scoreCompleteness: smallint("score_completeness").notNull(),
   scoreSolution: smallint("score_solution").notNull(),
   scoreResolved: smallint("score_resolved").notNull(),
@@ -485,3 +503,164 @@ export const compensationsRelations = relations(compensations, ({ one }) => ({
   decidedBy: one(users, { fields: [compensations.decidedById], references: [users.id], relationName: "compDecider" }),
   handledBy: one(users, { fields: [compensations.handledById], references: [users.id], relationName: "compHandler" }),
 }));
+
+/** Date ranges a user is away (leave, sick, public holiday). */
+export const userLeaves = pgTable(
+  "user_leaves",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    fromDate: date("from_date").notNull(),
+    toDate: date("to_date").notNull(),
+    reason: text("reason").notNull(),
+  },
+  (t) => [index("user_leaves_user_idx").on(t.userId)],
+);
+
+/** One imported file of monthly patient-survey answers. */
+export const surveyBatches = pgTable("survey_batches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  month: text("month").notNull(),
+  fileName: text("file_name").notNull(),
+  rowCount: integer("row_count").notNull(),
+  importedById: uuid("imported_by_id")
+    .notNull()
+    .references(() => users.id),
+  importedAt: ts("imported_at").notNull().defaultNow(),
+});
+
+export const surveyResponses = pgTable(
+  "survey_responses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => surveyBatches.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id),
+    /** YYYY-MM the answer counts for. */
+    month: text("month").notNull(),
+    submittedAt: ts("submitted_at").notNull(),
+    doctorName: text("doctor_name"),
+    specialist: text("specialist"),
+    /** Score 1–5 per survey unit (RCP, Dokter Gigi, …). */
+    scores: jsonb("scores").$type<Record<string, number>>().notNull(),
+    /** 0–10 "would you recommend the clinic". */
+    recommend: smallint("recommend"),
+    awareness: text("awareness"),
+    comment: text("comment"),
+    respondentName: text("respondent_name"),
+    respondentPhone: text("respondent_phone"),
+    tag: text("tag"),
+    mentionedName: text("mentioned_name"),
+    complaintId: uuid("complaint_id").references(() => complaints.id, { onDelete: "set null" }),
+  },
+  (t) => [index("survey_responses_month_idx").on(t.month, t.branchId)],
+);
+
+export const googleReviews = pgTable(
+  "google_reviews",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Review id from the import file, to skip duplicates. */
+    externalId: text("external_id").unique(),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id),
+    author: text("author").notNull(),
+    rating: smallint("rating").notNull(),
+    text: text("text").notNull().default(""),
+    reviewedAt: ts("reviewed_at").notNull(),
+    reply: text("reply"),
+    repliedAt: ts("replied_at"),
+    repliedById: uuid("replied_by_id").references(() => users.id),
+    ackRcp: text("ack_rcp"),
+    ackMention: text("ack_mention"),
+    ackById: uuid("ack_by_id").references(() => users.id),
+    ackAt: ts("ack_at"),
+    appreciation: boolean("appreciation").notNull().default(false),
+    unidentified: boolean("unidentified").notNull().default(false),
+    unidStatus: unidStatusEnum("unid_status").notNull().default("not"),
+    complaintId: uuid("complaint_id").references(() => complaints.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("google_reviews_branch_idx").on(t.branchId, t.reviewedAt)],
+);
+
+export const kbArticles = pgTable("kb_articles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  category: kbCategoryEnum("category").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  /** Shared file link (category "file"). */
+  link: text("link"),
+  /** Shown on the message board at the top of the knowledge base. */
+  pinned: boolean("pinned").notNull().default(false),
+  createdById: uuid("created_by_id")
+    .notNull()
+    .references(() => users.id),
+  updatedById: uuid("updated_by_id").references(() => users.id),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Monthly pricing-SOP violations per doctor (Patrel's Performance → Insight). */
+export const sopViolations = pgTable("sop_violations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  month: text("month").notNull(),
+  branchId: uuid("branch_id")
+    .notNull()
+    .references(() => branches.id),
+  doctorName: text("doctor_name").notNull(),
+  kind: smallint("kind").notNull(),
+  amount: integer("amount").notNull().default(0),
+  createdById: uuid("created_by_id")
+    .notNull()
+    .references(() => users.id),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** Positive respondents typed in by Patrel for the Raport Clinic. */
+export const raportInputs = pgTable(
+  "raport_inputs",
+  {
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    positive: integer("positive").notNull(),
+    updatedById: uuid("updated_by_id").references(() => users.id),
+  },
+  (t) => [primaryKey({ columns: [t.branchId, t.month] })],
+);
+
+/** SPV notes per Patrel member and month. */
+export const perfNotes = pgTable(
+  "perf_notes",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    note: text("note").notNull(),
+    updatedById: uuid("updated_by_id").references(() => users.id),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.month] })],
+);
+
+/** Survey samples sent per Patrel member per day (daily report). */
+export const surveySamples = pgTable(
+  "survey_samples",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date("day").notNull(),
+    filled: integer("filled").notNull().default(0),
+    sent: integer("sent").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.day] })],
+);

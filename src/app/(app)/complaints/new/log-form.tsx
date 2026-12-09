@@ -26,7 +26,19 @@ function Group({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-export function LogForm({ branches, people, meId, canOpenCase }: { branches: { id: string; name: string }[]; people: Person[]; meId: string; canOpenCase: boolean }) {
+export function LogForm({
+  branches,
+  people,
+  meId,
+  canOpenCase,
+  urgent,
+}: {
+  branches: { id: string; name: string }[];
+  people: Person[];
+  meId: string;
+  canOpenCase: boolean;
+  urgent: string;
+}) {
   const { t, locale, dict } = useI18n();
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -289,7 +301,12 @@ export function LogForm({ branches, people, meId, canOpenCase }: { branches: { i
               ))}
             </select>
           </div>
-          {awayCount ? <span className="text-[13px] font-semibold text-warn">⚠ {t("away.warn")}</span> : null}
+          {awayCount ? (
+            <span className="text-[13px] font-semibold text-warn">
+              ⚠ {t("away.warn")}
+              {urgent ? ` ${urgent}` : ""}
+            </span>
+          ) : null}
         </Group>
 
         <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-canvas p-3 text-sm">

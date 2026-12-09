@@ -13,6 +13,7 @@ import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, can } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
 import type { RichNode } from "@/lib/rich";
 import { activeUsers } from "@/server/queries";
+import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
 import { CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
 import { CompensationCard, type CompItem } from "./compensation";
@@ -36,7 +37,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
           branch: true,
           owner: { columns: { id: true, name: true } },
           createdBy: { columns: { name: true } },
-          members: { with: { user: { columns: { id: true, name: true, team: true, leaveUntil: true } }, addedBy: { columns: { name: true } } } },
+          members: { with: { user: { columns: { id: true, name: true, team: true, leaveUntil: true, weeklyOff: true } }, addedBy: { columns: { name: true } } } },
           stageLog: { with: { contact: { columns: { name: true, team: true } } }, orderBy: asc(stageLog.createdAt) },
           posts: { with: { author: { columns: { id: true, name: true } } }, orderBy: asc(complaintPosts.createdAt) },
           completion: true,
@@ -159,7 +160,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     };
   });
 
-  const [doctors, people, units, nodes] = await Promise.all([
+  const [doctors, people, units, nodes, leave, urgent] = await Promise.all([
     canClose
       ? db
           .selectDistinct({ name: completions.doctorName })
@@ -171,10 +172,12 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     canEdit ? activeUsers() : Promise.resolve([]),
     canClose ? db.select().from(taxonomyUnits).where(eq(taxonomyUnits.active, true)).orderBy(asc(taxonomyUnits.position)) : Promise.resolve([]),
     canClose ? db.select().from(taxonomyNodes).where(eq(taxonomyNodes.active, true)).orderBy(asc(taxonomyNodes.level), asc(taxonomyNodes.position)) : Promise.resolve([]),
+    onLeaveIds(),
+    getEmergency(),
   ]);
   // Assigned people who are probably not in the office today.
   const away = joined
-    .map((m) => ({ name: m.user.name, why: awayReason(m.user, now) }))
+    .map((m) => ({ name: m.user.name, why: awayReason({ ...m.user, onLeave: leave.has(m.user.id) }, now) }))
     .filter((a): a is { name: string; why: "leave" | "dayoff" } => a.why !== null);
   const compItems: CompItem[] = c.compensations.map((x) => ({
     id: x.id,
@@ -255,6 +258,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
         <Card className="flex flex-wrap items-center gap-2 !bg-warn-soft !py-3 text-sm">
           <strong>⚠ {t("away.title")}</strong>
           <span className="text-soft">{away.map((a) => `${a.name} (${t(`away.${a.why}`)})`).join(", ")}</span>
+          {urgent ? <span className="w-full text-[13px] font-semibold">{t("away.urgent", urgent)}</span> : null}
         </Card>
       ) : null}
 

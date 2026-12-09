@@ -43,6 +43,9 @@ export default async function BranchesPage() {
           picUserId: b.picUserId ?? "",
           spvUserId: b.spvUserId ?? "",
           amUserId: b.amUserId ?? "",
+          tier: b.tier ?? "",
+          surveyTarget: b.surveyTarget,
+          mapsUrl: b.mapsUrl ?? "",
           active: b.active,
           open: openBy.get(b.id) ?? 0,
         }))}

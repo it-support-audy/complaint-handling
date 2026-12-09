@@ -16,6 +16,9 @@ type Branch = {
   picUserId: string;
   spvUserId: string;
   amUserId: string;
+  tier: string;
+  surveyTarget: number;
+  mapsUrl: string;
   active: boolean;
   open: number;
 };
@@ -53,7 +56,7 @@ export function BranchesClient({
     setDraft(
       b
         ? { ...b, newArea: "" }
-        : { code: "", name: "", city: "", address: "", areaId: areas[0]?.id ?? "", picUserId: "", spvUserId: "", amUserId: "", active: true, newArea: "" },
+        : { code: "", name: "", city: "", address: "", areaId: areas[0]?.id ?? "", picUserId: "", spvUserId: "", amUserId: "", tier: "", surveyTarget: 0, mapsUrl: "", active: true, newArea: "" },
     );
   };
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d));
@@ -202,6 +205,20 @@ export function BranchesClient({
               {personSelect("picUserId", t("branches.pic"))}
               {personSelect("spvUserId", t("branches.spv"))}
               {personSelect("amUserId", t("branches.am"))}
+              <Field label={t("branches.fTier")} hint={t("branches.fTierHint")}>
+                <input className={inputCls} list="branch-tiers" value={draft.tier} onChange={(e) => set("tier", e.target.value)} />
+                <datalist id="branch-tiers">
+                  {["Luxury", "Premiere", "New 2025", "New 2024"].map((x) => (
+                    <option key={x} value={x} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field label={t("branches.fTarget")} hint={t("branches.fTargetHint")}>
+                <input className={inputCls} type="number" min={0} value={draft.surveyTarget} onChange={(e) => set("surveyTarget", Math.max(0, Math.round(Number(e.target.value) || 0)))} />
+              </Field>
+              <Field label={t("branches.fMaps")} className="sm:col-span-2">
+                <input className={inputCls} type="url" placeholder="https://maps.google.com/…" value={draft.mapsUrl} onChange={(e) => set("mapsUrl", e.target.value)} />
+              </Field>
             </div>
             <label className="flex items-center gap-2 text-sm font-semibold">
               <input type="checkbox" checked={draft.active} onChange={(e) => set("active", e.target.checked)} className="h-4 w-4 accent-[#0B7F70]" />

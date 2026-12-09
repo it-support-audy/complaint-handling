@@ -45,6 +45,46 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M10 21v-6h4v6" />
     </>
   ),
+  survey: (
+    <>
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M9 8h6M9 12h6M9 16h3" />
+    </>
+  ),
+  reviews: <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" />,
+  history: (
+    <>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5M12 7v5l3 2" />
+    </>
+  ),
+  raport: (
+    <>
+      <path d="M6 3h9l4 4v14H6z" />
+      <path d="M15 3v4h4M9 13l2 2 4-4" />
+    </>
+  ),
+  insights: (
+    <>
+      <path d="M3 21h18" />
+      <rect x="5" y="11" width="3" height="7" rx="1" />
+      <rect x="10.5" y="6" width="3" height="12" rx="1" />
+      <rect x="16" y="9" width="3" height="9" rx="1" />
+    </>
+  ),
+  perf: (
+    <>
+      <path d="M8 21h8M12 17v4" />
+      <path d="M7 4h10v5a5 5 0 0 1-10 0z" />
+      <path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4" />
+    </>
+  ),
+  kb: (
+    <>
+      <path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" />
+      <path d="M4 19V5M9 7h6" />
+    </>
+  ),
   tax: (
     <>
       <path d="M3 6h18M7 12h14M11 18h10" />

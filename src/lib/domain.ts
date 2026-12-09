@@ -1,4 +1,4 @@
-export const SOURCES = ["pr", "gr", "ots", "email", "sosmed"] as const;
+export const SOURCES = ["pr", "gr", "ots", "email", "sosmed", "survey"] as const;
 export const CATEGORIES = ["clinical", "ops"] as const;
 export const SEVERITIES = ["mild", "hard", "special"] as const;
 export const PRIORITIES = ["critical", "high", "medium", "low"] as const;
@@ -107,20 +107,36 @@ export function avatarColors(seed: string): [string, string] {
 }
 
 /** Voucher kinds offered as compensation. */
+/** Dental specialities used in history, survey and PSI. */
+export const SPECIALISTS = ["GP", "Sp.Ort", "Sp.KG", "Sp.KGA", "Sp.BM", "Sp.Pros", "Sp.Perio", "Sp.PM", "Sp.RKG"] as const;
+
 export const VOUCHER_TYPES = ["discount", "control", "scaling"] as const;
 export type VoucherType = (typeof VOUCHER_TYPES)[number];
 
 /** Today's date in Jakarta, YYYY-MM-DD. */
 export const jakartaDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(d);
 
+/** Day of the week in Jakarta, 0 = Monday … 6 = Sunday. */
+export function jakartaWeekday(d = new Date()) {
+  const wd = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", weekday: "short" }).format(d);
+  return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(wd);
+}
+
+export const LEAVE_REASONS = ["annual", "sick", "holiday", "other"] as const;
+
+/** Patrel always has Saturday and Sunday off. */
+export const PATREL_OFF = [5, 6];
+
+export type AwayInput = { team: string; leaveUntil: string | null; weeklyOff?: number[] | null; onLeave?: boolean };
+
 /**
- * Whether someone is probably not in the office: on leave (until and including leaveUntil),
- * or on the Patrel team's day off (Saturday / Sunday, Jakarta time).
+ * Whether someone is probably not in the office: on leave (a leave entry covering today, or
+ * until and including leaveUntil), or on their weekly day off (Patrel: Saturday / Sunday).
  */
-export function awayReason(u: { team: string; leaveUntil: string | null }, now = new Date()): "leave" | "dayoff" | null {
-  if (u.leaveUntil && u.leaveUntil >= jakartaDay(now)) return "leave";
-  const wd = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", weekday: "short" }).format(now);
-  if (u.team === "patrel" && (wd === "Sat" || wd === "Sun")) return "dayoff";
+export function awayReason(u: AwayInput, now = new Date()): "leave" | "dayoff" | null {
+  if (u.onLeave || (u.leaveUntil && u.leaveUntil >= jakartaDay(now))) return "leave";
+  const wd = jakartaWeekday(now);
+  if ((u.team === "patrel" && PATREL_OFF.includes(wd)) || u.weeklyOff?.includes(wd)) return "dayoff";
   return null;
 }
 

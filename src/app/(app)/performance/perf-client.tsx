@@ -1,0 +1,313 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { ErrorNote, Field, btnCls, cn, inputCls } from "@/components/ui";
+import { useI18n } from "@/i18n/client";
+import { SOP_KINDS } from "@/lib/raport";
+import { addSopAction, deleteSopAction, importSopAction, saveSamplesAction, savePerfNoteAction, verifyTaxonomyAction } from "@/server/actions/reports";
+
+export function NoteInput({ userId, month, value }: { userId: string; month: string; value: string }) {
+  const { t } = useI18n();
+  const [v, setV] = useState(value);
+  const [busy, start] = useTransition();
+  const [saved, setSaved] = useState(false);
+  const save = () => {
+    if (v.trim() === value.trim()) return;
+    start(async () => {
+      const res = await savePerfNoteAction(userId, month, v);
+      setSaved(res.ok);
+    });
+  };
+  return (
+    <input
+      className={cn(inputCls, "!h-9", saved && "border-brand")}
+      placeholder={t("perf.notePh")}
+      aria-label={t("perf.cNote")}
+      value={v}
+      disabled={busy}
+      onChange={(e) => {
+        setV(e.target.value);
+        setSaved(false);
+      }}
+      onBlur={save}
+      onKeyDown={(e) => e.key === "Enter" && save()}
+    />
+  );
+}
+
+export function VerifyButton({ complaintId }: { complaintId: string }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  return (
+    <button
+      type="button"
+      className={btnCls("primary", "sm")}
+      disabled={busy}
+      onClick={() =>
+        start(async () => {
+          await verifyTaxonomyAction(complaintId);
+          router.refresh();
+        })
+      }
+    >
+      {t("perf.verify")}
+    </button>
+  );
+}
+
+const ddmmyyyy = (d: string) => d.split("-").reverse().join("/");
+
+export function DailyReport({
+  from,
+  to,
+  per,
+  samples,
+  cases,
+}: {
+  from: string;
+  to: string;
+  per: string;
+  samples: { name: string; filled: number; sent: number }[];
+  cases: { line: string; status: string }[];
+}) {
+  const { t, locale } = useI18n();
+  const router = useRouter();
+  const [greeting, setGreeting] = useState(t("perf.greetingDefault"));
+  const [inc, setInc] = useState({ survey: true, cases: true, status: true });
+  const [extra, setExtra] = useState("");
+  const [copied, setCopied] = useState(false);
+  const num = (n: number) => n.toLocaleString(locale === "id" ? "id-ID" : "en-US");
+  const withSamples = samples.filter((s) => s.sent > 0);
+  const lines = [greeting, "", `Tanggal: ${ddmmyyyy(from)}${to !== from ? ` s/d ${ddmmyyyy(to)}` : ""}`];
+  if (inc.survey) {
+    lines.push(`Jumlah sample yang disurvey: ${num(withSamples.reduce((a, s) => a + s.sent, 0))}`, "");
+    withSamples.forEach((s) => lines.push(`${s.name} ${num(s.filled)}/${num(s.sent)}`));
+    lines.push("", `Jumlah pasien isi link survey: ${num(withSamples.reduce((a, s) => a + s.filled, 0))}`);
+  }
+  lines.push(`Jumlah komplain: ${cases.length}`);
+  if (inc.cases && cases.length) {
+    lines.push("");
+    cases.forEach((c, i) => lines.push(`${i + 1}. ${c.line}${inc.status ? ` - ${c.status}` : ""}`));
+  }
+  if (extra.trim()) lines.push("", "Informasi tambahan:", extra.trim());
+  lines.push("", "Terima kasih.");
+  const report = lines.join("\n");
+  const go = (f: string, tt: string) => router.push(`/performance?${new URLSearchParams({ per, from: f, to: tt < f ? f : tt })}`);
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-2.5">
+          <Field label={t("perf.from")}>
+            <input type="date" className={inputCls} value={from} onChange={(e) => e.target.value && go(e.target.value, to)} />
+          </Field>
+          <Field label={t("perf.to")}>
+            <input type="date" className={inputCls} value={to} min={from} onChange={(e) => e.target.value && go(from, e.target.value)} />
+          </Field>
+        </div>
+        <Field label={t("perf.greeting")}>
+          <textarea className={cn(inputCls, "!h-20 py-2")} value={greeting} onChange={(e) => (setGreeting(e.target.value), setCopied(false))} />
+        </Field>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-bold">{t("perf.include")}</span>
+          {(["survey", "cases", "status"] as const).map((k) => (
+            <label key={k} className="inline-flex items-center gap-2 text-[13px]">
+              <input type="checkbox" checked={inc[k]} onChange={() => (setInc({ ...inc, [k]: !inc[k] }), setCopied(false))} />
+              {t(`perf.incl.${k}`)}
+            </label>
+          ))}
+        </div>
+        <Field label={t("perf.extra")}>
+          <textarea className={cn(inputCls, "!h-16 py-2")} placeholder={t("perf.extraPh")} value={extra} onChange={(e) => (setExtra(e.target.value), setCopied(false))} />
+        </Field>
+      </div>
+      <div className="flex flex-col gap-2">
+        <pre className="m-0 max-h-[420px] min-h-60 overflow-auto rounded-xl bg-[#F2F8F9] p-3.5 font-sans text-[13px] whitespace-pre-wrap">{report}</pre>
+        <button
+          type="button"
+          className={btnCls(copied ? "outline" : "primary", "sm") + " self-end"}
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(report);
+              setCopied(true);
+            } catch {
+              setCopied(false);
+            }
+          }}
+        >
+          {copied ? t("perf.copied") : t("perf.copy")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function SampleTable({ day, canEdit, rows }: { day: string; canEdit: boolean; rows: { userId: string; name: string; filled: number; sent: number }[] }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [v, setV] = useState(rows);
+  const [msg, setMsg] = useState("");
+  const set = (i: number, k: "filled" | "sent", n: string) => {
+    setV((cur) => cur.map((r, j) => (j === i ? { ...r, [k]: Math.max(0, Math.round(Number(n) || 0)) } : r)));
+    setMsg("");
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <table className="w-full border-collapse text-[13px]">
+        <thead>
+          <tr className="border-b border-line text-left text-xs text-muted">
+            <th className="px-1.5 py-2 font-bold">Patrel</th>
+            <th className="px-1.5 py-2 text-center font-bold">{t("perf.filled")}</th>
+            <th className="px-1.5 py-2 text-center font-bold">{t("perf.sent")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {v.map((r, i) => (
+            <tr key={r.userId} className="border-b border-[#EEF4F5]">
+              <td className="px-1.5 py-1.5 font-semibold">{r.name}</td>
+              {(["filled", "sent"] as const).map((k) => (
+                <td key={k} className="px-1.5 py-1.5 text-center">
+                  {canEdit ? (
+                    <input type="number" min={0} aria-label={`${r.name} ${t(`perf.${k}`)}`} className="h-8 w-20 rounded-lg border border-line-strong px-2 text-center" value={r[k]} onChange={(e) => set(i, k, e.target.value)} />
+                  ) : (
+                    r[k]
+                  )}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {canEdit ? (
+        <div className="flex items-center gap-2">
+          {msg ? <span className="text-[13px] font-semibold text-ok">{msg}</span> : null}
+          <button
+            type="button"
+            className={btnCls("primary", "sm") + " ml-auto"}
+            disabled={busy}
+            onClick={() =>
+              start(async () => {
+                const res = await saveSamplesAction(day, v.map(({ userId, filled, sent }) => ({ userId, filled, sent })));
+                setMsg(res.ok ? t("common.saved") : t(res.error));
+                router.refresh();
+              })
+            }
+          >
+            {t("common.save")}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function SopForm({ month, branches, doctors }: { month: string; branches: { id: string; name: string }[]; doctors: string[] }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [f, setF] = useState({ month, branchId: branches[0]?.id ?? "", doctorName: "", kind: 0, amount: 0 });
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  return (
+    <div className="flex flex-col gap-2.5 rounded-xl border border-line p-3">
+      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[150px_1fr_1fr_1fr_140px_auto] lg:items-end">
+        <Field label={t("perf.sMonth")}>
+          <input type="month" className={inputCls} value={f.month} onChange={(e) => setF({ ...f, month: e.target.value })} />
+        </Field>
+        <Field label={t("perf.sBranch")}>
+          <select className={inputCls} value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label={t("perf.sDoctor")}>
+          <input className={inputCls} list="sop-doctors" value={f.doctorName} onChange={(e) => setF({ ...f, doctorName: e.target.value })} />
+          <datalist id="sop-doctors">
+            {doctors.map((d) => (
+              <option key={d} value={d} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label={t("perf.sType")}>
+          <select className={inputCls} value={f.kind} onChange={(e) => setF({ ...f, kind: Number(e.target.value) })}>
+            {SOP_KINDS.map((k, i) => (
+              <option key={k} value={i}>
+                {t(`perf.sKinds.${k}`)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label={t("perf.sAmount")}>
+          <input type="number" min={0} step={1000} className={inputCls} value={f.amount} onChange={(e) => setF({ ...f, amount: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+        </Field>
+        <button
+          type="button"
+          className={btnCls("primary")}
+          disabled={busy || !f.doctorName.trim() || !/^\d{4}-\d{2}$/.test(f.month)}
+          onClick={() =>
+            start(async () => {
+              const res = await addSopAction(f);
+              if (!res.ok) return setErr(t(res.error));
+              setErr("");
+              setF({ ...f, doctorName: "", amount: 0 });
+              router.refresh();
+            })
+          }
+        >
+          {t("perf.sAdd")}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-2.5">
+        <span className="text-xs text-muted">{t("perf.sTpl")}</span>
+        <input
+          type="file"
+          accept=".csv,text/csv"
+          aria-label={t("perf.sImp")}
+          disabled={busy}
+          className="max-w-full text-sm file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-chip file:px-4 file:py-2 file:font-bold"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            start(async () => {
+              const res = await importSopAction(await file.text());
+              if (!res.ok) return setErr(t(res.error));
+              setErr("");
+              setMsg(t("perf.sImpd", { n: res.imported, skip: res.skipped }));
+              router.refresh();
+            });
+          }}
+        />
+        {msg ? <span className="text-[13px] font-semibold text-ok">{msg}</span> : null}
+      </div>
+      {err ? <ErrorNote>{err}</ErrorNote> : null}
+    </div>
+  );
+}
+
+export function SopDelete({ id }: { id: string }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  return (
+    <button
+      type="button"
+      className={btnCls("ghost", "sm")}
+      disabled={busy}
+      onClick={() => {
+        if (!window.confirm(t("perf.confirmDelete"))) return;
+        start(async () => {
+          await deleteSopAction(id);
+          router.refresh();
+        });
+      }}
+    >
+      {t("common.delete")}
+    </button>
+  );
+}

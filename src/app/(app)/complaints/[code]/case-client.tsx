@@ -7,7 +7,7 @@ import { CallOutHost, CallOutTrigger } from "@/components/call-out";
 import { AttachmentList, FileAttach, type Attachment } from "@/components/file-attach";
 import { Avatar, Button, Card, ErrorNote, Field, Modal, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { CLASSIFICATIONS, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, SOURCES, type Priority, type Severity, type Source } from "@/lib/domain";
+import { CLASSIFICATIONS, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, SOURCES, type Priority, type Severity, type Source, SPECIALISTS } from "@/lib/domain";
 import { numberTaxonomy, type TaxNode } from "@/lib/taxonomy";
 import {
   addPostAction,
@@ -423,6 +423,8 @@ export function CompleteCase({
     patientResponse: "pos",
     unitId: "",
     doctorName: "",
+    specialist: "",
+    transactionValue: null,
     domainId: "",
     categoryId: "",
     treatmentId: "",
@@ -552,6 +554,26 @@ export function CompleteCase({
                       <option key={d} value={d} />
                     ))}
                   </datalist>
+                </Field>
+                <Field label={t("case.fSpecialist")}>
+                  <select className={inputCls} disabled={!isDoctor} value={isDoctor ? f.specialist : ""} onChange={(e) => set("specialist", e.target.value)}>
+                    <option value="">{t("common.pick")}</option>
+                    {SPECIALISTS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t("case.fTrxValue")} hint={t("case.fTrxHint")}>
+                  <input
+                    className={inputCls}
+                    type="number"
+                    min={0}
+                    step={1000}
+                    value={f.transactionValue ?? ""}
+                    onChange={(e) => set("transactionValue", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                  />
                 </Field>
                 {taxSelect("domainId", t("case.domain"), domains, { categoryId: "", treatmentId: "", subTreatmentId: "" })}
                 {taxSelect("categoryId", t("case.fCat"), categories, { treatmentId: "", subTreatmentId: "" })}

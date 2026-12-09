@@ -54,12 +54,13 @@ Semua pemeriksaan dilakukan di server (`src/server/session.ts`); menu yang tidak
 ## Struktur
 
 ```
-src/app/(app)/        halaman setelah login: dashboard, my-cases, complaints, master
+src/app/(app)/        halaman setelah login: dashboard, my-cases, complaints, master,
+                      history, surveys, reviews, raport, insights, performance, kb, profile
 src/app/login/        halaman login
 src/server/actions/   server actions (app, master data, komplain)
 src/server/           sesi + hak akses, query, pembuatan kasus
 src/db/               skema Drizzle, koneksi, migrasi, seed
-src/lib/              aturan domain (SLA, skor), RBAC, taksonomi, rich text
+src/lib/              aturan domain (SLA, skor, PSI, survei, review), RBAC, taksonomi, CSV, periode
 src/i18n/             teks Indonesia dan Inggris
 drizzle/              berkas migrasi SQL
 ```
@@ -92,6 +93,19 @@ drizzle/              berkas migrasi SQL
 - Catat komplain: opsi "Telepon balik hari ini sebelum 17:00" (pengingat di kasus sampai ada respons) dan panduan "Sampaikan sekarang".
 - Kompensasi: Refund/deposit (no. invoice diisi manual) atau Voucher (diskon perawatan / kontrol gratis / scaling gratis). Approver menurut total: ≤ Rp 1 jt Area Manager cabang, ≤ Rp 5 jt Head of Patrel, di atasnya Management (CEO). Setelah disetujui diteruskan ke Finance (refund) atau Marketing (voucher), yang menandai selesai. Semua yang terlibat otomatis masuk ke kasus dan mendapat notifikasi.
 
+## Menu data (Fase 2)
+
+- **Riwayat komplain**: semua kasus dengan filter dokter, spesialis, domain, unit, cabang, dan periode; grafik per bulan, kategori, penangan, dan treatment; export .xlsx / .csv sesuai filter.
+- **Hasil survei**: jawaban Google Form diimport per bulan dari CSV (Google Sheets › File › Download › CSV; kolom dicocokkan dengan judul pertanyaan, pakai template). Rekap per cabang (merah bila rata-rata < 4,80; Appointment dan Pembayaran hanya untuk klinik Luxury), tag apresiasi/masukan, nama yang disebut, dan **Jadikan komplain** untuk skor ≤ 3. Tim cabang hanya melihat skor dan komentar (tanpa kontak pasien).
+- **Google Reviews**: review diimport dari CSV atau dicatat manual (ID yang sama dilewati). Bintang 1–3 dengan ulasan bisa otomatis jadi komplain. Target: setiap review buruk diimbangi 10 review baik di bulan yang sama. Balasan disimpan di aplikasi lalu ditempel manual di Google Maps; acknowledge (RCP + nama yang disebut), apresiasi, dan status Unidentified.
+- **Raport Clinic**: PSI per cabang = skor link survei (35%) + responden positif (45%) + skor handling (20%), lalu poin 40 / 30 / 20 / 0. Target link survei diisi di Cabang; responden positif bisa diketik Patrel. Tombol kirim notifikasi ke SPV/PIC/AM, dan papan peringkat SPV.
+- **Insight**: tren komplain, SLA, isu berulang + root cause, PSI per spesialis, komplain per treatment, apresiasi & masukan, Source of Awareness, NPS, pelanggaran SOP harga, dan daftar refund/voucher (export).
+- **Patrel's Performance**: skor handling per anggota Patrel, catatan SPV, laporan harian siap tempel ke WhatsApp, input jumlah survei per hari, verifikasi taksonomi kasus yang ditutup, dan input / import pelanggaran SOP harga.
+- **Basis pengetahuan**: SOP, template balasan, script telepon, kebijakan, dan file; artikel bisa disematkan ke papan pengumuman.
+- **Profil**: hari libur mingguan dan cuti per pengguna (dipakai untuk peringatan tidak di kantor) serta kontak darurat yang ditampilkan di peringatan.
+
+Integrasi Google Form dan Google Business Profile **belum tersambung lewat API**; datanya masuk lewat import CSV atau input manual.
+
 ## Belum termasuk (fase berikutnya)
 
-Survei kepuasan, riwayat, Insights, Raport Clinic, Performance, knowledge base, Google Reviews, ringkasan AI, pembatasan percobaan login.
+Sinkron otomatis Google Form / Google Business Profile, ringkasan AI, pembatasan percobaan login.
