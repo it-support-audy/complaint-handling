@@ -103,7 +103,7 @@ drizzle/              berkas migrasi SQL
 - **Insight**: tren komplain, SLA, isu berulang + root cause, PSI per spesialis, komplain per treatment, apresiasi & masukan, Source of Awareness, NPS, pelanggaran SOP harga, dan daftar refund/voucher (export).
 - **Patrel's Performance**: skor handling per anggota Patrel, catatan SPV, laporan harian siap tempel ke WhatsApp, input jumlah survei per hari, verifikasi taksonomi kasus yang ditutup, dan input / import pelanggaran SOP harga.
 - **Basis pengetahuan**: SOP, template balasan, script telepon, kebijakan, dan file; artikel bisa disematkan ke papan pengumuman.
-- **Profil**: hari libur mingguan dan cuti per pengguna (dipakai untuk peringatan tidak di kantor) serta kontak darurat yang ditampilkan di peringatan.
+- **Profil**: ganti kata sandi sendiri (kata sandi lama yang salah ikut dihitung di pembatasan login), hari libur mingguan dan cuti per pengguna (dipakai untuk peringatan tidak di kantor) serta kontak darurat yang ditampilkan di peringatan.
 
 Integrasi Google Form dan Google Business Profile **belum tersambung lewat API**; datanya masuk lewat import CSV atau input manual.
 

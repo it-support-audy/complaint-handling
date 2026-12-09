@@ -9,7 +9,7 @@ import { dayStart } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { getEmergency, onLeaveIds } from "@/server/away";
 import { requireUser } from "@/server/session";
-import { EmergencyForm, LeaveForm, LeaveDelete, WeeklyOff } from "./profile-client";
+import { EmergencyForm, LeaveForm, LeaveDelete, PasswordForm, WeeklyOff } from "./profile-client";
 
 export default async function ProfilePage() {
   const user = await requireUser();
@@ -102,6 +102,10 @@ export default async function ProfilePage() {
         </div>
 
         <div className="flex flex-col gap-4">
+          <Card className="flex flex-col gap-2">
+            <h2 className="m-0 text-base font-extrabold">{t("profile.pwTitle")}</h2>
+            <PasswordForm />
+          </Card>
           <Card className="flex flex-col gap-2">
             <h2 className="m-0 text-base font-extrabold">{t("profile.previewTitle")}</h2>
             <span className="text-[13px] text-muted">{t("profile.previewHint")}</span>

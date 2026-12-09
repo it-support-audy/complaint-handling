@@ -5,7 +5,7 @@ import { useState, useTransition } from "react";
 import { ErrorNote, Field, btnCls, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { LEAVE_REASONS } from "@/lib/domain";
-import { addLeaveAction, deleteLeaveAction, saveEmergencyAction, setWeeklyOffAction } from "@/server/actions/profile";
+import { addLeaveAction, changePasswordAction, deleteLeaveAction, saveEmergencyAction, setWeeklyOffAction } from "@/server/actions/profile";
 
 export function WeeklyOff({ days, value, locked }: { days: string[]; value: number[]; locked: number[] }) {
   const router = useRouter();
@@ -143,5 +143,46 @@ export function EmergencyForm({ name, wa }: { name: string; wa: string }) {
         </button>
       </div>
     </div>
+  );
+}
+
+export function PasswordForm() {
+  const { t } = useI18n();
+  const [busy, start] = useTransition();
+  const empty = { current: "", next: "", confirm: "" };
+  const [f, setF] = useState(empty);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  const set = (k: keyof typeof empty) => (e: React.ChangeEvent<HTMLInputElement>) => (setF({ ...f, [k]: e.target.value }), setError(""), setDone(false));
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (f.next.length < 8) return setError(t("profile.pwErrShort"));
+    if (f.next !== f.confirm) return setError(t("profile.pwErrMatch"));
+    start(async () => {
+      const res = await changePasswordAction(f.current, f.next);
+      if (!res.ok) return setError(t(res.error));
+      setF(empty);
+      setDone(true);
+    });
+  };
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-2">
+      <Field label={t("profile.pwCurrent")}>
+        <input type="password" autoComplete="current-password" required className={inputCls} value={f.current} onChange={set("current")} />
+      </Field>
+      <Field label={t("profile.pwNew")} hint={t("profile.pwHint")}>
+        <input type="password" autoComplete="new-password" required minLength={8} className={inputCls} value={f.next} onChange={set("next")} />
+      </Field>
+      <Field label={t("profile.pwConfirm")}>
+        <input type="password" autoComplete="new-password" required className={inputCls} value={f.confirm} onChange={set("confirm")} />
+      </Field>
+      {error ? <ErrorNote>{error}</ErrorNote> : null}
+      <div className="flex items-center gap-2">
+        {done ? <span className="text-[13px] font-semibold text-ok">{t("profile.pwDone")}</span> : null}
+        <button type="submit" className={btnCls("primary", "sm") + " ml-auto"} disabled={busy}>
+          {t("profile.pwSave")}
+        </button>
+      </div>
+    </form>
   );
 }

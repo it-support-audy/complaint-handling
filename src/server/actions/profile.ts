@@ -5,7 +5,9 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { LEAVE_REASONS, PATREL_OFF } from "@/lib/domain";
-import { fail, guarded, type ActionResult } from "@/server/guard";
+import bcrypt from "bcryptjs";
+import { audit, fail, guarded, type ActionResult } from "@/server/guard";
+import { clearFailures, lockedMinutes, loginKeys, recordFailure } from "@/server/login-limit";
 import { actionUser, getCurrentUser } from "@/server/session";
 
 const { users, userLeaves, appSettings } = schema;
@@ -15,6 +17,33 @@ async function me() {
   const u = await getCurrentUser();
   if (!u) throw new Error("signed out");
   return u;
+}
+
+const passwordSchema = z.object({
+  current: z.string().min(1).max(200),
+  next: z.string().min(8).max(200),
+});
+
+/** The signed-in user changes their own password. Wrong current passwords count toward the login lock. */
+export async function changePasswordAction(current: string, next: string): Promise<ActionResult> {
+  return guarded(async () => {
+    const u = await me();
+    const parsed = passwordSchema.safeParse({ current, next });
+    if (!parsed.success) return fail("profile.pwErrShort");
+    const v = parsed.data;
+    if (v.next === v.current) return fail("profile.pwErrSame");
+    const [row] = await db.select({ email: users.email, hash: users.passwordHash }).from(users).where(eq(users.id, u.id));
+    if (!row) return fail("common.forbidden");
+    const keys = loginKeys(row.email, null);
+    if (await lockedMinutes(keys)) return fail("login.locked");
+    if (!(await bcrypt.compare(v.current, row.hash))) {
+      return fail((await recordFailure(keys)) ? "login.locked" : "profile.pwErrCurrent");
+    }
+    await db.update(users).set({ passwordHash: await bcrypt.hash(v.next, 10) }).where(eq(users.id, u.id));
+    await clearFailures(row.email);
+    await audit(u, "password.change", "user", u.id);
+    return { ok: true };
+  });
 }
 
 function touch() {
