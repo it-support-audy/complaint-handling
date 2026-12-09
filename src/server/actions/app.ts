@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { AuthError } from "next-auth";
+import { AuthError, CredentialsSignin } from "next-auth";
 import { and, eq, isNull } from "drizzle-orm";
 import { signIn, signOut } from "@/auth";
 import { db, schema } from "@/db";
@@ -11,7 +11,7 @@ import { cleanCard, layoutSchema, type DashCard } from "@/lib/dash";
 import { can } from "@/lib/rbac";
 import { getCurrentUser } from "@/server/session";
 
-export type LoginState = { error?: boolean };
+export type LoginState = { error?: "invalid" | "locked" };
 
 export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
   try {
@@ -22,7 +22,8 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
     });
     return {};
   } catch (e) {
-    if (e instanceof AuthError) return { error: true };
+    if (e instanceof CredentialsSignin && e.code === "locked") return { error: "locked" };
+    if (e instanceof AuthError) return { error: "invalid" };
     throw e; // the redirect on success is thrown too
   }
 }

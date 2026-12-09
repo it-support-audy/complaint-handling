@@ -24,7 +24,7 @@ export async function HeaderTools({ logButton = false }: { logButton?: boolean }
   const rows = await loadNotifications(user.id);
   const items: BellItem[] = rows.map((n) => ({
     id: n.id,
-    text: t(`enums.notif.${n.kind}`, { name: n.actor?.name ?? t("case.system") }),
+    text: n.kind === "sla" ? t(`enums.notifSla.${n.note}`) : t(`enums.notif.${n.kind}`, { name: n.actor?.name ?? t("case.system") }),
     meta: [n.complaint?.code, n.complaint?.summary ?? (n.kind === "report" ? n.note : null), fmtDate(n.createdAt, locale, true)].filter(Boolean).join(" · "),
     href: n.complaint?.code ? `/complaints/${n.complaint.code}` : n.kind === "report" ? "/raport" : "#",
     unread: !n.readAt,

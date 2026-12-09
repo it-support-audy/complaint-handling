@@ -16,6 +16,7 @@
     "vercel-build": "npm run db:migrate && next build"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "@electric-sql/pglite": "^0.6.3",
     "@neondatabase/serverless": "^1.2.2",
     "@tiptap/pm": "^3.35.2",

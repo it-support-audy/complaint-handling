@@ -37,6 +37,7 @@ export const notifKindEnum = pgEnum("notification_kind", [
   "decision",
   "ticket",
   "report",
+  "sla",
 ]);
 export const kbCategoryEnum = pgEnum("kb_category", ["sop", "tpl", "script", "policy", "file"]);
 /** Reviews that cannot be matched to a patient: not yet reported / reported / no owner. */
@@ -336,6 +337,41 @@ export const auditLog = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("audit_created_idx").on(t.createdAt)],
+);
+
+/** Failed sign-ins per key ("email:…" / "ip:…") for login rate limiting. */
+export const loginAttempts = pgTable("login_attempts", {
+  key: text("key").primaryKey(),
+  failures: integer("failures").notNull().default(0),
+  windowStart: ts("window_start").notNull().defaultNow(),
+  lockedUntil: ts("locked_until"),
+});
+
+export type CaseSummary = { overview: string; timeline: string[]; status: string; nextSteps: string[]; risks: string[] };
+
+/** Latest AI summary of a case (patient details are masked before they are sent). */
+export const caseSummaries = pgTable("case_summaries", {
+  complaintId: uuid("complaint_id")
+    .primaryKey()
+    .references(() => complaints.id, { onDelete: "cascade" }),
+  content: jsonb("content").$type<CaseSummary>().notNull(),
+  model: text("model").notNull(),
+  postCount: integer("post_count").notNull(),
+  generatedById: uuid("generated_by_id").references(() => users.id),
+  generatedAt: ts("generated_at").notNull().defaultNow(),
+});
+
+/** SLA reminders already sent, so the scheduled job notifies once per case and kind. */
+export const slaReminders = pgTable(
+  "sla_reminders",
+  {
+    complaintId: uuid("complaint_id")
+      .notNull()
+      .references(() => complaints.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    sentAt: ts("sent_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.complaintId, t.kind] })],
 );
 
 /* ---------- relations (for db.query.*) ---------- */

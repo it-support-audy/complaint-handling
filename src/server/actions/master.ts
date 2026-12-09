@@ -8,6 +8,7 @@ import { db, schema } from "@/db";
 import { SCOPES, TEAMS } from "@/lib/domain";
 import { DEFAULT_ROLES, sanitizeDataView, sanitizePermissions } from "@/lib/rbac";
 import { actionUser, ForbiddenError, type CurrentUser } from "@/server/session";
+import { clearFailures } from "@/server/login-limit";
 
 const { users, roles, branches, areas, userBranches, taxonomyUnits, taxonomyNodes, auditLog } = schema;
 
@@ -83,6 +84,8 @@ export async function saveUserAction(input: z.input<typeof userSchema>): Promise
       }
       if (v.branchIds.length) await tx.insert(userBranches).values(v.branchIds.map((branchId) => ({ userId: id!, branchId })));
     });
+    // A new password from the admin also lifts a sign-in lock on the account.
+    if (v.password) await clearFailures(v.email);
     await audit(me, v.id ? "update" : "create", "user", v.id ?? v.email, { ...base, passwordChanged: Boolean(v.password) });
     revalidatePath("/master/users");
     return done;

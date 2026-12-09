@@ -33,8 +33,9 @@ Untuk mengulang dari nol: hentikan server, hapus folder `.pglite`, lalu jalankan
 2. Di project Vercel: Storage → Create Database → Neon (region Singapore). Vercel mengisi `DATABASE_URL` secara otomatis.
 3. Tambahkan environment variable `AUTH_SECRET` (hasil `npx auth secret`).
 4. Deploy. Script `vercel-build` menjalankan migrasi database lalu build.
-5. Isi data awal sekali saja dari komputer lokal: salin `DATABASE_URL` Neon ke `.env.local`, isi `SEED_ADMIN_EMAIL` dan `SEED_PASSWORD`, lalu `npm run db:seed`. Setelah itu hapus lagi `DATABASE_URL` dari `.env.local` agar lokal kembali memakai PGlite.
-6. Cloudflare: arahkan domain ke Vercel dengan proxy aktif dan SSL mode Full (strict).
+5. Opsional: `ANTHROPIC_API_KEY` (ringkasan AI), `CRON_SECRET` (pengingat SLA, isi string acak panjang), dan `LOGIN_IP_HEADER=cf-connecting-ip` bila di belakang Cloudflare. Lihat `.env.example`.
+6. Isi data awal sekali saja dari komputer lokal: salin `DATABASE_URL` Neon ke `.env.local`, isi `SEED_ADMIN_EMAIL` dan `SEED_PASSWORD`, lalu `npm run db:seed`. Setelah itu hapus lagi `DATABASE_URL` dari `.env.local` agar lokal kembali memakai PGlite.
+7. Cloudflare: arahkan domain ke Vercel dengan proxy aktif dan SSL mode Full (strict).
 
 ## Hak akses
 
@@ -106,6 +107,12 @@ drizzle/              berkas migrasi SQL
 
 Integrasi Google Form dan Google Business Profile **belum tersambung lewat API**; datanya masuk lewat import CSV atau input manual.
 
-## Belum termasuk (fase berikutnya)
+## Keamanan & otomasi (Fase 3)
 
-Sinkron otomatis Google Form / Google Business Profile, ringkasan AI, pembatasan percobaan login.
+- **Pembatasan percobaan login**: 5 kali gagal untuk satu email dalam 15 menit, atau 30 kali gagal dari satu IP, mengunci login selama 15 menit (dicatat di audit log `login.locked`). Berlaku juga untuk panggilan langsung ke endpoint Auth.js. Login berhasil menghapus hitungan email itu; admin yang mengganti kata sandi pengguna di menu Pengguna juga membuka kuncinya.
+- **Ringkasan AI kasus** (opsional, aktif bila `ANTHROPIC_API_KEY` diisi): tombol di Detail kasus meringkas kronologi, percakapan, kompensasi, dan penyelesaian lewat Claude API (model bawaan `claude-opus-5-5`, ganti dengan `ANTHROPIC_MODEL`). Nama, telepon, No. MR, dan email pasien diganti placeholder sebelum dikirim; nama staf tetap dikirim. Hasil disimpan per kasus dan diberi tanda bila ada post baru sesudahnya.
+- **Pengingat SLA** (opsional, aktif bila `CRON_SECRET` diisi): Vercel Cron memanggil `/api/cron/sla` tiap hari pukul 08.00 WIB (`vercel.json`). Anggota kasus dan pemilik mendapat notifikasi in-app bila SLA solusi / penyelesaian tinggal < 24 jam atau terlewat, dan bila janji telepon balik terlewat. Tiap jenis pengingat dikirim sekali per kasus. Paket Vercel Hobby hanya boleh cron harian; di Pro jadwalnya bisa dibuat per jam.
+
+## Belum termasuk
+
+Sinkron otomatis Google Form / Google Business Profile dan CIS (sengaja dilewati; data masuk lewat import CSV atau input manual).

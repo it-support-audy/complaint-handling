@@ -17,8 +17,10 @@ import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
 import { CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
 import { CompensationCard, type CompItem } from "./compensation";
+import { AiSummaryCard, type AiSummaryData } from "./ai-summary";
+import { aiEnabled } from "@/server/ai-summary";
 
-const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, completions, compensations } = schema;
+const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, completions, compensations, caseSummaries } = schema;
 
 export default async function CasePage({ params }: { params: Promise<{ code: string }> }) {
   const user = await requirePermission("case", "V");
@@ -160,7 +162,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     };
   });
 
-  const [doctors, people, units, nodes, leave, urgent] = await Promise.all([
+  const [doctors, people, units, nodes, leave, urgent, summaryRow] = await Promise.all([
     canClose
       ? db
           .selectDistinct({ name: completions.doctorName })
@@ -174,7 +176,20 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     canClose ? db.select().from(taxonomyNodes).where(eq(taxonomyNodes.active, true)).orderBy(asc(taxonomyNodes.level), asc(taxonomyNodes.position)) : Promise.resolve([]),
     onLeaveIds(),
     getEmergency(),
+    db
+      .select({ s: caseSummaries, by: users.name })
+      .from(caseSummaries)
+      .leftJoin(users, eq(users.id, caseSummaries.generatedById))
+      .where(eq(caseSummaries.complaintId, c.id))
+      .then((r) => r[0]),
   ]);
+  const aiData: AiSummaryData = summaryRow
+    ? {
+        content: summaryRow.s.content,
+        meta: t("ai.meta", { date: fmtDate(summaryRow.s.generatedAt, locale, true), name: summaryRow.by ?? "-" }),
+        newPosts: Math.max(0, c.posts.length - summaryRow.s.postCount),
+      }
+    : null;
   // Assigned people who are probably not in the office today.
   const away = joined
     .map((m) => ({ name: m.user.name, why: awayReason({ ...m.user, onLeave: leave.has(m.user.id) }, now) }))
@@ -302,6 +317,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
         </div>
 
         <div className="flex flex-col gap-4">
+          {aiEnabled() || aiData ? <AiSummaryCard code={c.code!} data={aiData} /> : null}
           {[
             { title: t("case.slaSol", { sev: t(`enums.severity.${c.severity}`), n: solDays }), sla: sol, due: c.solutionDueAt, note: c.solutionSentAt ? t("case.solutionSent", { date: fmtDate(c.solutionSentAt, locale, true) }) : t("case.notSent") },
             { title: t("case.slaDone", { sev: t(`enums.severity.${c.severity}`), n: doneDays }), sla: res, due: c.resolveDueAt, note: c.closedAt ? t("case.closedOn", { date: fmtDate(c.closedAt, locale, true) }) : "" },

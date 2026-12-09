@@ -20,7 +20,7 @@ export function LoginForm() {
       <Field label={t("common.password")}>
         <input name="password" type="password" autoComplete="current-password" required className={inputCls} />
       </Field>
-      {state.error ? <ErrorNote>{t("login.invalid")}</ErrorNote> : null}
+      {state.error ? <ErrorNote>{t(state.error === "locked" ? "login.locked" : "login.invalid")}</ErrorNote> : null}
       <button type="submit" disabled={pending} className={btnCls("primary")}>
         {t("login.submit")}
       </button>
