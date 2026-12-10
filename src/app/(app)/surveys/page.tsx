@@ -164,7 +164,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                 {recap.map((r) => (
                   <tr key={r.id} className={cn("border-b border-[#EEF4F5]", r.id === branchId && "bg-brand-soft")}>
                     <td className="px-2 py-2 font-bold">
-                      <Link href={q({ branch: r.id })} className="text-brand-dark hover:underline">
+                      <Link href={q({ branch: r.id })} className="inline-flex min-h-11 items-center text-brand-dark hover:underline sm:min-h-0">
                         {r.name}
                       </Link>
                     </td>

@@ -20,7 +20,7 @@ const STUCK: { severity: Severity; bar: string }[] = [
   { severity: "mild", bar: "bg-[#2F86C1]" },
 ];
 
-const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-sm";
+const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-base sm:text-sm";
 
 function monthOptions(locale: string) {
   const now = new Date();
@@ -136,7 +136,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                     const pct = rows.length ? Math.round((n / rows.length) * 100) : 0;
                     return (
                       <div key={label} className="flex min-w-0 flex-col gap-1.5">
-                        <span className="truncate text-xs font-bold text-soft max-sm:text-[10px]" title={label}>
+                        <span className="truncate text-xs font-bold text-soft max-sm:text-[12px]" title={label}>
                           {label}
                         </span>
                         <span className="block h-2 overflow-hidden rounded-full bg-[#E4ECEE]">
@@ -186,7 +186,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                 key={s ?? "all"}
                 href={`/dashboard?${q}`}
                 scroll={false}
-                className={cn("inline-flex min-h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold", ch === s ? "bg-brand text-white" : "bg-chip text-soft")}
+                className={cn("inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[13px] font-semibold sm:min-h-9", ch === s ? "bg-brand text-white" : "bg-chip text-soft")}
               >
                 {s ? t(`enums.source.${s}`) : t("dash.all")} <span className="font-extrabold">{n}</span>
               </Link>

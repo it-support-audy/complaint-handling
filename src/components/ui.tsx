@@ -15,7 +15,7 @@ const BTN = {
 export function btnCls(variant: keyof typeof BTN = "primary", size: "md" | "sm" = "md") {
   return cn(
     "inline-flex items-center justify-center gap-2 rounded-full font-bold whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed",
-    size === "md" ? "min-h-11 px-5 text-sm" : "min-h-9 px-3.5 text-[13px]",
+    size === "md" ? "min-h-11 px-5 text-sm" : "min-h-11 px-3.5 text-[13px] sm:min-h-9",
     BTN[variant],
   );
 }
@@ -34,7 +34,7 @@ export function Card({ className, ...props }: ComponentProps<"section">) {
 }
 
 export const inputCls =
-  "h-11 w-full rounded-[10px] border border-line-strong bg-white px-3 text-sm text-ink placeholder:text-muted disabled:border-dashed disabled:bg-chip disabled:text-muted";
+  "h-11 w-full rounded-[10px] border border-line-strong bg-white px-3 text-base text-ink placeholder:text-muted disabled:border-dashed disabled:bg-chip disabled:text-muted sm:text-sm";
 
 export function Field({ label, hint, required, children, className }: { label: string; hint?: string; required?: boolean; children: ReactNode; className?: string }) {
   return (

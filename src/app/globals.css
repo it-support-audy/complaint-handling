@@ -40,14 +40,23 @@ body {
   font-family: var(--font-sans);
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
-}
+/* Catatan: jangan menaruh aturan `a { color: … }` di luar layer Tailwind —
+   aturan tanpa layer mengalahkan utility (text-white pada tautan ber-background
+   brand jadi gelap dan kontrasnya jatuh di bawah WCAG AA). Preflight sudah
+   mengatur color: inherit untuk tautan. */
 
 :focus-visible {
   outline: 2px solid var(--color-brand);
   outline-offset: 2px;
+}
+
+/* Input di HP minimal 16px supaya Safari iOS tidak auto-zoom saat fokus. */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 /* Rich text written in the chronology editor */

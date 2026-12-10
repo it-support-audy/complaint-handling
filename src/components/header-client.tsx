@@ -10,7 +10,7 @@ import { cn } from "./ui";
 export function LangToggle({ locale }: { locale: Locale }) {
   const [pending, start] = useTransition();
   const seg = (on: boolean) =>
-    cn("min-h-[38px] cursor-pointer rounded-full px-3.5 text-[13px] font-bold", on ? "bg-brand text-white" : "text-soft");
+    cn("min-h-11 cursor-pointer rounded-full px-3.5 text-[13px] font-bold sm:min-h-[38px]", on ? "bg-brand text-white" : "text-soft");
   return (
     <div role="group" aria-label="Language" className={cn("inline-flex rounded-full border border-line-strong bg-white p-[3px]", pending && "opacity-60")}>
       {(["en", "id"] as const).map((l) => (

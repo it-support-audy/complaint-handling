@@ -136,7 +136,7 @@ export function ProgressBar({ stage, stages, handle, trail }: { stage: number; s
           return (
             <li key={s.label} aria-current={current ? "step" : undefined} className="flex min-w-0 flex-col gap-1">
               <span className={cn("block h-2 rounded-full", done ? "bg-brand" : current ? "bg-[#E5A50A]" : "bg-[#E4ECEE]")} />
-              <span className={cn("truncate text-xs max-sm:text-[10px]", current ? "font-extrabold text-ink" : done ? "font-bold text-soft" : "font-medium text-muted")}>{s.label}</span>
+              <span className={cn("truncate text-xs max-sm:text-[12px]", current ? "font-extrabold text-ink" : done ? "font-bold text-soft" : "font-medium text-muted")}>{s.label}</span>
               {s.meta ? <span className="truncate text-[11px] text-muted max-sm:hidden">{s.meta}</span> : null}
               {s.by ? <span className="truncate text-[11px] font-semibold text-soft max-sm:hidden">{s.by}</span> : null}
             </li>
@@ -350,7 +350,7 @@ export function Thread({
             <label htmlFor="pg" className="font-bold text-soft">
               {t("case.updateProgress")}
             </label>
-            <select id="pg" value={stage} disabled={!progress || progress.stages.length === 0} onChange={(e) => setStage(e.target.value)} className={cn(inputCls, "!h-8 !w-auto !rounded-full !px-2 text-xs")}>
+            <select id="pg" value={stage} disabled={!progress || progress.stages.length === 0} onChange={(e) => setStage(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:text-base sm:!h-8")}>
               <option value="">{t("case.progNone")}</option>
               {progress?.stages.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -361,7 +361,7 @@ export function Thread({
             <label htmlFor="cb" className="font-bold text-soft">
               {t("case.contactBy")}
             </label>
-            <select id="cb" value={contact} disabled={!progress} onChange={(e) => setContact(e.target.value)} className={cn(inputCls, "!h-8 !w-auto !rounded-full !px-2 text-xs")}>
+            <select id="cb" value={contact} disabled={!progress} onChange={(e) => setContact(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:text-base sm:!h-8")}>
               {progress?.contacts.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.label}
@@ -374,7 +374,7 @@ export function Thread({
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <FileAttach value={files} onChange={setFiles} className="mr-auto" />
-            <select value={tag} aria-label={t("case.tagNone")} onChange={(e) => setTag(e.target.value as typeof tag)} className={cn(inputCls, "!h-10 max-w-[230px] !rounded-full text-[13px]")}>
+            <select value={tag} aria-label={t("case.tagNone")} onChange={(e) => setTag(e.target.value as typeof tag)} className={cn(inputCls, "max-w-[230px] !rounded-full text-[13px] max-sm:text-base sm:!h-10")}>
               <option value="">{t("case.tagNone")}</option>
               <option value="chronology">{t("case.asChrono")}</option>
               <option value="solution">{t("case.asSolution")}</option>

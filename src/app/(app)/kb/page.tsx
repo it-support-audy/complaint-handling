@@ -79,7 +79,7 @@ export default async function KbPage({ searchParams }: { searchParams: Promise<R
           </form>
           <div className="flex flex-wrap gap-1.5">
             {[undefined, ...KB_CATS].map((c) => (
-              <Link key={c ?? "all"} href={href({ cat: c })} className={cn("rounded-full px-3 py-1.5 text-xs font-bold", cat === c ? "bg-brand text-white" : "bg-chip text-soft")}>
+              <Link key={c ?? "all"} href={href({ cat: c })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", cat === c ? "bg-brand text-white" : "bg-chip text-soft")}>
                 {c ? t(`kb.cat.${c}`) : t("reviews.all")} · {all.filter((a) => !c || a.category === c).length}
               </Link>
             ))}

@@ -152,7 +152,7 @@ export function DashCards({ cards: saved, rows, canOpen }: { cards: DashCard[]; 
                   </div>
                 </div>
               ) : (
-                <button type="button" onClick={() => setOpenId(c.id)} className="flex cursor-pointer items-start justify-between gap-2 text-left" aria-label={`${t("dash.openCard")}: ${titleOf(c)}`}>
+                <button type="button" onClick={() => setOpenId(c.id)} className="flex min-h-11 cursor-pointer items-start justify-between gap-2 text-left" aria-label={`${t("dash.openCard")}: ${titleOf(c)}`}>
                   <span className="flex flex-col">
                     <span className="text-[15px] font-extrabold">{titleOf(c)}</span>
                     <span className="text-xs text-muted">{filterOf(c)}</span>

@@ -263,7 +263,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
               aria-selected={tab === k}
               scroll={false}
               href={tabLink(k)}
-              className={`inline-flex min-h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold ${tab === k ? "bg-brand text-white" : "bg-chip text-soft"}`}
+              className={`inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[13px] font-semibold sm:min-h-9 ${tab === k ? "bg-brand text-white" : "bg-chip text-soft"}`}
             >
               {t(`mine.tab.${k}`)} <span className="font-extrabold">{tabRows[k].length}</span>
             </Link>
@@ -288,7 +288,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
           </div>
           <span className="inline-flex rounded-full bg-chip p-1">
             {(["role", "person"] as const).map((v) => (
-              <Link key={v} scroll={false} href={tabLink("", { frt: v })} className={`rounded-full px-3 py-1 text-xs font-bold ${frtView === v ? "bg-brand text-white" : "text-soft"}`}>
+              <Link key={v} scroll={false} href={tabLink("", { frt: v })} className={`inline-flex min-h-11 items-center rounded-full px-3 py-1 text-xs font-bold sm:min-h-0 ${frtView === v ? "bg-brand text-white" : "text-soft"}`}>
                 {t(`mine.by.${v}`)}
               </Link>
             ))}

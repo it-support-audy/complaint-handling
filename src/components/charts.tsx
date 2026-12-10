@@ -20,7 +20,7 @@ export function StackedBars({ groups, height = 160 }: { groups: { label: string;
                   <span key={p.label} title={`${p.label}: ${p.value}`} style={{ height: `${total ? (p.value / total) * 100 : 0}%`, background: p.color }} />
                 ))}
               </div>
-              <span className="text-[11px] font-semibold whitespace-nowrap text-muted">{g.label}</span>
+              <span className="text-[11px] font-semibold whitespace-nowrap text-muted max-sm:text-xs">{g.label}</span>
             </div>
           );
         })}

@@ -216,14 +216,14 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="m-0 mr-2 text-base font-extrabold">{t("reviews.listTitle")}</h2>
           {[0, 5, 4, 3, 2, 1].map((n) => (
-            <Link key={n} href={q({ stars: n || undefined })} className={cn("rounded-full px-3 py-1.5 text-xs font-bold", stars === n ? "bg-brand text-white" : "bg-chip text-soft")}>
+            <Link key={n} href={q({ stars: n || undefined })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", stars === n ? "bg-brand text-white" : "bg-chip text-soft")}>
               {n ? `${n} ★` : t("reviews.all")}
             </Link>
           ))}
         </div>
         <div className="flex flex-wrap gap-2">
           {FILTERS.map((k) => (
-            <Link key={k} href={q({ sf: k === "all" ? undefined : k })} className={cn("rounded-full px-3 py-1.5 text-xs font-bold", sf === k ? "bg-brand text-white" : "bg-chip text-soft")}>
+            <Link key={k} href={q({ sf: k === "all" ? undefined : k })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", sf === k ? "bg-brand text-white" : "bg-chip text-soft")}>
               {t(`reviews.sf.${k}`)} · {base.filter((r) => match(r, k)).length}
             </Link>
           ))}

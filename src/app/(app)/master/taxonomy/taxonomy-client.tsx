@@ -92,7 +92,7 @@ function Row({
           }}
         />
       ) : (
-        <button type="button" onClick={onSelect} className={cn("min-w-0 flex-1 py-1.5 text-left text-sm", onSelect && "cursor-pointer", selected ? "font-bold text-brand-dark" : "font-medium")}>
+        <button type="button" onClick={onSelect} className={cn("min-h-11 min-w-0 flex-1 py-1.5 text-left text-sm sm:min-h-0", onSelect && "cursor-pointer", selected ? "font-bold text-brand-dark" : "font-medium")}>
           {prefix ? <span className="mr-1.5 text-xs font-bold text-muted">{prefix}</span> : null}
           {label}
         </button>
@@ -168,7 +168,7 @@ export function TaxonomyClient({ units, nodes, perms }: { units: Unit[]; nodes: 
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-4">
           {columns.map((col, i) => (
             <div key={i} className="flex min-h-[200px] flex-col gap-2 rounded-2xl border border-line p-2.5">
-              <span className="px-1.5 text-[11px] font-extrabold tracking-wide text-muted uppercase">{dict.tax.levels[i]}</span>
+              <span className="px-1.5 text-[11px] font-extrabold tracking-wide text-muted uppercase max-sm:text-xs">{dict.tax.levels[i]}</span>
               {col.items === null ? (
                 <span className="px-1.5 text-[13px] text-muted">{t("tax.pickFirst")}</span>
               ) : (

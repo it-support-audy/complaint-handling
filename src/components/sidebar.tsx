@@ -49,7 +49,7 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
         <NavLink key={m.mod} href={m.href} icon={m.mod} label={t(`nav.${m.mod}`)} />
       ))}
       {master.length ? (
-        <span className="flex-none px-3 pt-[18px] pb-1.5 text-[11px] font-extrabold tracking-[0.06em] whitespace-nowrap text-muted uppercase">
+        <span className="flex-none px-3 pt-[18px] pb-1.5 text-[11px] font-extrabold tracking-[0.06em] whitespace-nowrap text-muted uppercase max-sm:text-xs">
           {t("nav.master")}
         </span>
       ) : null}
