@@ -5,15 +5,14 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # Build-time placeholder saja: AUTH_SECRET asli disuplai saat runtime lewat
-# env_file docker-compose (file .env.local, sudah masuk .dockerignore), jadi
-# TIDAK di-bake ke image akhir.
-ENV AUTH_SECRET=build-placeholder-not-for-runtime
-
+# env_file docker-compose (file .env.local, sudah masuk .dockerignore).
+# Nilai ini hanya untuk durasi perintah build, jadi TIDAK tersimpan sebagai ENV
+# di image akhir (sekaligus menghindari peringatan SecretsUsedInArgOrEnv).
 COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
-RUN npm run build
+RUN AUTH_SECRET=build-placeholder-not-for-runtime npm run build
 
 # ---- Stage 2: runtime ----
 FROM node:22-alpine AS runner
