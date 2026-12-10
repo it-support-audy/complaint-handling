@@ -58,11 +58,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const query = new URLSearchParams(Object.entries({ branch: branchId, month, status }).filter((e): e is [string, string] => Boolean(e[1])));
   const now = new Date();
   const open = rows.filter((r) => r.status === "open");
-  const pastSla = open.filter((r) => !r.solutionSentAt && r.solutionDueAt < now).length;
+  const pastSla = open.filter((r) => r.resolveDueAt < now).length;
   const stages = list(dict, "enums.stage");
-  // An open case sits in one of the first four stages; the fifth ("closed") is reached by completing it.
+  // An open case sits in one of the first three stages; the fourth ("closed") is reached by completing it.
   const openStages = stages.slice(0, STAGE_CLOSED);
-  const due = [...open].filter((r) => !ch || r.source === ch).sort((a, b) => a.solutionDueAt.getTime() - b.solutionDueAt.getTime()).slice(0, 15);
+  const due = [...open].filter((r) => !ch || r.source === ch).sort((a, b) => a.resolveDueAt.getTime() - b.resolveDueAt.getTime()).slice(0, 15);
   const listed = status === "closed" ? rows : open;
 
   const chips: { n: number; label: string; cls: string }[] = [

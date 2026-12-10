@@ -44,7 +44,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             id: completions.completedById,
             n: count(),
             comp: avg(completions.scoreCompleteness),
-            sol: avg(completions.scoreSolution),
             done: avg(completions.scoreResolved),
             fb: avg(completions.scoreFeedback),
             total: avg(completions.scoreTotal),
@@ -125,7 +124,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       cases: s?.n ?? 0,
       survey: smp && Number(smp.sent) ? `${fmtN(Number(smp.filled))} / ${fmtN(Number(smp.sent))}` : "—",
       comp: n(s?.comp),
-      sol: n(s?.sol),
       done: n(s?.done),
       fb: n(s?.fb),
       total: n(s?.total),
@@ -158,7 +156,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <table className="w-full min-w-[980px] border-collapse text-[13px]">
             <thead>
               <tr className="border-b border-line text-left text-xs text-muted">
-                {["cName", "cCases", "cSurvey", "cComp", "cSol", "cDone", "cFb", "cScore", "cNote"].map((k) => (
+                {["cName", "cCases", "cSurvey", "cComp", "cDone", "cFb", "cScore", "cNote"].map((k) => (
                   <th key={k} className={cn("px-2 py-2 font-bold", k !== "cName" && k !== "cNote" && "text-center")}>
                     {t(`perf.${k}`)}
                   </th>
@@ -177,7 +175,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   <td className="px-2 py-2 text-center">{r.cases}</td>
                   <td className="px-2 py-2 text-center">{r.survey}</td>
                   <td className="px-2 py-2 text-center">{r0(r.comp)}</td>
-                  <td className="px-2 py-2 text-center">{r0(r.sol)}</td>
                   <td className="px-2 py-2 text-center">{r0(r.done)}</td>
                   <td className="px-2 py-2 text-center">{r0(r.fb)}</td>
                   <td className={cn("px-2 py-2 text-center text-base font-extrabold", r.total !== null && r.total < 80 && "text-special")}>{r0(r.total)}</td>

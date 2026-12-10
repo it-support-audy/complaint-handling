@@ -165,12 +165,12 @@ async function main() {
     ["Respons kasar di registrasi", "Anisa L.", "Kemang", "email", "ops", "mild", "medium", 1, 1, "theola", ["dio"]],
     ["Menunggu dokter 3 jam", "Andre Putra", "BSD", "sosmed", "ops", "mild", "medium", 0, 0, "theola", []],
     ["Resep belum siap", "Ibu M. Tan", "Taman Palem", "pr", "clinical", "mild", "low", 0, 1, "dewi", []],
-    ["Refund deposit terlambat", "Nadia K.", "Bekasi", "sosmed", "ops", "hard", "high", 1, 3, "dewi", ["rudi"]],
+    ["Refund deposit terlambat", "Nadia K.", "Bekasi", "sosmed", "ops", "hard", "high", 1, 2, "dewi", ["rudi"]],
     ["Antre 2 jam tanpa info", "Nadia F.", "Gajah Mada", "ots", "ops", "hard", "high", 7, 2, "theola", []],
-    ["Aligner tertukar antar pasien", "Rudi H.", "Depok", "ots", "clinical", "special", "critical", 6, 3, "annisa", ["septi"]],
+    ["Aligner tertukar antar pasien", "Rudi H.", "Depok", "ots", "clinical", "special", "critical", 6, 2, "annisa", ["septi"]],
     ["Review bintang 1: dokter terlambat", "Doni A.", "Kebon Sirih", "gr", "ops", "hard", "medium", 4, 1, "annisa", []],
     ["Implant goyang 2 bulan pasca-pasang", "Linda W.", "Semarang", "pr", "clinical", "special", "critical", 4, 2, "annisa", []],
-    ["Nyeri setelah tambal gigi", "Gilang R.", "BSD", "pr", "clinical", "hard", "high", 12, 3, "theola", ["septi"]],
+    ["Nyeri setelah tambal gigi", "Gilang R.", "BSD", "pr", "clinical", "hard", "high", 12, 2, "theola", ["septi"]],
     ["Biaya tidak sesuai estimasi", "Putri H.", "Cinere", "ots", "ops", "mild", "low", 3, 0, "theola", []],
   ];
   const now = Date.now();
@@ -193,7 +193,7 @@ async function main() {
     ids[summary] = id;
     if (stage > 0) {
       const at = (s: number) => new Date(createdAt.getTime() + s * 2 * 3_600_000);
-      await db.update(complaints).set({ stage, solutionSentAt: stage >= 3 ? at(3) : null, updatedAt: at(stage) }).where(eq(complaints.id, id));
+      await db.update(complaints).set({ stage, updatedAt: at(stage) }).where(eq(complaints.id, id));
       await db.insert(stageLog).values(Array.from({ length: stage }, (_, i) => ({ complaintId: id, stage: i + 1, byUserId: u.annisa, contactedById: u.annisa, createdAt: at(i + 1) })));
       await db.insert(complaintPosts).values({ complaintId: id, authorId: u.annisa, body: "Sudah kami terima, sedang dicek dengan tim cabang.", createdAt: at(1) });
       // Branch-side posts, so First Reply Time has samples in both directions.
@@ -273,7 +273,7 @@ async function seedPhase2(u: Record<string, string>, ids: Record<string, string>
     const treat = cat && path[2] ? node(path[2], cat.id) : undefined;
     const [c] = await db.select().from(complaints).where(eq(complaints.id, id));
     const closedAt = new Date(Math.min(now - 3_600_000, c.createdAt.getTime() + 2 * 86_400_000));
-    await db.update(complaints).set({ status: "closed", stage: 4, closedAt, solutionSentAt: c.solutionSentAt ?? closedAt }).where(eq(complaints.id, id));
+    await db.update(complaints).set({ status: "closed", stage: 3, closedAt }).where(eq(complaints.id, id));
     await db.insert(completions).values({
       complaintId: id,
       classification: c.severity === "special" ? "Special Case" : c.severity === "hard" ? "Hard" : "Mild",
@@ -294,10 +294,9 @@ async function seedPhase2(u: Record<string, string>, ids: Record<string, string>
       rootCauseCategory: cause,
       rootCause: root,
       scoreCompleteness: 30,
-      scoreSolution: summary.startsWith("Aligner") ? 20 : 40,
-      scoreResolved: 20,
+      scoreResolved: 60,
       scoreFeedback: summary.startsWith("Tagihan") ? 0 : 10,
-      scoreTotal: summary.startsWith("Aligner") ? 80 : summary.startsWith("Tagihan") ? 90 : 100,
+      scoreTotal: summary.startsWith("Tagihan") ? 90 : 100,
       completedById: u[by],
       completedAt: closedAt,
     });
@@ -412,7 +411,7 @@ async function seedPhase2(u: Record<string, string>, ids: Record<string, string>
     [
       "policy",
       "SLA dan penilaian handling complaint",
-      "SLA solusi: Mild 1 hari · Hard 3 hari · Special Case 7 hari\nSLA penyelesaian: Mild 7 hari · Hard 30 hari · Special Case 365 hari\n\nSkor handling: kelengkapan 30 · solusi tepat waktu 40 · selesai tepat waktu 20 · feedback pasien 10.",
+      "SLA penyelesaian: Mild 7 hari · Hard 30 hari · Special Case 365 hari\n\nSkor handling: kelengkapan 30 · selesai tepat waktu 60 · feedback pasien 10.",
       false,
     ],
     ["tpl", "Balasan Google Review negatif", "Halo [NAMA], terima kasih atas masukannya dan mohon maaf atas pengalaman Anda di [CABANG]. Tim Patient Relation kami akan menghubungi Anda maks. 1 hari.", false],

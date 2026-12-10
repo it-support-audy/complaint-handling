@@ -73,7 +73,7 @@ export async function spvBoards(month: string, branchIds: string[]) {
   const ids = [...new Set(spvs.map((s) => s.userId))];
   const [cases, ots, handled] = await Promise.all([
     db
-      .select({ branchId: complaints.branchId, sent: complaints.solutionSentAt, due: complaints.solutionDueAt })
+      .select({ branchId: complaints.branchId, closedAt: complaints.closedAt, due: complaints.resolveDueAt })
       .from(complaints)
       .where(and(inArray(complaints.branchId, branchIds), gte(complaints.createdAt, from), lt(complaints.createdAt, to))),
     db
@@ -84,13 +84,13 @@ export async function spvBoards(month: string, branchIds: string[]) {
     db
       .select({ id: stageLog.byUserId, n: sql<number>`count(distinct ${stageLog.complaintId})::int` })
       .from(stageLog)
-      .where(and(inArray(stageLog.byUserId, ids), eq(stageLog.stage, 3), gte(stageLog.createdAt, from), lt(stageLog.createdAt, to)))
+      .where(and(inArray(stageLog.byUserId, ids), eq(stageLog.stage, 2), gte(stageLog.createdAt, from), lt(stageLog.createdAt, to)))
       .groupBy(stageLog.byUserId),
   ]);
   const now = new Date();
   return spvs.map((s) => {
-    const mine = cases.filter((c) => c.branchId === s.branchId && (c.sent || c.due < now));
-    const onTime = mine.filter((c) => c.sent && c.sent <= c.due).length;
+    const mine = cases.filter((c) => c.branchId === s.branchId && (c.closedAt || c.due < now));
+    const onTime = mine.filter((c) => c.closedAt && c.closedAt <= c.due).length;
     return {
       ...s,
       responsive: mine.length ? Math.round((onTime / mine.length) * 100) : null,

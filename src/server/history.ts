@@ -71,8 +71,6 @@ export async function fetchHistory(user: CurrentUser, f: HistoryFilter, limit = 
       status: complaints.status,
       summary: complaints.summary,
       chronologyText: complaints.chronologyText,
-      solutionDueAt: complaints.solutionDueAt,
-      solutionSentAt: complaints.solutionSentAt,
       resolveDueAt: complaints.resolveDueAt,
       closedAt: complaints.closedAt,
       rootCauseCategory: completions.rootCauseCategory,
@@ -112,9 +110,9 @@ export async function fetchHistory(user: CurrentUser, f: HistoryFilter, limit = 
 export type HistoryRow = Awaited<ReturnType<typeof fetchHistory>>[number];
 
 /** done · overdue (an SLA passed while open) · running */
-export function historyStatus(r: Pick<HistoryRow, "status" | "solutionSentAt" | "solutionDueAt" | "resolveDueAt">, now = new Date()) {
+export function historyStatus(r: Pick<HistoryRow, "status" | "resolveDueAt">, now = new Date()) {
   if (r.status === "closed") return "done" as const;
-  if ((!r.solutionSentAt && r.solutionDueAt < now) || r.resolveDueAt < now) return "overdue" as const;
+  if (r.resolveDueAt < now) return "overdue" as const;
   return "running" as const;
 }
 

@@ -71,15 +71,12 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   const rows = all6.filter((r) => monthKey(r.createdAt) === month);
   const now = new Date();
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : null);
-  const solDecided = rows.filter((r) => r.solutionSentAt || r.solutionDueAt < now);
-  const solOk = solDecided.filter((r) => r.solutionSentAt && r.solutionSentAt <= r.solutionDueAt).length;
   const doneDecided = rows.filter((r) => r.closedAt || r.resolveDueAt < now);
   const doneOk = doneDecided.filter((r) => r.closedAt && r.closedAt <= r.resolveDueAt).length;
   const scored = rows.filter((r) => r.score !== null);
   const prevN = all6.filter((r) => monthKey(r.createdAt) === shiftMonth(month, -1)).length;
   const kpis = [
     { label: t("insights.k1"), value: rows.length, note: prevN ? t("insights.vsPrev", { p: `${rows.length >= prevN ? "+" : ""}${Math.round(((rows.length - prevN) / prevN) * 100)}%` }) : "" },
-    { label: t("insights.k2"), value: pct(solOk, solDecided.length) === null ? "—" : `${pct(solOk, solDecided.length)}%`, note: t("insights.goal", { n: 95 }) },
     { label: t("insights.k3"), value: pct(doneOk, doneDecided.length) === null ? "—" : `${pct(doneOk, doneDecided.length)}%`, note: t("insights.goal", { n: 90 }) },
     { label: t("insights.k4"), value: scored.length ? Math.round(scored.reduce((a, r) => a + (r.score ?? 0), 0) / scored.length) : "—", note: t("insights.of100") },
   ];
@@ -214,7 +211,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
         <span className="text-xs text-muted">{t("insights.syncNote")}</span>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {kpis.map((k) => (
           <div key={k.label} className="flex flex-col gap-1">
             <Kpi value={k.value} label={k.label} />

@@ -12,11 +12,11 @@ export type Priority = (typeof PRIORITIES)[number];
 export type Scope = (typeof SCOPES)[number];
 export type Team = (typeof TEAMS)[number];
 
-/** [days to give a solution, days to resolve] per classification. */
-export const SLA_DAYS: Record<Severity, [number, number]> = {
-  mild: [1, 7],
-  hard: [3, 30],
-  special: [7, 365],
+/** Days to resolve per classification (single resolution SLA). */
+export const SLA_DAYS: Record<Severity, number> = {
+  mild: 7,
+  hard: 30,
+  special: 365,
 };
 
 export const SEVERITY_LABEL: Record<Severity, string> = {
@@ -32,11 +32,10 @@ export const PRIORITY_LABEL: Record<Priority, string> = {
   low: "Low",
 };
 
-/** Stage index 0..4 while open; a closed case shows as the last step done. */
-export const STAGE_KEYS = ["received", "acknowledged", "investigating", "solutionSent", "waitingClose"] as const;
-export const STAGE_SOLUTION_SENT = 3;
-/** Stage 4 is "closed": it is only reached by completing the case, never picked by hand. */
-export const STAGE_CLOSED = 4;
+/** Stage index 0..3: 3 is "closed" and only reached by completing the case. */
+export const STAGE_KEYS = ["received", "acknowledged", "investigating", "closed"] as const;
+/** Stage 3 is "closed": it is only reached by completing the case, never picked by hand. */
+export const STAGE_CLOSED = 3;
 export const ROOT_CAUSE_CATEGORIES = ["people", "process", "system", "communication", "environment", "clinical"] as const;
 
 export const CLASSIFICATIONS = ["Mild", "Hard", "Special Case", "Unobjective", "Unidentified"] as const;
@@ -48,8 +47,7 @@ export function addDays(d: Date, n: number) {
 }
 
 export function slaDue(severity: Severity, from: Date) {
-  const [sol, done] = SLA_DAYS[severity];
-  return { solutionDueAt: addDays(from, sol), resolveDueAt: addDays(from, done) };
+  return { resolveDueAt: addDays(from, SLA_DAYS[severity]) };
 }
 
 export type SlaState = "breach" | "warn" | "ok" | "done";
@@ -62,24 +60,22 @@ export function slaState(due: Date, doneAt: Date | null | undefined, now = new D
   return left <= 86_400_000 ? "warn" : "ok";
 }
 
-export type Scores = { completeness: number; solution: number; resolved: number; feedback: number; total: number };
+export type Scores = { completeness: number; resolved: number; feedback: number; total: number };
 
-/** Handling score: completeness 30 · solution on time 40 · resolved on time 20 · patient feedback 10. */
+/** Handling score: completeness 30 · resolved on time 60 · patient feedback 10. */
 export function handlingScore(i: {
   hasIc: boolean;
   hasIo: boolean;
   hasChronology: boolean;
   hasSolution: boolean;
-  solutionOnTime: boolean;
   resolvedOnTime: boolean;
   positiveResponse: boolean;
 }): Scores {
   const both = i.hasChronology && i.hasSolution;
   const completeness = both && i.hasIc && i.hasIo ? 30 : both ? 20 : 10;
-  const solution = i.solutionOnTime ? 40 : 0;
-  const resolved = i.resolvedOnTime ? 20 : 0;
+  const resolved = i.resolvedOnTime ? 60 : 0;
   const feedback = i.positiveResponse ? 10 : 0;
-  return { completeness, solution, resolved, feedback, total: completeness + solution + resolved + feedback };
+  return { completeness, resolved, feedback, total: completeness + resolved + feedback };
 }
 
 export function initials(name: string) {

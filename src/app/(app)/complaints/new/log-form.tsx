@@ -134,7 +134,7 @@ export function LogForm({
 
   const [now] = useState(() => new Date());
   const due = slaDue(severity, now);
-  const [solDays, doneDays] = SLA_DAYS[severity];
+  const doneDays = SLA_DAYS[severity];
   const autoIds = new Set(branchId ? autoMembers.map((m) => m.id) : []);
   const candidates = people.filter((p) => !autoIds.has(p.id) && !extra.includes(p.id) && p.id !== meId);
   const personById = new Map(people.map((p) => [p.id, p]));
@@ -248,7 +248,7 @@ export function LogForm({
         <Group label={t("log.category")} hint={t("log.catHint")}>
           <Choice label={t("log.category")} value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c, label: t(`enums.category.${c}`) }))} />
         </Group>
-        <Group label={t("log.severity")} hint={t("log.sevNote", { a: solDays, b: doneDays })}>
+        <Group label={t("log.severity")} hint={t("log.sevNote", { n: doneDays })}>
           <Choice label={t("log.severity")} value={severity} onChange={setSeverity} options={SEVERITIES.map((s) => ({ value: s, label: t(`enums.severity.${s}`) }))} />
         </Group>
         <Group label={t("log.priority")} hint={t(`enums.priorityNote.${priority}`)}>
@@ -336,7 +336,6 @@ export function LogForm({
           </Pill>
           {(
             [
-              [t("log.slaSol"), solDays, due.solutionDueAt],
               [t("log.slaDone"), doneDays, due.resolveDueAt],
             ] as const
           ).map(([label, days, date]) => (

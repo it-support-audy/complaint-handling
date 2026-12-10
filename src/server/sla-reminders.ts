@@ -3,22 +3,18 @@ import { db, schema } from "@/db";
 
 const { complaints, complaintMembers, users, slaReminders, notifications } = schema;
 
-export const REMINDER_KINDS = ["solSoon", "solLate", "resSoon", "resLate", "cbLate"] as const;
+export const REMINDER_KINDS = ["resSoon", "resLate", "cbLate"] as const;
 export type ReminderKind = (typeof REMINDER_KINDS)[number];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Which reminders an open case is due for at `now`. Each kind is sent at most once per case. */
 export function dueReminders(
-  c: { solutionDueAt: Date; solutionSentAt: Date | null; resolveDueAt: Date; callbackDueAt: Date | null; stage: number },
+  c: { resolveDueAt: Date; callbackDueAt: Date | null; stage: number },
   now: Date,
 ): ReminderKind[] {
   const out: ReminderKind[] = [];
   const soon = new Date(now.getTime() + DAY_MS);
-  if (!c.solutionSentAt) {
-    if (c.solutionDueAt < now) out.push("solLate");
-    else if (c.solutionDueAt <= soon) out.push("solSoon");
-  }
   if (c.resolveDueAt < now) out.push("resLate");
   else if (c.resolveDueAt <= soon) out.push("resSoon");
   if (c.callbackDueAt && c.callbackDueAt < now && c.stage === 0) out.push("cbLate");
@@ -34,8 +30,6 @@ export async function sendSlaReminders(now = new Date()) {
     .select({
       id: complaints.id,
       ownerId: complaints.ownerId,
-      solutionDueAt: complaints.solutionDueAt,
-      solutionSentAt: complaints.solutionSentAt,
       resolveDueAt: complaints.resolveDueAt,
       callbackDueAt: complaints.callbackDueAt,
       stage: complaints.stage,
@@ -45,7 +39,7 @@ export async function sendSlaReminders(now = new Date()) {
       and(
         eq(complaints.status, "open"),
         // Only cases with something due within a day (or already late); the rest is checked next run.
-        sql`least(case when ${complaints.solutionSentAt} is null then ${complaints.solutionDueAt} end, ${complaints.resolveDueAt}, case when ${complaints.stage} = 0 then ${complaints.callbackDueAt} end) <= ${new Date(now.getTime() + DAY_MS)}`,
+        sql`least(${complaints.resolveDueAt}, case when ${complaints.stage} = 0 then ${complaints.callbackDueAt} end) <= ${new Date(now.getTime() + DAY_MS)}`,
       ),
     );
 
@@ -71,4 +65,3 @@ export async function sendSlaReminders(now = new Date()) {
   if (rows.length) await db.insert(notifications).values(rows);
   return { cases: ids.length, notifications: rows.length };
 }
-

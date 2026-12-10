@@ -15,7 +15,6 @@ import {
   SOLUTION_TYPES,
   SOURCES,
   STAGE_CLOSED,
-  STAGE_SOLUTION_SENT,
   handlingScore,
   type Severity, awayReason } from "@/lib/domain";
 import { can, type Action } from "@/lib/rbac";
@@ -226,8 +225,8 @@ const postSchema = z.object({
   body: z.string().trim().max(5000),
   replyToId: uuid.nullable().optional(),
   tag: z.enum(["chronology", "solution"]).nullable().optional(),
-  /** Progress update sent along with the post: forward only, up to "solution sent". */
-  progress: z.object({ stage: z.number().int().min(1).max(STAGE_SOLUTION_SENT), contactedById: uuid }).nullable().optional(),
+  /** Progress update sent along with the post: forward only, up to "investigating". */
+  progress: z.object({ stage: z.number().int().min(1).max(STAGE_CLOSED - 1), contactedById: uuid }).nullable().optional(),
   attachmentIds: z.array(uuid).max(5).optional().default([]),
 });
 
@@ -268,7 +267,7 @@ export async function addPostAction(input: z.input<typeof postSchema>): Promise<
       const stage = v.progress.stage;
       await tx
         .update(complaints)
-        .set({ stage, solutionSentAt: stage >= STAGE_SOLUTION_SENT ? (c.solutionSentAt ?? now) : c.solutionSentAt })
+        .set({ stage })
         .where(eq(complaints.id, c.id));
       await tx.insert(stageLog).values({ complaintId: c.id, stage, byUserId: user.id, contactedById: contact.id, createdAt: now });
       await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `progress:${stage}|${contact.team}|${contact.name}`, createdAt: now });
@@ -495,13 +494,11 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
   if (isDoctor && !v.doctorName) return fail("case.errComplete");
 
   const now = new Date();
-  const solutionAt = new Date(`${v.solutionDate}T00:00:00+07:00`);
   const scores = handlingScore({
     hasIc: v.hasIc,
     hasIo: v.hasIo,
     hasChronology: true,
     hasSolution: true,
-    solutionOnTime: solutionAt.getTime() <= c.solutionDueAt.getTime(),
     resolvedOnTime: now.getTime() <= c.resolveDueAt.getTime(),
     positiveResponse: v.patientResponse === "pos",
   });
@@ -531,7 +528,6 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
       rootCauseCategory: v.rootCauseCategory,
       rootCause: v.rootCause || null,
       scoreCompleteness: scores.completeness,
-      scoreSolution: scores.solution,
       scoreResolved: scores.resolved,
       scoreFeedback: scores.feedback,
       scoreTotal: scores.total,
@@ -545,7 +541,6 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
         closedAt: now,
         updatedAt: now,
         stage: STAGE_CLOSED,
-        solutionSentAt: c.solutionSentAt ?? solutionAt,
         source: v.source,
         severity,
         priority: v.priority,

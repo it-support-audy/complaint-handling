@@ -8,7 +8,7 @@ import { AttachmentList } from "@/components/file-attach";
 import { Card, PRIORITY_TONE, Pill, SLA_TONE } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
-import { SLA_DAYS, STAGE_SOLUTION_SENT, awayReason, rupiah, slaState } from "@/lib/domain";
+import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/domain";
 import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, can } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
 import type { RichNode } from "@/lib/rich";
@@ -68,7 +68,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   const stages = list(dict, "enums.stage");
   const now = new Date();
   const myInvite = c.members.find((m) => m.userId === user.id && m.pending);
-  const [solDays, doneDays] = SLA_DAYS[c.severity];
+  const doneDays = SLA_DAYS[c.severity];
 
   const slaCard = (due: Date, doneAt: Date | null) => {
     const state = slaState(due, doneAt, now);
@@ -76,7 +76,6 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     const text = doneAt ? (state === "done" ? t("sla.onTime") : t("sla.late")) : state === "breach" ? t("sla.over", { t: dur }) : t("sla.left", { t: dur });
     return { state, text };
   };
-  const sol = slaCard(c.solutionDueAt, c.solutionSentAt);
   const res = slaCard(c.resolveDueAt, c.closedAt);
 
   const members = c.members.map((m) => ({ id: m.user.id, name: m.user.name, auto: m.auto, pending: m.pending, note: m.note }));
@@ -88,16 +87,16 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   const stageInfo: StageInfo[] = stages.map((label, i) => {
     const log = lastLog.get(i);
     const reached = open ? i <= c.stage : true;
-    const at = i === 0 ? c.createdAt : i === 4 ? c.closedAt : (log?.createdAt ?? null);
-    const target = i === STAGE_SOLUTION_SENT ? solDays : i === 4 ? doneDays : 0;
+    const at = i === 0 ? c.createdAt : i === STAGE_CLOSED ? c.closedAt : (log?.createdAt ?? null);
+    const target = i === STAGE_CLOSED ? doneDays : 0;
     return {
       label,
       meta: reached && at ? fmtDate(at, locale, true) : target ? t("case.target", { n: target }) : "",
       by: !reached ? "" : i === 0 ? `${t("case.by")} ${t("case.system")}` : contactText(log) ? `${t("case.by")} ${contactText(log)}` : "",
     };
   });
-  const handler = (lastLog.get(STAGE_SOLUTION_SENT) ?? lastLog.get(1))?.contact;
-  const trail = [1, 2, 3]
+  const handler = lastLog.get(1)?.contact;
+  const trail = [1, 2]
     .filter((i) => i <= c.stage && lastLog.get(i)?.contact)
     .map((i) => `${stages[i]}: ${lastLog.get(i)!.contact!.name}`)
     .join(" · ");
@@ -105,7 +104,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   const progress: ProgressControl | null =
     canEdit && user.team === "patrel"
       ? {
-          stages: stages.map((label, value) => ({ value, label })).filter((o) => o.value > c.stage && o.value <= STAGE_SOLUTION_SENT),
+          stages: stages.map((label, value) => ({ value, label })).filter((o) => o.value > c.stage && o.value < STAGE_CLOSED),
           contacts,
           defaultContact: contacts.find((x) => x.id === user.id)?.id ?? contacts[0]?.id ?? "",
         }
@@ -260,9 +259,8 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
             <span className="text-[13px] text-soft">
               {t("case.scoreParts", {
                 a: c.completion.scoreCompleteness,
-                b: c.completion.scoreSolution,
-                c: c.completion.scoreResolved,
-                d: c.completion.scoreFeedback,
+                b: c.completion.scoreResolved,
+                c: c.completion.scoreFeedback,
               })}
             </span>
           </span>
@@ -296,7 +294,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
 
       <Card className="flex flex-col gap-4">
         <MembersBar code={c.code!} meId={user.id} members={members} ownerId={c.owner?.id ?? null} people={people.map((p) => ({ id: p.id, name: p.name, roleName: p.roleName }))} canEdit={canEdit} />
-        <ProgressBar stage={open ? c.stage : 5} stages={stageInfo} handle={handler ? t("case.handleBy", { role: t(`enums.contact.${handler.team}`) }) : ""} trail={trail} />
+        <ProgressBar stage={open ? c.stage : 4} stages={stageInfo} handle={handler ? t("case.handleBy", { role: t(`enums.contact.${handler.team}`) }) : ""} trail={trail} />
       </Card>
 
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_340px]">
@@ -319,7 +317,6 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
         <div className="flex flex-col gap-4">
           {aiEnabled() || aiData ? <AiSummaryCard code={c.code!} data={aiData} /> : null}
           {[
-            { title: t("case.slaSol", { sev: t(`enums.severity.${c.severity}`), n: solDays }), sla: sol, due: c.solutionDueAt, note: c.solutionSentAt ? t("case.solutionSent", { date: fmtDate(c.solutionSentAt, locale, true) }) : t("case.notSent") },
             { title: t("case.slaDone", { sev: t(`enums.severity.${c.severity}`), n: doneDays }), sla: res, due: c.resolveDueAt, note: c.closedAt ? t("case.closedOn", { date: fmtDate(c.closedAt, locale, true) }) : "" },
           ].map((s) => (
             <Card key={s.title} className="flex flex-col gap-1.5 !p-4">

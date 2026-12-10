@@ -97,7 +97,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
   const tabLink = (k: string, extra: Record<string, string> = {}) => `/my-cases?${new URLSearchParams({ tab, frt: frtView, ...extra, ...(k ? { tab: k } : {}) })}`;
 
   const stages = list(dict, "enums.stage");
-  const activeDue = (r: ComplaintRow) => (r.solutionSentAt ? r.resolveDueAt : r.solutionDueAt);
+  const activeDue = (r: ComplaintRow) => r.resolveDueAt;
   const overdue = mine.filter((r) => activeDue(r) < now).length;
   const dueToday = mine.filter((r) => {
     const left = activeDue(r).getTime() - now.getTime();

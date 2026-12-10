@@ -36,6 +36,20 @@
       "when": 1796805829076,
       "tag": "0004_stale_quasimodo",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796870907886,
+      "tag": "0005_careful_cannonball",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796871600000,
+      "tag": "0006_data_fix_stage_scores",
+      "breakpoints": true
     }
   ]
 }

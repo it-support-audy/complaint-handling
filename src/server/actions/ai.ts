@@ -61,7 +61,7 @@ export async function summarizeCaseAction(code: string): Promise<ActionResult> {
       `Sumber: ${t(`enums.source.${c.source}`)} · Kategori: ${t(`enums.category.${c.category}`)} · Tingkat: ${t(`enums.severity.${c.severity}`)} · Prioritas: ${t(`enums.priority.${c.priority}`)}`,
       `Status: ${c.status === "open" ? `terbuka, tahap ${stages[c.stage]}` : "ditutup"}`,
       `Dibuat: ${day(c.createdAt)} · Tanggal tindakan: ${c.treatmentDate ?? "-"}`,
-      `Batas SLA solusi: ${day(c.solutionDueAt)} (terkirim: ${day(c.solutionSentAt)}) · Batas SLA selesai: ${day(c.resolveDueAt)} (ditutup: ${day(c.closedAt)})`,
+      `Batas SLA selesai: ${day(c.resolveDueAt)} (ditutup: ${day(c.closedAt)})`,
       `Waktu sekarang: ${day(new Date())}`,
       "",
       "Kronologi awal:",

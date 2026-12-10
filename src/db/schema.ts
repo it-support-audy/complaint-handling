@@ -189,16 +189,14 @@ export const complaints = pgTable(
       .notNull()
       .references(() => branches.id),
     treatmentDate: date("treatment_date"),
-    /** 0 received · 1 acknowledged · 2 investigating · 3 solution sent · 4 waiting to close */
+    /** 0 received · 1 acknowledged · 2 investigating · 3 closed (set on completion) */
     stage: smallint("stage").notNull().default(0),
     status: statusEnum("status").notNull().default("open"),
     ownerId: uuid("owner_id").references(() => users.id),
     createdById: uuid("created_by_id")
       .notNull()
       .references(() => users.id),
-    solutionDueAt: ts("solution_due_at").notNull(),
     resolveDueAt: ts("resolve_due_at").notNull(),
-    solutionSentAt: ts("solution_sent_at"),
     closedAt: ts("closed_at"),
     /** "Call back today before 17:00" promised to the patient while logging. */
     callbackDueAt: ts("callback_due_at"),
@@ -298,7 +296,6 @@ export const completions = pgTable("complaint_completions", {
   verifiedById: uuid("verified_by_id").references(() => users.id),
   verifiedAt: ts("verified_at"),
   scoreCompleteness: smallint("score_completeness").notNull(),
-  scoreSolution: smallint("score_solution").notNull(),
   scoreResolved: smallint("score_resolved").notNull(),
   scoreFeedback: smallint("score_feedback").notNull(),
   scoreTotal: smallint("score_total").notNull(),

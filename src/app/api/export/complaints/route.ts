@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
   return xlsxResponse(
     `komplain-${stamp()}.xlsx`,
     t("export.complaints"),
-    ["thCode", "thDate", "thComplaint", "thPatient", "thBranch", "thChannel", "thCategory", "thSev", "thPriority", "thStatus", "thStage", "thSolDue", "thSolSent", "thDoneDue", "thClosed", "thOwner", "thMembers", "thComments"].map((k) =>
+    ["thCode", "thDate", "thComplaint", "thPatient", "thBranch", "thChannel", "thCategory", "thSev", "thPriority", "thStatus", "thStage", "thDoneDue", "thClosed", "thOwner", "thMembers", "thComments"].map((k) =>
       t(`export.${k}`),
     ),
     rows.map((r) => [
@@ -46,8 +46,6 @@ export async function GET(request: NextRequest) {
       t(`enums.priority.${r.priority}`),
       r.status === "closed" ? t("enums.closed") : t("enums.ongoing"),
       r.status === "closed" ? t("enums.closed") : stages[r.stage],
-      r.solutionDueAt,
-      r.solutionSentAt,
       r.resolveDueAt,
       r.closedAt,
       r.ownerName,

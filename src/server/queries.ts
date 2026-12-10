@@ -44,9 +44,7 @@ export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
       stage: complaints.stage,
       status: complaints.status,
       createdAt: complaints.createdAt,
-      solutionDueAt: complaints.solutionDueAt,
       resolveDueAt: complaints.resolveDueAt,
-      solutionSentAt: complaints.solutionSentAt,
       closedAt: complaints.closedAt,
       branchId: complaints.branchId,
       branchName: branches.name,
@@ -60,7 +58,7 @@ export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
     .innerJoin(branches, eq(branches.id, complaints.branchId))
     .leftJoin(owner, eq(owner.id, complaints.ownerId))
     .where(withVisibility(user, f.mod, ...conds))
-    .orderBy(f.order === "due" ? asc(complaints.solutionDueAt) : desc(complaints.createdAt))
+    .orderBy(f.order === "due" ? asc(complaints.resolveDueAt) : desc(complaints.createdAt))
     .limit(f.limit ?? 500);
 
   const ids = rows.map((r) => r.id);
@@ -87,9 +85,9 @@ export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
 
 export type ComplaintRow = Awaited<ReturnType<typeof fetchComplaints>>[number];
 
-/** The deadline that matters now: the solution SLA until a solution is sent, then the resolution SLA. */
+/** The deadline that matters now: the single resolution SLA. */
 export function slaInfo(
-  r: Pick<ComplaintRow, "status" | "solutionDueAt" | "resolveDueAt" | "solutionSentAt" | "closedAt">,
+  r: Pick<ComplaintRow, "status" | "resolveDueAt" | "closedAt">,
   t: T,
   now = new Date(),
 ): { state: SlaState; text: string } {
@@ -97,7 +95,7 @@ export function slaInfo(
     const state = slaState(r.resolveDueAt, r.closedAt ?? now);
     return { state, text: state === "done" ? t("sla.onTime") : t("sla.late") };
   }
-  const due = r.solutionSentAt ? r.resolveDueAt : r.solutionDueAt;
+  const due = r.resolveDueAt;
   const state = slaState(due, null, now);
   const dur = fmtDuration(due.getTime() - now.getTime(), t);
   return { state, text: state === "breach" ? t("sla.over", { t: dur }) : t("sla.left", { t: dur }) };
