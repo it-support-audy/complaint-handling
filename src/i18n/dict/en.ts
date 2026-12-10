@@ -16,6 +16,7 @@ const en: Dict = {
     inactive: "Inactive",
     all: "All",
     close: "Close",
+    menu: "Menu",
     name: "Name",
     email: "Email",
     phone: "Phone",

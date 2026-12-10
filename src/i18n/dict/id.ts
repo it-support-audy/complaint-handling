@@ -14,6 +14,7 @@ const id = {
     inactive: "Nonaktif",
     all: "Semua",
     close: "Tutup",
+    menu: "Menu",
     name: "Nama",
     email: "Email",
     phone: "No. HP",
