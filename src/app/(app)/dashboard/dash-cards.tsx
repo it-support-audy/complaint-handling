@@ -163,7 +163,7 @@ export function DashCards({ cards: saved, rows, canOpen }: { cards: DashCard[]; 
               {items.length === 0 ? <span className="text-[13px] text-muted">{t("common.none")}</span> : null}
               {[...groups].slice(0, 4).map(([branch, list]) => (
                 <div key={branch} className="flex flex-col gap-1.5">
-                  <span className="text-[11px] font-extrabold tracking-wide text-muted uppercase">{branch}</span>
+                  <span className="text-[11px] max-sm:text-xs font-extrabold tracking-wide text-muted uppercase">{branch}</span>
                   {list.slice(0, 3).map((r) => (
                     <CaseLine key={r.id} r={r} canOpen={canOpen} />
                   ))}

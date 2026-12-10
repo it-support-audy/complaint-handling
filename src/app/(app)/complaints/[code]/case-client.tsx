@@ -63,8 +63,8 @@ export function MembersBar({ code, members, ownerId, people, canEdit, meId }: { 
           >
             <Avatar name={m.name} size={24} />
             {m.name}
-            {m.id === ownerId ? <span className="text-[11px] font-extrabold">· {t("case.owner")}</span> : null}
-            {m.pending ? <span className="text-[11px] font-bold text-muted">· {t("case.pendingTag")}</span> : null}
+            {m.id === ownerId ? <span className="text-[11px] max-sm:text-xs font-extrabold">· {t("case.owner")}</span> : null}
+            {m.pending ? <span className="text-[11px] max-sm:text-xs font-bold text-muted">· {t("case.pendingTag")}</span> : null}
             {canEdit && m.id !== ownerId ? (
               <button type="button" aria-label={`${t("case.remove")} ${m.name}`} title={t("case.remove")} onClick={() => run(() => removeMemberAction(code, m.id))} className="h-6 w-6 cursor-pointer rounded-full text-muted hover:bg-white">
                 ×
@@ -137,8 +137,8 @@ export function ProgressBar({ stage, stages, handle, trail }: { stage: number; s
             <li key={s.label} aria-current={current ? "step" : undefined} className="flex min-w-0 flex-col gap-1">
               <span className={cn("block h-2 rounded-full", done ? "bg-brand" : current ? "bg-[#E5A50A]" : "bg-[#E4ECEE]")} />
               <span className={cn("truncate text-xs max-sm:text-[12px]", current ? "font-extrabold text-ink" : done ? "font-bold text-soft" : "font-medium text-muted")}>{s.label}</span>
-              {s.meta ? <span className="truncate text-[11px] text-muted max-sm:hidden">{s.meta}</span> : null}
-              {s.by ? <span className="truncate text-[11px] font-semibold text-soft max-sm:hidden">{s.by}</span> : null}
+              {s.meta ? <span className="truncate text-[11px] max-sm:text-xs text-muted max-sm:hidden">{s.meta}</span> : null}
+              {s.by ? <span className="truncate text-[11px] max-sm:text-xs font-semibold text-soft max-sm:hidden">{s.by}</span> : null}
             </li>
           );
         })}
@@ -252,7 +252,7 @@ export function Thread({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold">{p.author}</span>
                   <span className="text-xs text-muted">{p.time}</span>
-                  {p.tag ? <Pill tone={p.tag === "chronology" ? "purple" : "ok"} className="!py-0.5 !text-[11px]">{p.tag === "chronology" ? t("case.tagChrono") : t("case.tagSol")}</Pill> : null}
+                  {p.tag ? <Pill tone={p.tag === "chronology" ? "purple" : "ok"} className="!py-0.5 !text-[11px] max-sm:!text-xs">{p.tag === "chronology" ? t("case.tagChrono") : t("case.tagSol")}</Pill> : null}
                 </div>
                 {p.quote ? (
                   <div className="rounded-lg border-l-[3px] border-line-strong bg-canvas px-2.5 py-1.5 text-xs text-soft">
@@ -267,16 +267,16 @@ export function Thread({
                     aria-pressed={p.boostedByMe}
                     title={p.boosts.join(", ")}
                     onClick={() => run(() => toggleBoostAction(p.id))}
-                    className={cn("inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-full px-2.5", p.boostedByMe ? "bg-brand text-white" : "bg-chip text-soft")}
+                    className={cn("inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-2.5 sm:min-h-7", p.boostedByMe ? "bg-brand text-white" : "bg-chip text-soft")}
                   >
                     👍 +1{p.boosts.length ? <span className="font-extrabold">· {p.boosts.length}</span> : null}
                   </button>
-                  {p.boosts.length ? <span className="text-[11px] font-normal text-muted">{p.boosts.slice(0, 3).join(", ")}{p.boosts.length > 3 ? ` +${p.boosts.length - 3}` : ""}</span> : null}
+                  {p.boosts.length ? <span className="text-[11px] max-sm:text-xs font-normal text-muted">{p.boosts.slice(0, 3).join(", ")}{p.boosts.length > 3 ? ` +${p.boosts.length - 3}` : ""}</span> : null}
                 {canPost ? (
                   <>
                     <button
                       type="button"
-                      className="cursor-pointer"
+                      className="inline-flex min-h-11 cursor-pointer items-center px-2 sm:min-h-0"
                       onClick={() => {
                         setReplyTo(p);
                         box.current?.focus();
@@ -286,7 +286,7 @@ export function Thread({
                     </button>
                     {canTag ? (
                       p.tag ? (
-                        <button type="button" className="cursor-pointer text-muted" onClick={() => run(() => setPostTagAction(p.id, null))}>
+                        <button type="button" className="inline-flex min-h-11 cursor-pointer items-center px-2 text-muted sm:min-h-0" onClick={() => run(() => setPostTagAction(p.id, null))}>
                           {t("case.clearTag")}
                         </button>
                       ) : (
@@ -336,7 +336,7 @@ export function Thread({
               <button
                 key={name}
                 type="button"
-                className="cursor-pointer rounded-full bg-[#E9F5FC] px-2.5 py-1 text-xs font-semibold text-[#134A6E]"
+                className="inline-flex min-h-11 cursor-pointer items-center rounded-full bg-[#E9F5FC] px-2.5 py-1 text-xs font-semibold text-[#134A6E] sm:min-h-0"
                 onClick={() => {
                   setBody((b) => `${b}${b && !b.endsWith(" ") ? " " : ""}@${name} `);
                   box.current?.focus();
@@ -350,7 +350,7 @@ export function Thread({
             <label htmlFor="pg" className="font-bold text-soft">
               {t("case.updateProgress")}
             </label>
-            <select id="pg" value={stage} disabled={!progress || progress.stages.length === 0} onChange={(e) => setStage(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:text-base sm:!h-8")}>
+            <select id="pg" value={stage} disabled={!progress || progress.stages.length === 0} onChange={(e) => setStage(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:min-w-11 max-sm:text-base sm:!h-8")}>
               <option value="">{t("case.progNone")}</option>
               {progress?.stages.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -361,14 +361,14 @@ export function Thread({
             <label htmlFor="cb" className="font-bold text-soft">
               {t("case.contactBy")}
             </label>
-            <select id="cb" value={contact} disabled={!progress} onChange={(e) => setContact(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:text-base sm:!h-8")}>
+            <select id="cb" value={contact} disabled={!progress} onChange={(e) => setContact(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:min-w-11 max-sm:text-base sm:!h-8")}>
               {progress?.contacts.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.label}
                 </option>
               ))}
             </select>
-            <span title={t("case.progLock")} className="text-[11px] text-muted">
+            <span title={t("case.progLock")} className="text-[11px] max-sm:text-xs text-muted">
               🔒 {progress ? t("case.progOnly") : t("case.progLock")}
             </span>
           </div>

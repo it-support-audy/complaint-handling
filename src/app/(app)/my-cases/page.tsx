@@ -187,7 +187,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
               <span className="flex min-w-[200px] flex-1 flex-col">
                 <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                   {t("mine.handed", { name: n.actor?.name ?? t("case.system") })} · {fmtDate(n.createdAt, locale, true)}
-                  <Pill tone="special" className="!py-0.5 !text-[11px]">
+                  <Pill tone="special" className="!py-0.5 !text-[11px] max-sm:!text-xs">
                     {t("mine.mandatory")}
                   </Pill>
                 </span>
@@ -272,7 +272,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
         {byBranch.size === 0 ? <p className="m-0 text-sm text-muted">{t("mine.teamEmpty")}</p> : null}
         {[...byBranch].map(([branch, rows]) => (
           <div key={branch} className="flex flex-col gap-1">
-            <span className="px-2 text-[11px] font-extrabold tracking-wide text-muted uppercase">
+            <span className="px-2 text-[11px] max-sm:text-xs font-extrabold tracking-wide text-muted uppercase">
               {branch} · {rows.length}
             </span>
             <div className="flex flex-col divide-y divide-[#EEF4F5]">{rows.map(caseRow)}</div>

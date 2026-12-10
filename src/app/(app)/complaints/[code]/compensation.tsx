@@ -62,7 +62,7 @@ export function CompensationCard({ code, items, canRequest }: { code: string; it
           <div key={c.id} className="flex flex-col gap-2 rounded-xl border border-line p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-extrabold">{t(`comp.type.${c.type}`)}</span>
-              <Pill tone={STATUS_TONE[c.status]} className="!py-0.5 !text-[11px]">
+              <Pill tone={STATUS_TONE[c.status]} className="!py-0.5 !text-[11px] max-sm:!text-xs">
                 {t(`comp.status.${c.status}`)}
               </Pill>
               <span className="ml-auto text-sm font-extrabold">{rupiah(c.total)}</span>
@@ -71,7 +71,7 @@ export function CompensationCard({ code, items, canRequest }: { code: string; it
             <span className="text-xs text-muted">
               “{c.reason}” · {c.requester} · {c.time}
             </span>
-            <ol className="m-0 flex list-none flex-wrap gap-1 p-0 text-[11px] font-bold">
+            <ol className="m-0 flex list-none flex-wrap gap-1 p-0 text-[11px] max-sm:text-xs font-bold">
               {[t("comp.step1"), t(`comp.appr.${c.approver}`), t(c.type === "refund" ? "comp.step3fin" : "comp.step3mkt")].map((label, i) => (
                 <li key={label} className={cn("rounded-full px-2 py-0.5", c.status === "rejected" && i === 1 ? "bg-special-soft text-special" : i + 1 < step ? "bg-ok-soft text-ok" : i + 1 === step ? "bg-[#FFF3D6] text-warn" : "bg-chip text-muted")}>
                   {i + 1}. {label}

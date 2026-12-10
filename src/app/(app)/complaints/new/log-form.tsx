@@ -271,8 +271,8 @@ export function LogForm({
                   <span key={m.id} className="inline-flex items-center gap-1.5 rounded-full bg-chip py-1 pr-3 pl-1 text-[13px] font-semibold">
                     <Avatar name={m.name} size={24} />
                     {m.name}
-                    <span className="text-[11px] font-bold text-muted">{t("log.auto")}</span>
-                    {m.away ? <span className="text-[11px] font-bold text-warn">· {t(`away.${m.away}`)}</span> : null}
+                    <span className="text-[11px] max-sm:text-xs font-bold text-muted">{t("log.auto")}</span>
+                    {m.away ? <span className="text-[11px] max-sm:text-xs font-bold text-warn">· {t(`away.${m.away}`)}</span> : null}
                   </span>
                 ))
               : null}
@@ -280,7 +280,7 @@ export function LogForm({
               <span key={id} className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft py-1 pr-1.5 pl-1 text-[13px] font-semibold text-brand-dark">
                 <Avatar name={personById.get(id)?.name ?? "?"} size={24} />
                 {personById.get(id)?.name}
-                {personById.get(id)?.away ? <span className="text-[11px] font-bold text-warn">· {t(`away.${personById.get(id)!.away}`)}</span> : null}
+                {personById.get(id)?.away ? <span className="text-[11px] max-sm:text-xs font-bold text-warn">· {t(`away.${personById.get(id)!.away}`)}</span> : null}
                 <button type="button" aria-label={t("case.remove")} onClick={() => setExtra(extra.filter((x) => x !== id))} className="h-6 w-6 cursor-pointer rounded-full hover:bg-white">
                   ×
                 </button>

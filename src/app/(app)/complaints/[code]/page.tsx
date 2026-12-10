@@ -54,7 +54,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     return (
       <Card className="flex flex-col items-start gap-3">
         <p className="m-0 text-sm text-muted">{t("case.notFound")}</p>
-        <Link href="/" className="text-sm font-bold text-brand">
+        <Link href="/" className="inline-flex min-h-11 items-center text-sm font-bold text-brand sm:min-h-0">
           ← {t("case.back")}
         </Link>
       </Card>
@@ -224,7 +224,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">
           <span className="text-[13px] font-bold text-muted">
-            <Link href="/my-cases" className="text-brand">
+            <Link href="/my-cases" className="inline-flex min-h-11 items-center text-brand sm:min-h-0">
               ← {t("case.back")}
             </Link>{" "}
             · {c.code} · {t("case.created", { date: fmtDate(c.createdAt, locale, true), name: c.createdBy.name })}

@@ -171,7 +171,7 @@ const id = {
     thBranch: "Cabang",
     thChannel: "Sumber",
     thSev: "Tingkat",
-    thDue: "Batas solusi",
+    thDue: "Batas selesai",
     thOwner: "PIC",
     thStage: "Tahap",
     unassigned: "Belum ada PIC",

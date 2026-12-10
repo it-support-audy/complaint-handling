@@ -173,7 +173,7 @@ const en: Dict = {
     thBranch: "Branch",
     thChannel: "Source",
     thSev: "Severity",
-    thDue: "Solution due",
+    thDue: "Resolve due",
     thOwner: "Owner",
     thStage: "Stage",
     unassigned: "Unassigned",

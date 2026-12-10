@@ -59,7 +59,7 @@ export function AiSummaryCard({ code, data }: { code: string; data: AiSummaryDat
           {section(t("ai.timeline"), data.content.timeline)}
           {section(t("ai.next"), data.content.nextSteps)}
           {section(t("ai.risks"), data.content.risks)}
-          <span className="text-[11px] text-muted">
+          <span className="text-[11px] text-muted max-sm:text-xs">
             {data.meta} · {t("ai.disclaimer")}
           </span>
         </>

@@ -80,7 +80,7 @@ export function Avatar({ name, size = 32, className }: { name: string; size?: nu
     <span
       title={name}
       className={cn("inline-flex flex-none items-center justify-center rounded-full font-bold", className)}
-      style={{ width: size, height: size, background: bg, color: fg, fontSize: size > 30 ? 13 : 10 }}
+      style={{ width: size, height: size, background: bg, color: fg, fontSize: size > 30 ? 13 : 12 }}
     >
       {initials(name)}
     </span>
@@ -93,7 +93,7 @@ export function AvatarStack({ names, max = 3 }: { names: string[]; max?: number 
       {names.slice(0, max).map((n, i) => (
         <Avatar key={n + i} name={n} size={24} className={cn("border-2 border-white", i > 0 && "-ml-1.5")} />
       ))}
-      {names.length > max ? <span className="ml-1 text-[11px] font-bold text-muted">+{names.length - max}</span> : null}
+      {names.length > max ? <span className="ml-1 text-[11px] max-sm:text-xs font-bold text-muted">+{names.length - max}</span> : null}
     </span>
   );
 }

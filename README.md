@@ -27,6 +27,12 @@ Login memakai `SEED_ADMIN_EMAIL` dan `SEED_PASSWORD` dari `.env.local`. Pengguna
 
 Untuk mengulang dari nol: hentikan server, hapus folder `.pglite`, lalu jalankan lagi migrate dan seed.
 
+> **Docker + PGlite:** container berjalan sebagai user `node` (uid 1000) dan memakai bind mount `./.pglite`.
+> Jalankan migrasi/seed dalam keadaan container berhenti, lalu pastikan pemiliknya tetap uid 1000:
+> `docker compose stop && npm run db:migrate && chown -R 1000:1000 .pglite && docker compose up -d`.
+> Kalau `.pglite` berisi file milik root (mis. `pg_logical/replorigin_checkpoint`), PGlite gagal start
+> dan semua query gagal (`Permission denied` / `Aborted()`).
+
 ## Deploy ke Vercel + Neon
 
 1. Push repo ini ke GitHub, lalu impor sebagai project di Vercel.

@@ -56,7 +56,7 @@ export function FileAttach({ value, onChange, className }: { value: Attachment[]
           type="button"
           disabled={busy}
           onClick={() => input.current?.click()}
-          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border border-dashed border-line-strong px-3 text-xs font-bold text-soft disabled:opacity-60"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 sm:min-h-8 rounded-full border border-dashed border-line-strong px-3 text-xs font-bold text-soft disabled:opacity-60"
         >
           📎 {busy ? t("files.uploading") : t("files.attach")}
         </button>

@@ -48,7 +48,7 @@ export function GroupedBars({ groups, series, height = 150 }: { groups: { label:
                 />
               ))}
             </div>
-            <span className="max-w-24 truncate text-center text-[11px] font-semibold text-muted" title={g.label}>
+            <span className="max-w-24 truncate text-center text-[11px] font-semibold text-muted max-sm:text-xs" title={g.label}>
               {g.label}
             </span>
           </div>
