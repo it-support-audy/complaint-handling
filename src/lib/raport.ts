@@ -1,7 +1,14 @@
-/** Raport Clinic: PSI from survey link (35%), positive respondents (45%) and complaint handling (20%). */
-export function psiOf(i: { target: number; link: number; positive: number; handling: number }) {
-  const la = i.target > 0 ? Math.min(1, i.link / i.target) : i.link > 0 ? 1 : 0;
-  const pa = i.link > 0 ? Math.min(1, i.positive / i.link) : 0;
+/** Fixed target of the survey link: the branch's average survey score of the month. */
+export const LINK_TARGET = 4.8;
+
+/**
+ * Raport Clinic: PSI from survey link (35%), positive respondents (45%) and complaint handling (20%).
+ * link = the branch's average survey score of the month (target 4.80); positive ÷ respondents;
+ * handling = average handling score, 100 when the branch had no complaint.
+ */
+export function psiOf(i: { link: number | null; positive: number; respondents: number; handling: number }) {
+  const la = i.link === null ? 0 : Math.min(1, i.link / LINK_TARGET);
+  const pa = i.respondents > 0 ? Math.min(1, i.positive / i.respondents) : 0;
   const ha = Math.max(0, Math.min(100, i.handling)) / 100;
   const linkS = la * 35, posS = pa * 45, handS = ha * 20;
   return { la, pa, linkS, posS, handS, psi: linkS + posS + handS };

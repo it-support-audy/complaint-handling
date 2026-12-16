@@ -2,11 +2,18 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { ErrorNote, Pill, btnCls, cn, inputCls } from "@/components/ui";
+import { Fragment, useEffect, useRef, useState, useTransition } from "react";
+import { ErrorNote, Field, Pill, btnCls, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { SURVEY_TAGS } from "@/lib/survey";
-import { deleteSurveyBatchAction, importSurveyAction, raiseSurveyAction, tagSurveyAction } from "@/server/actions/surveys";
+import { ASPECT_NAMES, SURVEY_TAGS, aspectColors } from "@/lib/survey";
+import {
+  connectSurveySheetAction,
+  deleteSurveyBatchAction,
+  importSurveyAction,
+  raiseSurveyAction,
+  syncSurveySheetAction,
+  tagSurveyAction,
+} from "@/server/actions/surveys";
 
 export function SurveyImport({ month, monthText }: { month: string; monthText: string }) {
   const { t } = useI18n();
@@ -85,30 +92,106 @@ export function BatchList({ batches }: { batches: { id: string; fileName: string
 export type ResponseItem = {
   id: string;
   when: string;
-  scores: { unit: string; v: number }[];
+  /** Score per survey unit key; null when the unit was not asked. */
+  scores: (number | null)[];
   low: boolean;
   doctor: string;
   comment: string;
   name: string;
   phone: string;
   tag: string;
+  aspect: string;
   mentioned: string;
   complaintCode: string | null;
 };
 
-export function ResponseRow({ item, canManage, canRaise }: { item: ResponseItem; canManage: boolean; canRaise: boolean }) {
+const scoreCls = (v: number | null) => (v === null ? "text-muted" : v <= 3 ? "bg-special-soft font-bold text-special" : "");
+
+/** Survey answers of one branch as a table (as in the Google Form sheet); a click opens the labelling row. */
+export function ResponseTable({ units, items, canManage, canRaise }: { units: string[]; items: ResponseItem[]; canManage: boolean; canRaise: boolean }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState<string | null>(null);
+  const cols = units.length + 3 + (canManage ? 1 : 0);
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line">
+      <table className="w-full min-w-[1320px] border-collapse text-[13px]">
+        <thead>
+          <tr className="bg-[#4B2A82] text-left text-xs text-white">
+            <th className="px-2.5 py-2.5 font-bold">Timestamp</th>
+            {units.map((u) => (
+              <th key={u} className="px-1.5 py-2.5 text-center font-bold">
+                {u}
+              </th>
+            ))}
+            <th className="min-w-40 px-2.5 py-2.5 font-bold">{t("survey.cDoctor")}</th>
+            <th className="min-w-64 px-2.5 py-2.5 font-bold">{t("survey.cComment")}</th>
+            {canManage ? <th className="min-w-48 px-2.5 py-2.5 font-bold">{t("survey.cLabel")}</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((r) => (
+            <Fragment key={r.id}>
+              <tr
+                className={cn("border-b border-[#EEF4F5] align-top", canManage && "cursor-pointer hover:bg-[#F7FBFC]", open === r.id && "bg-[#F2F8F9]")}
+                onClick={canManage ? () => setOpen(open === r.id ? null : r.id) : undefined}
+                aria-expanded={canManage ? open === r.id : undefined}
+              >
+                <td className="px-2.5 py-2.5 whitespace-nowrap text-soft">{r.when}</td>
+                {r.scores.map((v, i) => (
+                  <td key={i} className={cn("px-1.5 py-2.5 text-center", scoreCls(v))}>
+                    {v ?? "—"}
+                  </td>
+                ))}
+                <td className="px-2.5 py-2.5">{r.doctor || "—"}</td>
+                <td className="px-2.5 py-2.5 whitespace-pre-wrap">{r.comment || "—"}</td>
+                {canManage ? (
+                  <td className="px-2.5 py-2.5">
+                    <span className="flex flex-wrap gap-1">
+                      {r.complaintCode ? <Pill tone="special">{r.complaintCode}</Pill> : null}
+                      {r.tag ? <Pill tone={r.tag.startsWith("apr") ? "ok" : r.tag.startsWith("msk") ? "warn" : "neutral"}>{t(`survey.tags.${r.tag}`)}</Pill> : null}
+                      {r.aspect ? (
+                        <span className="rounded-full px-2 py-0.5 text-xs font-bold" style={aspectColors(r.aspect)}>
+                          {r.aspect}
+                        </span>
+                      ) : null}
+                      {!r.tag && !r.complaintCode ? <span className={cn("text-xs font-bold", r.low ? "text-special" : "text-muted")}>{r.low ? t("survey.needsReview") : t("survey.noTag")}</span> : null}
+                    </span>
+                  </td>
+                ) : null}
+              </tr>
+              {canManage && open === r.id ? (
+                <tr className="border-b border-line bg-[#F2F8F9]">
+                  <td colSpan={cols} className="px-3 py-3">
+                    <ResponseEditor item={r} canRaise={canRaise} onDone={() => setOpen(null)} />
+                  </td>
+                </tr>
+              ) : null}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ResponseEditor({ item, canRaise, onDone }: { item: ResponseItem; canRaise: boolean; onDone: () => void }) {
   const { t } = useI18n();
   const router = useRouter();
   const [busy, start] = useTransition();
   const [tag, setTag] = useState(item.tag);
+  const [aspect, setAspect] = useState(item.aspect);
   const [mentioned, setMentioned] = useState(item.mentioned);
   const [err, setErr] = useState("");
-  const dirty = tag !== item.tag || mentioned !== item.mentioned;
+  const labelled = tag.startsWith("apr") || tag.startsWith("msk");
+  const dirty = tag !== item.tag || aspect !== item.aspect || mentioned !== item.mentioned;
   const save = () =>
     start(async () => {
-      const res = await tagSurveyAction(item.id, tag, mentioned);
+      const res = await tagSurveyAction(item.id, tag, mentioned, labelled ? aspect : "");
       setErr(res.ok ? "" : t(res.error));
-      if (res.ok) router.refresh();
+      if (res.ok) {
+        router.refresh();
+        onDone();
+      }
     });
   const raise = () =>
     start(async () => {
@@ -117,25 +200,15 @@ export function ResponseRow({ item, canManage, canRaise }: { item: ResponseItem;
       router.push(`/complaints/${res.code}`);
     });
   return (
-    <div className={cn("flex flex-col gap-2 rounded-xl border p-3", item.low ? "border-special/40 bg-special-soft/30" : "border-line")}>
-      <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
-        <span className="mr-1 font-bold">{item.when}</span>
-        {item.scores.map((s) => (
-          <span key={s.unit} className={cn("rounded-full px-2 py-0.5 text-xs font-bold", s.v <= 3 ? "bg-special text-white" : s.v < 4.8 ? "bg-warn-soft text-warn" : "bg-chip text-soft")}>
-            {s.unit} {s.v}
-          </span>
-        ))}
-        {item.doctor ? <span className="text-xs text-muted">· {item.doctor}</span> : null}
-      </div>
-      {item.comment ? <p className="m-0 text-[13px] whitespace-pre-wrap">{item.comment}</p> : null}
-      {canManage ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {item.name || item.phone ? (
-            <span className="text-xs text-muted">
-              {t("survey.giveaway")}: {[item.name, item.phone].filter(Boolean).join(" · ")}
-            </span>
-          ) : null}
-          <select className={inputCls + " !h-9 !w-auto"} aria-label={t("survey.tag")} value={tag} onChange={(e) => setTag(e.target.value)}>
+    <div className="flex flex-col gap-3">
+      {item.name || item.phone ? (
+        <span className="text-xs text-muted">
+          {t("survey.giveaway")}: {[item.name, item.phone].filter(Boolean).join(" · ")}
+        </span>
+      ) : null}
+      <div className="grid gap-3 md:grid-cols-[220px_1fr]">
+        <Field label={t("survey.tag")}>
+          <select className={inputCls} value={tag} onChange={(e) => setTag(e.target.value)}>
             <option value="">{t("survey.noTag")}</option>
             {SURVEY_TAGS.map((k) => (
               <option key={k} value={k}>
@@ -143,28 +216,124 @@ export function ResponseRow({ item, canManage, canRaise }: { item: ResponseItem;
               </option>
             ))}
           </select>
-          {tag.startsWith("apr") ? (
-            <input className={inputCls + " !h-9 !w-56"} placeholder={t("survey.mentionPh")} aria-label={t("survey.mention")} value={mentioned} onChange={(e) => setMentioned(e.target.value)} />
-          ) : null}
-          {dirty ? (
-            <button type="button" className={btnCls("primary", "sm")} disabled={busy} onClick={save}>
-              {t("common.save")}
+        </Field>
+        {labelled ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[13px] font-bold">{t("survey.aspect")}</span>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("survey.aspect")}>
+              {ASPECT_NAMES.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  role="radio"
+                  aria-checked={aspect === a}
+                  onClick={() => setAspect(aspect === a ? "" : a)}
+                  className={cn("cursor-pointer rounded-full px-2.5 py-1 text-xs font-bold ring-offset-1 transition", aspect === a ? "ring-2 ring-brand" : "opacity-80 hover:opacity-100")}
+                  style={aspectColors(a)}
+                >
+                  {a}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      {tag.startsWith("apr") ? (
+        <Field label={t("survey.mention")}>
+          <input className={inputCls + " max-w-sm"} placeholder={t("survey.mentionPh")} value={mentioned} onChange={(e) => setMentioned(e.target.value)} />
+        </Field>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={btnCls("primary", "sm")} disabled={busy || !dirty} onClick={save}>
+          {t("common.save")}
+        </button>
+        <button type="button" className={btnCls("ghost", "sm")} onClick={onDone}>
+          {t("common.cancel")}
+        </button>
+        <span className="ml-auto">
+          {item.complaintCode ? (
+            <Link href={`/complaints/${item.complaintCode}`}>
+              <Pill tone="special">{item.complaintCode}</Pill>
+            </Link>
+          ) : item.low && canRaise ? (
+            <button type="button" className={btnCls("danger", "sm")} disabled={busy} onClick={raise}>
+              {t("survey.raise")}
             </button>
           ) : null}
-          <span className="ml-auto">
-            {item.complaintCode ? (
-              <Link href={`/complaints/${item.complaintCode}`}>
-                <Pill tone="special">{item.complaintCode}</Pill>
-              </Link>
-            ) : item.low && canRaise ? (
-              <button type="button" className={btnCls("danger", "sm")} disabled={busy} onClick={raise}>
-                {t("survey.raise")}
-              </button>
-            ) : null}
-          </span>
+        </span>
+      </div>
+      {err ? <ErrorNote>{err}</ErrorNote> : null}
+    </div>
+  );
+}
+
+/** Google Sheets connection of the survey form: link, status, "sync now", and an automatic sync when stale. */
+export function SheetConnect({
+  canManage,
+  url,
+  status,
+  error,
+  stale,
+}: {
+  canManage: boolean;
+  url: string;
+  status: string;
+  error: string;
+  stale: boolean;
+}) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [v, setV] = useState(url);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const ran = useRef(false);
+  useEffect(() => {
+    if (!url || !stale || ran.current) return;
+    ran.current = true;
+    void syncSurveySheetAction(false).then((res) => {
+      if (res.ok && res.added) router.refresh();
+    });
+  }, [url, stale, router]);
+  const sync = () =>
+    start(async () => {
+      const res = await syncSurveySheetAction(true);
+      setMsg(res.ok ? { ok: true, text: t("survey.sheetAdded", { n: res.added }) } : { ok: false, text: t(res.error) });
+      router.refresh();
+    });
+  const connect = () =>
+    start(async () => {
+      const res = await connectSurveySheetAction(v);
+      setMsg(res.ok ? { ok: true, text: v.trim() ? t("survey.sheetAdded", { n: res.added }) : t("survey.sheetOff") } : { ok: false, text: t(res.error) });
+      if (res.ok) router.refresh();
+    });
+  return (
+    <div className="flex flex-col gap-2.5">
+      {url ? (
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <Pill tone={error ? "breach" : "ok"}>{error ? t("survey.sheetError") : t("survey.sheetOn")}</Pill>
+          <span className="text-muted">{status}</span>
+          <button type="button" className={btnCls("outline", "sm") + " ml-auto"} disabled={busy} onClick={sync}>
+            {busy ? t("common.loading") : t("survey.sheetSync")}
+          </button>
         </div>
       ) : null}
-      {err ? <ErrorNote>{err}</ErrorNote> : null}
+      {error ? <ErrorNote>{t(error)}</ErrorNote> : null}
+      {canManage ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="url"
+            className={inputCls + " min-w-0 flex-1"}
+            placeholder="https://docs.google.com/spreadsheets/d/…"
+            aria-label={t("survey.sheetUrl")}
+            value={v}
+            onChange={(e) => (setV(e.target.value), setMsg(null))}
+          />
+          <button type="button" className={btnCls("primary", "sm")} disabled={busy || v.trim() === url} onClick={connect}>
+            {url && !v.trim() ? t("survey.sheetDisconnect") : t("survey.sheetConnect")}
+          </button>
+        </div>
+      ) : null}
+      {msg ? msg.ok ? <span className="text-[13px] font-semibold text-ok">{msg.text}</span> : <ErrorNote>{msg.text}</ErrorNote> : null}
     </div>
   );
 }

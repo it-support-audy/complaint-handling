@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
 import { RichText } from "@/components/rich-text";
@@ -11,7 +11,7 @@ import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/domain";
 import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, can } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
-import type { RichNode } from "@/lib/rich";
+import { docImageIds, type RichNode } from "@/lib/rich";
 import { activeUsers } from "@/server/queries";
 import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
@@ -21,6 +21,57 @@ import { AiSummaryCard, type AiSummaryData } from "./ai-summary";
 import { aiEnabled } from "@/server/ai-summary";
 
 const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, completions, compensations, caseSummaries } = schema;
+
+/** What was filled in when the case was completed: taxonomy, chronology and solution, at a glance. */
+async function CompletionSummary({ k }: { k: typeof schema.completions.$inferSelect }) {
+  const { t, locale } = await getI18n();
+  const ids = [k.domainId, k.categoryId, k.treatmentId, k.subTreatmentId].filter((x): x is string => Boolean(x));
+  const [unit, nodes, completedBy] = await Promise.all([
+    k.unitId ? db.select({ name: taxonomyUnits.name }).from(taxonomyUnits).where(eq(taxonomyUnits.id, k.unitId)).then((r) => r[0]?.name ?? "") : Promise.resolve(""),
+    ids.length ? db.select({ id: taxonomyNodes.id, label: taxonomyNodes.label }).from(taxonomyNodes).where(inArray(taxonomyNodes.id, ids)) : Promise.resolve([]),
+    db.select({ name: users.name }).from(users).where(eq(users.id, k.completedById)).then((r) => r[0]?.name ?? ""),
+  ]);
+  const path = [unit, ...ids.map((id) => nodes.find((n) => n.id === id)?.label ?? "")].filter(Boolean).join(" › ");
+  const row = (label: string, value: React.ReactNode) =>
+    value ? (
+      <div className="flex flex-col gap-0.5">
+        <span className="text-[11px] font-bold tracking-wide text-muted uppercase">{label}</span>
+        <span className="text-[13px] whitespace-pre-wrap text-ink">{value}</span>
+      </div>
+    ) : null;
+  return (
+    <Card className="flex flex-col gap-3 !p-4">
+      <div className="flex flex-col">
+        <h2 className="m-0 text-base font-extrabold">{t("case.sumTitle")}</h2>
+        <span className="text-xs text-muted">{t("case.sumSub", { name: completedBy, date: fmtDate(k.completedAt, locale, true) })}</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <Pill tone={k.verifiedAt ? "ok" : "warn"} className="!py-0.5 !text-[11px]">
+          {k.verifiedAt ? t("case.sumVerified") : t("case.sumUnverified")}
+        </Pill>
+        <Pill className="!py-0.5 !text-[11px]">{k.classification}</Pill>
+        <Pill className="!py-0.5 !text-[11px]">{t(`enums.response.${k.patientResponse}`)}</Pill>
+        {k.hasInformedConsent ? <Pill className="!py-0.5 !text-[11px]">IC ✓</Pill> : null}
+        {k.hasInformedOption ? <Pill className="!py-0.5 !text-[11px]">IO ✓</Pill> : null}
+      </div>
+      {row(t("case.sumTax"), path)}
+      {row(t("case.fDoctor"), k.doctorName ? `${k.doctorName}${k.specialist ? ` · ${k.specialist}` : ""}` : "")}
+      {row(t("case.fTrxValue"), k.transactionValue ? rupiah(k.transactionValue) : "")}
+      <details className="group rounded-xl bg-canvas px-3 py-2" open>
+        <summary className="cursor-pointer text-[13px] font-extrabold">{t("case.sumChrono")}</summary>
+        <p className="m-0 mt-1.5 text-[13px] whitespace-pre-wrap text-soft">{k.chronologyText}</p>
+      </details>
+      <details className="group rounded-xl bg-canvas px-3 py-2" open>
+        <summary className="cursor-pointer text-[13px] font-extrabold">
+          {t("case.sumSolution")} · {t(`enums.solutionType.${k.solutionType}`)} · {fmtDate(k.solutionDate, locale)}
+        </summary>
+        <p className="m-0 mt-1.5 text-[13px] whitespace-pre-wrap text-soft">{k.solutionText}</p>
+      </details>
+      {row(t("case.rootCat"), k.rootCauseCategory ? t(`enums.rootCause.${k.rootCauseCategory}`) : "")}
+      {row(t("case.rootCause"), k.rootCause ?? "")}
+    </Card>
+  );
+}
 
 export default async function CasePage({ params }: { params: Promise<{ code: string }> }) {
   const user = await requirePermission("case", "V");
@@ -44,7 +95,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
           posts: { with: { author: { columns: { id: true, name: true } } }, orderBy: asc(complaintPosts.createdAt) },
           completion: true,
           compensations: {
-            with: { requestedBy: { columns: { name: true } }, decidedBy: { columns: { name: true } }, handledBy: { columns: { name: true } } },
+            with: { requestedBy: { columns: { name: true } }, decidedBy: { columns: { name: true } }, handledBy: { columns: { name: true } }, approverUser: { columns: { name: true } } },
             orderBy: desc(compensations.createdAt),
           },
         },
@@ -96,10 +147,13 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     };
   });
   const handler = lastLog.get(1)?.contact;
-  const trail = [1, 2]
-    .filter((i) => i <= c.stage && lastLog.get(i)?.contact)
-    .map((i) => `${stages[i]}: ${lastLog.get(i)!.contact!.name}`)
-    .join(" · ");
+  // One entry per person, so the same person handling several steps is shown (and counted) once.
+  const byPerson = new Map<string, string[]>();
+  for (const i of [1, 2]) {
+    const who = i <= c.stage || !open ? lastLog.get(i)?.contact?.name : undefined;
+    if (who) byPerson.set(who, [...(byPerson.get(who) ?? []), stages[i]]);
+  }
+  const trail = [...byPerson].map(([name, steps]) => `${steps.join(" & ")}: ${name}`).join(" · ");
   const contacts = joined.filter((m) => m.user.team !== "management").map((m) => ({ id: m.user.id, label: `${m.user.name} · ${t(`enums.contact.${m.user.team}`)}` }));
   const progress: ProgressControl | null =
     canEdit && user.team === "patrel"
@@ -114,7 +168,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     db.select({ ...attachmentColumns, postId: attachments.postId }).from(attachments).where(eq(attachments.complaintId, c.id)).orderBy(asc(attachments.createdAt)),
     postIds.length
       ? db
-          .select({ postId: postBoosts.postId, userId: users.id, name: users.name })
+          .select({ postId: postBoosts.postId, userId: users.id, name: users.name, emoji: postBoosts.emoji })
           .from(postBoosts)
           .innerJoin(users, eq(users.id, postBoosts.userId))
           .innerJoin(complaintPosts, eq(complaintPosts.id, postBoosts.postId))
@@ -123,6 +177,19 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
       : Promise.resolve([]),
   ]);
   const postById = new Map(c.posts.map((p) => [p.id, p]));
+  // Images shown inside a formatted post or the chronology are not listed again as files.
+  const inlineIds = new Set([...docImageIds(c.chronology as RichNode | null), ...c.posts.flatMap((p) => docImageIds(p.doc as RichNode | null))]);
+  const reactionsOf = (postId: string) => {
+    const byEmoji = new Map<string, { emoji: string; names: string[]; mine: boolean }>();
+    for (const b of boosts) {
+      if (b.postId !== postId) continue;
+      const r = byEmoji.get(b.emoji) ?? { emoji: b.emoji, names: [], mine: false };
+      r.names.push(b.name);
+      if (b.userId === user.id) r.mine = true;
+      byEmoji.set(b.emoji, r);
+    }
+    return [...byEmoji.values()];
+  };
   const systemText = (body: string) => {
     const i = body.indexOf(":");
     const key = body.slice(0, i);
@@ -133,6 +200,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
       return team ? t("case.progressBy", { stage, name: name.join("|"), role: t(`enums.contact.${team}`) }) : t("case.progressPost", { stage });
     }
     if (key === "called") return t("case.called", { name: arg });
+    if (key === "pinged") return t("case.pinged", { name: arg });
     if (key === "merged") return t("case.merged", { source: t(`enums.source.${arg}`) });
     if (key === "joined") return t("case.joined", { name: arg });
     if (key === "left") return t("case.left", { name: arg });
@@ -155,20 +223,26 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
       body: p.kind === "system" ? systemText(p.body) : p.body,
       tag: p.tag,
       quote: parent ? { author: parent.author?.name ?? "", body: parent.body.slice(0, 160) } : null,
-      boosts: boosts.filter((b) => b.postId === p.id).map((b) => b.name),
-      boostedByMe: boosts.some((b) => b.postId === p.id && b.userId === user.id),
-      files: files.filter((f) => f.postId === p.id),
+      doc: p.kind === "post" ? ((p.doc as RichNode | null) ?? null) : null,
+      reactions: reactionsOf(p.id),
+      files: files.filter((f) => f.postId === p.id && !inlineIds.has(f.id)),
     };
   });
 
   const [doctors, people, units, nodes, leave, urgent, summaryRow] = await Promise.all([
     canClose
-      ? db
-          .selectDistinct({ name: completions.doctorName })
-          .from(completions)
-          .where(and(isNotNull(completions.doctorName), sql`${completions.doctorName} <> ''`))
-          .orderBy(asc(completions.doctorName))
-          .limit(300)
+      ? Promise.all([
+          db
+            .selectDistinct({ name: completions.doctorName })
+            .from(completions)
+            .where(and(isNotNull(completions.doctorName), sql`${completions.doctorName} <> ''`))
+            .limit(300),
+          db
+            .selectDistinct({ name: schema.surveyResponses.doctorName })
+            .from(schema.surveyResponses)
+            .where(and(isNotNull(schema.surveyResponses.doctorName), sql`${schema.surveyResponses.doctorName} <> ''`))
+            .limit(300),
+        ]).then(([a, b]) => [...new Set([...a, ...b].map((d) => d.name!.trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y)).map((name) => ({ name })))
       : Promise.resolve([]),
     canEdit ? activeUsers() : Promise.resolve([]),
     canClose ? db.select().from(taxonomyUnits).where(eq(taxonomyUnits.active, true)).orderBy(asc(taxonomyUnits.position)) : Promise.resolve([]),
@@ -206,13 +280,16 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     requester: x.requestedBy.name,
     time: fmtDate(x.createdAt, locale, true),
     approver: x.approver,
+    approverName: x.approverUser?.name ?? null,
     decidedBy: x.decidedBy?.name ?? null,
+    decidedAt: x.decidedAt ? fmtDate(x.decidedAt, locale, true) : null,
     decisionNote: x.decisionNote,
     handledBy: x.handledBy?.name ?? null,
-    canDecide: x.status === "pending" && user.role.key === COMP_APPROVER_ROLE[x.approver],
+    doneAt: x.doneAt ? fmtDate(x.doneAt, locale, true) : null,
+    canDecide: x.status === "pending" && (x.approverUserId ? x.approverUserId === user.id : user.role.key === COMP_APPROVER_ROLE[x.approver]),
     canFinish: x.status === "approved" && user.role.key === COMP_HANDLER_ROLE[x.type],
   }));
-  const caseFiles = files.filter((f) => !f.postId);
+  const caseFiles = files.filter((f) => !f.postId && !inlineIds.has(f.id));
   const tagged = (tag: "chronology" | "solution") =>
     c.posts
       .filter((p) => p.tag === tag && p.kind === "post")
@@ -294,7 +371,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
 
       <Card className="flex flex-col gap-4">
         <MembersBar code={c.code!} meId={user.id} members={members} ownerId={c.owner?.id ?? null} people={people.map((p) => ({ id: p.id, name: p.name, roleName: p.roleName }))} canEdit={canEdit} />
-        <ProgressBar stage={open ? c.stage : 4} stages={stageInfo} handle={handler ? t("case.handleBy", { role: t(`enums.contact.${handler.team}`) }) : ""} trail={trail} />
+        <ProgressBar code={c.code!} progress={progress} stage={open ? c.stage : 4} stages={stageInfo} handle={handler ? t("case.handleBy", { role: t(`enums.contact.${handler.team}`) }) : ""} trail={trail} />
       </Card>
 
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_340px]">
@@ -311,7 +388,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
               <AttachmentList files={caseFiles} />
             </Card>
           ) : null}
-          <Thread code={c.code!} posts={posts} members={joined.map((m) => m.user.name)} canPost={open} canTag={canEdit} progress={progress} />
+          <Thread code={c.code!} posts={posts} members={joined.map((m) => m.user.name)} canPost={open} canTag={canEdit} />
         </div>
 
         <div className="flex flex-col gap-4">
@@ -330,6 +407,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
               </span>
             </Card>
           ))}
+          {c.completion ? <CompletionSummary k={c.completion} /> : null}
           <CompensationCard code={c.code!} items={compItems} canRequest={canEdit} />
           {canClose ? (
             <CompleteCase
@@ -344,7 +422,9 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
                 treatmentDate: c.treatmentDate ?? "",
                 chronologyText: tagged("chronology") || c.chronologyText,
                 solutionText: tagged("solution"),
+                compTotal: c.compensations.filter((x) => x.status !== "rejected").reduce((sum, x) => sum + x.total, 0),
               }}
+              aiOn={aiEnabled()}
             />
           ) : null}
         </div>

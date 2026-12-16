@@ -26,6 +26,33 @@ export const SURVEY_TAGS = [
   "unidentified",
 ] as const;
 export type SurveyTag = (typeof SURVEY_TAGS)[number];
+
+/** What an appreciation / input is about (second-level label), with its chip colour. */
+export const SURVEY_ASPECTS = [
+  ["Environment", "#FAD4D4", "#8E1B1B"],
+  ["Promo", "#FCDDC4", "#8A3D00"],
+  ["Keramahan", "#FCEBB6", "#6B4E00"],
+  ["Expansion", "#D9F2D0", "#24622A"],
+  ["Marketing", "#CFE5FA", "#14508A"],
+  ["Jadwal", "#D6E6EC", "#2F5160"],
+  ["Treatment Progress", "#6B3FA0", "#FFFFFF"],
+  ["Payment", "#EBDDF7", "#5B2C88"],
+  ["System", "#7A4A12", "#FFFFFF"],
+  ["Fasilitas", "#B3261E", "#FFFFFF"],
+  ["Skill", "#4A3B25", "#FFFFFF"],
+  ["Biaya", "#1E7F4F", "#FFFFFF"],
+  ["Penjelasan", "#1D4F91", "#FFFFFF"],
+  ["Snack", "#2F5D62", "#FFFFFF"],
+  ["Parkir Sempit / Susah", "#3D3D3D", "#FFFFFF"],
+] as const;
+export const ASPECT_NAMES = SURVEY_ASPECTS.map((a) => a[0]) as string[];
+export const aspectColors = (name: string) => {
+  const a = SURVEY_ASPECTS.find((x) => x[0] === name);
+  return a ? { background: a[1], color: a[2] } : { background: "#EEF4F5", color: "#3B4A52" };
+};
+/** Tagged (or raised as a complaint) answers no longer need review. */
+export const needsReview = (r: { scores: Record<string, number>; tag: string | null; complaintId: string | null }) =>
+  !r.tag && !r.complaintId && (minScore(r.scores) ?? 5) <= SURVEY_LOW;
 export const isAppreciation = (tag: string | null | undefined) => Boolean(tag?.startsWith("apr"));
 export const isInput = (tag: string | null | undefined) => Boolean(tag?.startsWith("msk"));
 

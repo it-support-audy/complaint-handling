@@ -32,6 +32,52 @@ export async function setPositiveAction(branchId: string, m: string, value: numb
   });
 }
 
+/**
+ * Import of positive respondents per branch for a month. CSV columns: Cabang (name or code),
+ * Responden positif, and optionally Total responden (what the positive number is out of).
+ */
+export async function importPositiveAction(m: string, text: string): Promise<ActionResult<{ imported: number; skipped: number }>> {
+  return guarded(async () => {
+    const me = await actionUser("raport", "E");
+    const mm = month.parse(m);
+    if (text.length > 1_000_000) return fail("survey.errFile");
+    const rows = parseCsv(text);
+    if (rows.length < 2) return fail("survey.errEmpty");
+    const keys = rows[0].map(headerKey);
+    const idx = (...names: string[]) => keys.findIndex((k) => names.map(headerKey).includes(k));
+    const c = {
+      branch: idx("cabang", "branch", "klinik"),
+      positive: idx("responden positif", "positif", "positive", "positive respondents"),
+      total: idx("total responden", "total", "responden", "respondents"),
+    };
+    if (c.branch < 0 || c.positive < 0) return fail("raport.errCols");
+    const allowed = await branchesForUser(me);
+    const byKey = new Map(allowed.flatMap((b) => [[b.name.toLowerCase(), b.id] as const, [b.code.toLowerCase(), b.id] as const]));
+    const num = (v: string | undefined) => {
+      const d = (v ?? "").replace(/[^\d]/g, "");
+      return d === "" ? null : Math.min(100_000, Number(d));
+    };
+    let imported = 0, skipped = 0;
+    for (const r of rows.slice(1, 501)) {
+      const branchId = byKey.get((r[c.branch] ?? "").trim().toLowerCase());
+      const positive = num(r[c.positive]);
+      const total = c.total >= 0 ? num(r[c.total]) : null;
+      if (!branchId || positive === null || (total !== null && total < positive)) {
+        skipped++;
+        continue;
+      }
+      await db
+        .insert(raportInputs)
+        .values({ branchId, month: mm, positive, total, updatedById: me.id })
+        .onConflictDoUpdate({ target: [raportInputs.branchId, raportInputs.month], set: { positive, total, updatedById: me.id } });
+      imported++;
+    }
+    await audit(me, "import", "raport_positive", mm, { imported, skipped });
+    revalidatePath("/raport");
+    return { ok: true, imported, skipped };
+  });
+}
+
 /** Sends every branch SPV, PIC and Area Manager a notification that the raport is ready. */
 export async function notifyRaportAction(m: string, summaries: { branchId: string; text: string }[]): Promise<ActionResult<{ sent: number }>> {
   return guarded(async () => {
@@ -68,17 +114,18 @@ export async function savePerfNoteAction(userId: string, m: string, note: string
   });
 }
 
-export async function saveSamplesAction(d: string, rows: { userId: string; filled: number; sent: number }[]): Promise<ActionResult> {
+/** Daily survey sample per Patrel member (stored in `sent`; the month-to-date total is summed from it). */
+export async function saveSamplesAction(d: string, rows: { userId: string; sample: number }[]): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("perf", "E");
     const dd = day.parse(d);
-    const list = z.array(z.object({ userId: uuid, filled: z.number().int().min(0).max(100_000), sent: z.number().int().min(0).max(100_000) })).max(200).parse(rows);
+    const list = z.array(z.object({ userId: uuid, sample: z.number().int().min(0).max(100_000) })).max(200).parse(rows);
     const patrel = new Set((await db.select({ id: users.id }).from(users).where(eq(users.team, "patrel"))).map((u) => u.id));
     for (const r of list.filter((x) => patrel.has(x.userId))) {
       await db
         .insert(surveySamples)
-        .values({ userId: r.userId, day: dd, filled: r.filled, sent: r.sent })
-        .onConflictDoUpdate({ target: [surveySamples.userId, surveySamples.day], set: { filled: r.filled, sent: r.sent } });
+        .values({ userId: r.userId, day: dd, filled: 0, sent: r.sample })
+        .onConflictDoUpdate({ target: [surveySamples.userId, surveySamples.day], set: { filled: 0, sent: r.sample } });
     }
     await audit(me, "update", "survey_samples", dd);
     revalidatePath("/performance");

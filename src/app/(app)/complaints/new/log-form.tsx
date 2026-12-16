@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { readText } from "@/lib/clipboard";
 import { Choice } from "@/components/choice";
+import { SearchSelect } from "@/components/search-select";
 import { ChronologyEditor } from "@/components/chronology-editor";
 import { Avatar, Button, Card, ErrorNote, Field, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
@@ -103,12 +105,9 @@ export function LogForm({
     setDups([]);
   };
   const pasteMr = async (apply: (v: string) => void) => {
-    try {
-      const v = (await navigator.clipboard.readText()).trim().slice(0, 40);
-      if (v) apply(v);
-    } catch {
-      // Clipboard access was refused: the field can still be typed in.
-    }
+    // Only possible on HTTPS; on plain HTTP the field is simply typed / pasted with Ctrl+V.
+    const v = (await readText()).trim().slice(0, 40);
+    if (v) apply(v);
   };
   const mrField = (value: string, apply: (v: string) => void) => (
     <Field label={t("log.mr")}>
@@ -231,14 +230,7 @@ export function LogForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t("log.branch")} required>
-            <select className={inputCls} value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-              <option value="">{t("common.pick")}</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+            <SearchSelect label={t("log.branch")} value={branchId} onChange={setBranchId} placeholder={t("log.branchPh")} options={branches.map((b) => ({ value: b.id, label: b.name }))} />
           </Field>
           <Field label={t("log.treatDate")} hint={t("log.treatHint")}>
             <input className={inputCls} type="date" value={treatmentDate} onChange={(e) => setTreatmentDate(e.target.value)} />
@@ -246,10 +238,10 @@ export function LogForm({
         </div>
 
         <Group label={t("log.category")} hint={t("log.catHint")}>
-          <Choice label={t("log.category")} value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c, label: t(`enums.category.${c}`) }))} />
+          <Choice label={t("log.category")} value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c, label: t(`enums.category.${c}`), desc: t(`enums.categoryDesc.${c}`) }))} />
         </Group>
         <Group label={t("log.severity")} hint={t("log.sevNote", { n: doneDays })}>
-          <Choice label={t("log.severity")} value={severity} onChange={setSeverity} options={SEVERITIES.map((s) => ({ value: s, label: t(`enums.severity.${s}`) }))} />
+          <Choice label={t("log.severity")} value={severity} onChange={setSeverity} options={SEVERITIES.map((s) => ({ value: s, label: t(`enums.severity.${s}`), desc: t(`enums.severityDesc.${s}`, { n: SLA_DAYS[s] }) }))} />
         </Group>
         <Group label={t("log.priority")} hint={t(`enums.priorityNote.${priority}`)}>
           <Choice label={t("log.priority")} value={priority} onChange={setPriority} options={PRIORITIES.map((p) => ({ value: p, label: t(`enums.priority.${p}`) }))} />

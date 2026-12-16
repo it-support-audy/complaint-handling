@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { copyText } from "@/lib/clipboard";
 import { ErrorNote, Field, Modal, btnCls, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { KB_CATS } from "@/lib/kb";
@@ -83,12 +84,7 @@ export function ArticleActions({ article, canEdit, canDelete }: { article: Artic
   const [busy, start] = useTransition();
   const [copied, setCopied] = useState<"link" | "text" | null>(null);
   const copy = async (what: "link" | "text") => {
-    try {
-      await navigator.clipboard.writeText(what === "link" ? `${location.origin}/kb?a=${article.id}` : article.body);
-      setCopied(what);
-    } catch {
-      setCopied(null);
-    }
+    setCopied((await copyText(what === "link" ? `${location.origin}/kb?a=${article.id}` : article.body)) ? what : null);
   };
   return (
     <div className="flex flex-wrap gap-1.5">

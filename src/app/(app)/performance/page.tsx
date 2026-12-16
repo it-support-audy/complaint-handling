@@ -5,11 +5,12 @@ import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
 import { Avatar, Card, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
-import { fmtDate } from "@/i18n/shared";
+import { fmtDate, fmtDuration } from "@/i18n/shared";
 import { jakartaDay, rupiah } from "@/lib/domain";
 import { DAY_RE, dayStart, monthKey, monthLabel, shiftMonth } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
 import { can } from "@/lib/rbac";
+import { avg as avgMs, frtStats } from "@/server/frt";
 import { requirePermission } from "@/server/session";
 import { DailyReport, NoteInput, SampleTable, SopForm, SopDelete, VerifyButton } from "./perf-client";
 
@@ -29,15 +30,19 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const to = new Date(dayStart(today).getTime() + 86_400_000);
   const rFrom = sp.from && DAY_RE.test(sp.from) ? sp.from : today;
   const rTo = sp.to && DAY_RE.test(sp.to) && sp.to >= rFrom ? sp.to : rFrom;
+  // "Dikirim" accumulates the daily samples from the 1st of the month up to the report's last day.
+  const accFrom = `${rTo.slice(0, 7)}-01`;
+  const rangeEnd = new Date(dayStart(rTo).getTime() + 86_400_000);
+  const frtView = sp.frt === "person" ? "person" : "role";
 
-  const { users, completions, complaints, branches, patients, surveySamples, perfNotes, taxonomyNodes, taxonomyUnits, sopViolations } = schema;
+  const { users, completions, complaints, branches, patients, surveySamples, surveyResponses, perfNotes, taxonomyNodes, taxonomyUnits, sopViolations } = schema;
   const team = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.team, "patrel"), eq(users.active, true))).orderBy(asc(users.name));
   const teamIds = team.map((u) => u.id);
   const creator = alias(users, "creator");
   const dom = alias(taxonomyNodes, "dom");
   const cat = alias(taxonomyNodes, "cat");
   const yearStart = `${month.slice(0, 4)}-01`;
-  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, sop, doctors, branchList] = await Promise.all([
+  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, sop, doctors, branchList, accSamples, surveyCount, frtCases] = await Promise.all([
     teamIds.length
       ? db
           .select({
@@ -54,7 +59,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       : [],
     teamIds.length
       ? db
-          .select({ id: surveySamples.userId, filled: sum(surveySamples.filled), sent: sum(surveySamples.sent) })
+          .select({ id: surveySamples.userId, sent: sum(surveySamples.sent) })
           .from(surveySamples)
           .where(and(inArray(surveySamples.userId, teamIds), gte(surveySamples.day, fromDay), lte(surveySamples.day, today)))
           .groupBy(surveySamples.userId)
@@ -62,7 +67,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
     db.select().from(perfNotes).where(eq(perfNotes.month, month)),
     teamIds.length
       ? db
-          .select({ id: surveySamples.userId, filled: sum(surveySamples.filled), sent: sum(surveySamples.sent) })
+          .select({ id: surveySamples.userId, sent: sum(surveySamples.sent) })
           .from(surveySamples)
           .where(and(inArray(surveySamples.userId, teamIds), gte(surveySamples.day, rFrom), lte(surveySamples.day, rTo)))
           .groupBy(surveySamples.userId)
@@ -110,7 +115,49 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       .where(sql`${completions.doctorName} is not null and ${completions.doctorName} <> ''`)
       .orderBy(asc(completions.doctorName)),
     db.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.active, true)).orderBy(asc(branches.name)),
+    teamIds.length
+      ? db
+          .select({ id: surveySamples.userId, sent: sum(surveySamples.sent) })
+          .from(surveySamples)
+          .where(and(inArray(surveySamples.userId, teamIds), gte(surveySamples.day, accFrom), lte(surveySamples.day, rTo)))
+          .groupBy(surveySamples.userId)
+      : [],
+    // Patients who actually filled the survey link (Hasil survei), within the report's dates.
+    db
+      .select({ n: count() })
+      .from(surveyResponses)
+      .where(and(gte(surveyResponses.submittedAt, dayStart(rFrom)), lt(surveyResponses.submittedAt, rangeEnd)))
+      .then((r) => r[0]?.n ?? 0),
+    db
+      .select({ id: complaints.id })
+      .from(complaints)
+      .where(gte(complaints.createdAt, new Date(dayStart(today).getTime() - 30 * 86_400_000)))
+      .limit(3000),
   ]);
+  const frt = await frtStats(frtCases.map((c) => c.id));
+  const dur = (ms: number | null) => (ms === null ? "—" : fmtDuration(ms, t));
+  type FrtRow = { key: string; name: string; role: string; flow: string; counted: number; skipped: number | null; avg: number | null };
+  const frtRows: FrtRow[] = [];
+  for (const flow of ["b2m", "m2b"] as const) {
+    const fs = frt.samples.filter((s) => s.flow === flow);
+    const groups = new Map<string, typeof fs>();
+    for (const s of fs) {
+      const k = frtView === "role" ? s.role : s.userId;
+      groups.set(k, [...(groups.get(k) ?? []), s]);
+    }
+    for (const [k, g] of groups) {
+      frtRows.push({
+        key: `${flow}-${k}`,
+        name: frtView === "role" ? g[0].role : g[0].name,
+        role: frtView === "role" ? "" : g[0].role,
+        flow: t(`mine.${flow}`),
+        counted: g.length,
+        skipped: frtView === "role" ? null : (frt.skipped.get(k)?.flows.get(flow) ?? 0),
+        avg: avgMs(g.map((s) => s.ms)),
+      });
+    }
+  }
+  const flowAvg = (flow: "b2m" | "m2b") => avgMs(frt.samples.filter((s) => s.flow === flow).map((s) => s.ms));
   const yearCount = new Map<string, number>();
   for (const s of sop.filter((x) => x.month >= yearStart)) yearCount.set(s.doctor.toLowerCase(), (yearCount.get(s.doctor.toLowerCase()) ?? 0) + 1);
   const n = (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v));
@@ -122,7 +169,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
     return {
       ...m,
       cases: s?.n ?? 0,
-      survey: smp && Number(smp.sent) ? `${fmtN(Number(smp.filled))} / ${fmtN(Number(smp.sent))}` : "—",
+      survey: smp && Number(smp.sent) ? fmtN(Number(smp.sent)) : "—",
       comp: n(s?.comp),
       done: n(s?.done),
       fb: n(s?.fb),
@@ -130,7 +177,8 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       note: notes.find((x) => x.userId === m.id)?.note ?? "",
     };
   });
-  const perHref = (p: string) => `/performance?${new URLSearchParams({ per: p, from: rFrom, to: rTo })}`;
+  const perHref = (p: string) => `/performance?${new URLSearchParams({ per: p, from: rFrom, to: rTo, frt: frtView })}`;
+  const frtHref = (v: string) => `/performance?${new URLSearchParams({ per, from: rFrom, to: rTo, frt: v })}#frt`;
 
   return (
     <>
@@ -197,10 +245,12 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             from={rFrom}
             to={rTo}
             per={per}
-            samples={team.map((m) => {
-              const s = rangeSamples.find((x) => x.id === m.id);
-              return { name: m.name, filled: Number(s?.filled ?? 0), sent: Number(s?.sent ?? 0) };
-            })}
+            samples={team.map((m) => ({
+              name: m.name,
+              sample: Number(rangeSamples.find((x) => x.id === m.id)?.sent ?? 0),
+              acc: Number(accSamples.find((x) => x.id === m.id)?.sent ?? 0),
+            }))}
+            filled={surveyCount}
             cases={cases.map((c) => ({
               line: [t(`enums.source.${c.source}`), c.creator, c.branch, c.patient, c.doctor || "—", c.summary].join(" - "),
               status: c.status === "closed" ? "Solved" : "In Progress",
@@ -215,13 +265,75 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <SampleTable
             day={rTo}
             canEdit={canEdit}
-            rows={team.map((m) => {
-              const s = daySamples.find((x) => x.userId === m.id);
-              return { userId: m.id, name: m.name, filled: s?.filled ?? 0, sent: s?.sent ?? 0 };
-            })}
+            rows={team.map((m) => ({
+              userId: m.id,
+              name: m.name,
+              sample: daySamples.find((x) => x.userId === m.id)?.sent ?? 0,
+              // Month-to-date total before this day; the input of the day is added live.
+              accBefore: Number(accSamples.find((x) => x.id === m.id)?.sent ?? 0) - (daySamples.find((x) => x.userId === m.id)?.sent ?? 0),
+            }))}
           />
         </Card>
       </div>
+
+      <Card id="frt" className="flex scroll-mt-4 flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-col">
+            <h2 className="m-0 text-base font-extrabold">{t("mine.frtTitle")}</h2>
+            <span className="text-[13px] text-muted">{t("mine.frtHint")}</span>
+          </div>
+          <span className="inline-flex rounded-full bg-chip p-1">
+            {(["role", "person"] as const).map((v) => (
+              <Link key={v} scroll={false} href={frtHref(v)} className={`inline-flex min-h-11 items-center rounded-full px-3 py-1 text-xs font-bold sm:min-h-0 ${frtView === v ? "bg-brand text-white" : "text-soft"}`}>
+                {t(`mine.by.${v}`)}
+              </Link>
+            ))}
+          </span>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[
+            { label: t("mine.b2m"), v: dur(flowAvg("b2m")), note: t("mine.b2mNote") },
+            { label: t("mine.m2b"), v: dur(flowAvg("m2b")), note: t("mine.m2bNote") },
+          ].map((c) => (
+            <div key={c.label} className="flex flex-col gap-0.5 rounded-xl bg-canvas p-3">
+              <span className="text-[13px] font-bold">{c.label}</span>
+              <span className="text-2xl font-extrabold">{c.v}</span>
+              <span className="text-xs text-muted">{c.note}</span>
+            </div>
+          ))}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="text-xs text-muted">
+                <th className="border-b border-line px-2 py-2 font-bold">{frtView === "role" ? t("mine.cRole") : t("mine.cPerson")}</th>
+                <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cFlow")}</th>
+                <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cCounted")}</th>
+                {frtView === "person" ? <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cSkipped")}</th> : null}
+                <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cAvg")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {frtRows.map((r) => (
+                <tr key={r.key} className="border-b border-[#EEF4F5] last:border-0">
+                  <td className="px-2 py-2">
+                    <span className="font-bold">{r.name}</span>
+                    {r.role ? <span className="text-xs text-muted"> · {r.role}</span> : null}
+                  </td>
+                  <td className="px-2 py-2 text-soft">{r.flow}</td>
+                  <td className="px-2 py-2">{r.counted}</td>
+                  {r.skipped !== null ? <td className="px-2 py-2">{r.skipped}</td> : null}
+                  <td className="px-2 py-2 font-bold">{dur(r.avg)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {frtRows.length === 0 ? <p className="m-0 py-3 text-sm text-muted">{t("mine.frtEmpty")}</p> : null}
+        </div>
+        <span className="text-xs text-muted">
+          <strong>{t("mine.ruleTitle")}</strong> {t("mine.rule")}
+        </span>
+      </Card>
 
       <Card className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
@@ -268,7 +380,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
         )}
       </Card>
 
-      <Card className="flex flex-col gap-3">
+      <Card id="sop" className="scroll-mt-4 flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h2 className="m-0 text-base font-extrabold">{t("perf.sopTitle")}</h2>
           <span className="text-[13px] text-muted">{t("perf.sopHint")}</span>

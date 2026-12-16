@@ -2,11 +2,12 @@ import Link from "next/link";
 import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
+import { ReportFilters } from "@/components/report-filters";
 import { Donut, PALETTE, StackedBars } from "@/components/charts";
 import { HeaderTools } from "@/components/header-tools";
 import { Card, PageHeader, btnCls } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
-import { SEVERITIES, SPECIALISTS } from "@/lib/domain";
+import { SEVERITIES } from "@/lib/domain";
 import { monthKey, monthLabel, monthsBetween } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { fetchHistory, handledBy, historyQuery, historyStatus, readHistoryFilter } from "@/server/history";
@@ -15,7 +16,11 @@ import { requirePermission } from "@/server/session";
 import { HistoryTable, type HistoryItem } from "./history-table";
 
 const selectCls = "h-11 max-w-52 rounded-full border border-line-strong bg-white px-4 text-sm";
-const SEV_COLOR = { mild: "#2F86C1", hard: "#D9822B", special: "#A63A22" } as const;
+const SEV_COLOR = {
+  mild: "#2F86C1",
+  hard: "#D9822B",
+  special: "#A63A22",
+} as const;
 
 export default async function HistoryPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("history");
@@ -23,7 +28,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const f = readHistoryFilter((k) => sp[k]);
   const { completions, taxonomyNodes, taxonomyUnits } = schema;
-  const [rows, branchList, doctors, domains, units] = await Promise.all([
+  const [rows, branchList, doctors, domains, units, categories] = await Promise.all([
     fetchHistory(user, f),
     branchesForUser(user),
     db
@@ -33,6 +38,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       .orderBy(asc(completions.doctorName)),
     db.select().from(taxonomyNodes).where(eq(taxonomyNodes.level, 1)).orderBy(asc(taxonomyNodes.position)),
     db.select().from(taxonomyUnits).orderBy(asc(taxonomyUnits.position)),
+    db.select().from(taxonomyNodes).where(eq(taxonomyNodes.level, 2)).orderBy(asc(taxonomyNodes.position)),
   ]);
   const now = new Date();
   const query = historyQuery(f);
@@ -51,7 +57,14 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       const k = key(r) || t("history.unset");
       m.set(k, (m.get(k) ?? 0) + 1);
     }
-    return [...m].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([label, value], i) => ({ label, value, color: PALETTE[i % PALETTE.length] }));
+    return [...m]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([label, value], i) => ({
+        label,
+        value,
+        color: PALETTE[i % PALETTE.length],
+      }));
   };
   const items: HistoryItem[] = rows.map((r) => ({
     code: r.code ?? "",
@@ -76,7 +89,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
     rootCause: r.rootCause ?? "",
   }));
   const canExport = can(user.role.permissions, "history", "X");
-  const filtered = Boolean(f.doctor || f.spec || f.domain || f.unit || f.branch || f.period !== "3m");
+  const filtered = Boolean(f.doctor || f.spec || f.domain || f.category || f.unit || f.branch || f.period !== "3m");
 
   return (
     <>
@@ -85,64 +98,42 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       </PageHeader>
 
       <Card className="flex flex-col gap-3">
-        <AutoForm action="/history" className="flex flex-wrap items-center gap-2.5">
-          <select name="doctor" defaultValue={f.doctor ?? ""} aria-label={t("history.fDoctor")} className={selectCls}>
-            <option value="">{t("history.allDoctors")}</option>
-            {doctors.map((d) => (
-              <option key={d.name} value={d.name ?? ""}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-          <select name="spec" defaultValue={f.spec ?? ""} aria-label={t("history.fSpec")} className={selectCls}>
-            <option value="">{t("history.allSpecs")}</option>
-            {SPECIALISTS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select name="domain" defaultValue={f.domain ?? ""} aria-label={t("history.fDomain")} className={selectCls}>
-            <option value="">{t("history.allDomains")}</option>
-            {domains.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-          <select name="unit" defaultValue={f.unit ?? ""} aria-label={t("history.fUnit")} className={selectCls}>
-            <option value="">{t("history.allUnits")}</option>
-            {units.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
-              </option>
-            ))}
-          </select>
-          <select name="branch" defaultValue={f.branch ?? ""} aria-label={t("common.branch")} className={selectCls}>
-            <option value="">{t("dash.allBranches")}</option>
-            {branchList.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <select name="period" defaultValue={f.period} aria-label={t("history.fPeriod")} className={selectCls}>
-            <option value="3m">{t("history.p3m")}</option>
-            <option value="year">{t("history.pYear")}</option>
-            <option value="custom">{t("history.pCustom")}</option>
-          </select>
-          {f.period === "custom" ? (
-            <>
-              <input type="date" name="from" defaultValue={f.from} aria-label={t("history.from")} className={selectCls} />
-              <input type="date" name="to" defaultValue={f.to} aria-label={t("history.to")} className={selectCls} />
-            </>
-          ) : null}
-          {filtered ? (
-            <Link href="/history" className={btnCls("ghost", "sm")}>
-              {t("history.reset")}
-            </Link>
-          ) : null}
-        </AutoForm>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ReportFilters
+            doctor={f.doctor ?? ""}
+            spec={f.spec ?? ""}
+            category={f.category ?? ""}
+            unit={f.unit ?? ""}
+            branch={f.branch ?? ""}
+            doctors={doctors.map((d) => d.name ?? "").filter(Boolean)}
+            categories={categories.map((c) => ({
+              value: c.id,
+              label: c.label,
+              hint: domains.find((d) => d.id === c.parentId)?.label,
+            }))}
+            units={units.map((u) => ({ value: u.id, label: u.name }))}
+            branches={branchList.map((b) => ({ value: b.id, label: b.name }))}
+          />
+          <AutoForm action="/history" className="contents">
+            {(["doctor", "spec", "category", "unit", "branch"] as const).map((k) => (f[k] ? <input key={k} type="hidden" name={k} value={f[k]} /> : null))}
+            <select name="period" defaultValue={f.period} aria-label={t("history.fPeriod")} className={selectCls}>
+              <option value="3m">{t("history.p3m")}</option>
+              <option value="year">{t("history.pYear")}</option>
+              <option value="custom">{t("history.pCustom")}</option>
+            </select>
+            {f.period === "custom" ? (
+              <>
+                <input type="date" name="from" defaultValue={f.from} aria-label={t("history.from")} className={selectCls} />
+                <input type="date" name="to" defaultValue={f.to} aria-label={t("history.to")} className={selectCls} />
+              </>
+            ) : null}
+            {filtered ? (
+              <Link href="/history" className={btnCls("ghost", "sm")}>
+                {t("history.reset")}
+              </Link>
+            ) : null}
+          </AutoForm>
+        </div>
         <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-muted">
           <span>{t("history.range", { from: f.from, to: f.to, n: rows.length })}</span>
           {canExport ? (
@@ -170,7 +161,11 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
         <Card className="flex flex-col gap-3">
           <h2 className="m-0 text-base font-extrabold">{t("history.byHandler")}</h2>
           <Donut
-            parts={(["patrel", "branch"] as const).map((k, i) => ({ label: t(`history.handler.${k}`), value: rows.filter((r) => handledBy(r) === k).length, color: PALETTE[i] }))}
+            parts={(["patrel", "branch"] as const).map((k, i) => ({
+              label: t(`history.handler.${k}`),
+              value: rows.filter((r) => handledBy(r) === k).length,
+              color: PALETTE[i],
+            }))}
             empty={t("common.empty")}
           />
         </Card>

@@ -5,10 +5,15 @@ import { useRouter } from "next/navigation";
 import { Choice } from "@/components/choice";
 import { CallOutHost, CallOutTrigger } from "@/components/call-out";
 import { AttachmentList, FileAttach, type Attachment } from "@/components/file-attach";
+import { RichEditor, type RichEditorHandle } from "@/components/rich-editor";
+import { RichText } from "@/components/rich-text";
+import { docIsEmpty, type RichNode } from "@/lib/rich";
 import { Avatar, Button, Card, ErrorNote, Field, Modal, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { CLASSIFICATIONS, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, SOURCES, type Priority, type Severity, type Source, SPECIALISTS } from "@/lib/domain";
-import { numberTaxonomy, type TaxNode } from "@/lib/taxonomy";
+import { CLASSIFICATIONS, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, SOURCES, rupiah, specialistOf, type Priority, type Severity, type Source } from "@/lib/domain";
+import { type TaxNode } from "@/lib/taxonomy";
+import { SearchSelect } from "@/components/search-select";
+import { draftRootCauseAction } from "@/server/actions/ai";
 import {
   addPostAction,
   completeCaseAction,
@@ -119,17 +124,28 @@ export function MembersBar({ code, members, ownerId, people, canEdit, meId }: { 
 
 export type StageInfo = { label: string; meta: string; by: string };
 
-/** Read-only: progress is updated from the conversation box, by the Patrel team. */
-export function ProgressBar({ stage, stages, handle, trail }: { stage: number; stages: StageInfo[]; handle: string; trail: string }) {
+/** Progress steps, plus (for the Patrel team) a separate "Update progress" form. */
+export function ProgressBar({ code, stage, stages, handle, trail, progress }: { code: string; stage: number; stages: StageInfo[]; handle: string; trail: string; progress: ProgressControl | null }) {
   const { t } = useI18n();
+  const { pending, run } = useAction();
+  const [open, setOpen] = useState(false);
+  const [next, setNext] = useState("");
+  const [contact, setContact] = useState(progress?.defaultContact ?? "");
+  const [note, setNote] = useState("");
+  const canUpdate = Boolean(progress && progress.stages.length);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[13px] font-extrabold">{t("case.progress")}</span>
         {handle ? <span className="rounded-full bg-ok-soft px-2.5 py-0.5 text-xs font-extrabold text-ok">{handle}</span> : null}
         {trail ? <span className="text-xs text-muted">{trail}</span> : null}
+        {canUpdate ? (
+          <Button size="sm" className="ml-auto" onClick={() => setOpen(true)}>
+            ↻ {t("case.updateProgress")}
+          </Button>
+        ) : null}
       </div>
-      <ol className="m-0 grid list-none grid-cols-5 gap-1.5 p-0">
+      <ol className="m-0 grid list-none gap-1.5 p-0" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}>
         {stages.map((s, i) => {
           const done = i < stage;
           const current = i === stage;
@@ -143,12 +159,55 @@ export function ProgressBar({ stage, stages, handle, trail }: { stage: number; s
           );
         })}
       </ol>
+      {open && progress ? (
+        <Modal title={t("case.updateProgress")} sub={t("case.progSub")} onClose={() => setOpen(false)}>
+          <div className="flex flex-col gap-3.5">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-bold text-soft">{t("case.progTo")} *</span>
+              <Choice label={t("case.progTo")} value={next} onChange={setNext} options={progress.stages.map((o) => ({ value: String(o.value), label: o.label }))} />
+            </div>
+            <Field label={t("case.contactBy")} required>
+              <select className={inputCls} value={contact} onChange={(e) => setContact(e.target.value)}>
+                {progress.contacts.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t("case.progNote")}>
+              <textarea className={cn(inputCls, "!h-20 py-2")} value={note} maxLength={2000} placeholder={t("case.progNotePh")} onChange={(e) => setNote(e.target.value)} />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setOpen(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                disabled={pending || !next || !contact}
+                onClick={() =>
+                  run(
+                    () => addPostAction({ code, body: note.trim(), progress: { stage: Number(next), contactedById: contact }, attachmentIds: [] }),
+                    () => {
+                      setOpen(false);
+                      setNext("");
+                      setNote("");
+                    },
+                  )
+                }
+              >
+                {t("case.progSave")}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
     </div>
   );
 }
 
 /* ---------------- conversation ---------------- */
 
+export type Reaction = { emoji: string; names: string[]; mine: boolean };
 export type ThreadPost = {
   id: string;
   system: boolean;
@@ -156,42 +215,108 @@ export type ThreadPost = {
   mine: boolean;
   time: string;
   body: string;
+  doc: RichNode | null;
   tag: "chronology" | "solution" | null;
   quote: { author: string; body: string } | null;
-  boosts: string[];
-  boostedByMe: boolean;
+  reactions: Reaction[];
   files: Attachment[];
 };
+
+const REACTIONS = ["👍", "❤️", "🙏", "👏", "😊", "😮", "✅", "⚠️"];
 
 function escapeRegExp(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function Thread({
-  code,
-  posts,
-  members,
-  canPost,
-  canTag,
-  progress,
-}: {
-  code: string;
-  posts: ThreadPost[];
-  members: string[];
-  canPost: boolean;
-  canTag: boolean;
-  progress: ProgressControl | null;
-}) {
+/** Emoji picker and the "⋯" menu of one post. */
+function PostActions({ post, canPost, canTag, onReply, run }: { post: ThreadPost; canPost: boolean; canTag: boolean; onReply: () => void; run: (fn: () => Promise<Result>) => void }) {
+  const { t } = useI18n();
+  const [menu, setMenu] = useState<"" | "emoji" | "more">("");
+  const close = () => setMenu("");
+  const react = (emoji: string) => {
+    close();
+    run(() => toggleBoostAction(post.id, emoji));
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+      {post.reactions.map((r) => (
+        <button
+          key={r.emoji}
+          type="button"
+          aria-pressed={r.mine}
+          title={r.names.join(", ")}
+          onClick={() => react(r.emoji)}
+          className={cn("inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border px-2", r.mine ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-white text-soft hover:bg-chip")}
+        >
+          <span>{r.emoji}</span>
+          <span className="font-extrabold">{r.names.length}</span>
+        </button>
+      ))}
+      <span className="relative">
+        <button type="button" title={t("case.react")} aria-label={t("case.react")} onClick={() => setMenu(menu === "emoji" ? "" : "emoji")} className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full bg-chip px-2.5 text-soft hover:bg-line">
+          ☺︎<span className="text-[11px]">+</span>
+        </button>
+        {menu === "emoji" ? (
+          <>
+            <span className="fixed inset-0 z-30" onClick={close} />
+            <span className="absolute bottom-10 left-0 z-40 flex gap-0.5 rounded-full bg-white p-1 shadow-[0_10px_30px_rgba(16,60,70,0.2)]">
+              {REACTIONS.map((e) => (
+                <button key={e} type="button" aria-label={e} onClick={() => react(e)} className="h-9 w-9 cursor-pointer rounded-full text-lg hover:bg-chip">
+                  {e}
+                </button>
+              ))}
+            </span>
+          </>
+        ) : null}
+      </span>
+      {canPost ? (
+        <button type="button" className="inline-flex min-h-8 cursor-pointer items-center px-2 text-brand" onClick={onReply}>
+          {t("case.reply")}
+        </button>
+      ) : null}
+      {canPost && canTag ? (
+        <span className="relative">
+          <button type="button" title={t("case.moreActions")} aria-label={t("case.moreActions")} onClick={() => setMenu(menu === "more" ? "" : "more")} className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-base font-extrabold text-muted hover:bg-chip">
+            ⋯
+          </button>
+          {menu === "more" ? (
+            <>
+              <span className="fixed inset-0 z-30" onClick={close} />
+              <span className="absolute bottom-10 left-0 z-40 flex min-w-[230px] flex-col gap-0.5 rounded-xl bg-white p-1.5 shadow-[0_10px_30px_rgba(16,60,70,0.2)]">
+                {post.tag !== "chronology" ? (
+                  <button type="button" className="cursor-pointer rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-chip" onClick={() => (close(), run(() => setPostTagAction(post.id, "chronology")))}>
+                    {t("case.asChrono")}
+                  </button>
+                ) : null}
+                {post.tag !== "solution" ? (
+                  <button type="button" className="cursor-pointer rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-chip" onClick={() => (close(), run(() => setPostTagAction(post.id, "solution")))}>
+                    {t("case.asSolution")}
+                  </button>
+                ) : null}
+                {post.tag ? (
+                  <button type="button" className="cursor-pointer rounded-lg px-2.5 py-2 text-left text-[13px] text-muted hover:bg-chip" onClick={() => (close(), run(() => setPostTagAction(post.id, null)))}>
+                    {t("case.clearTag")}
+                  </button>
+                ) : null}
+              </span>
+            </>
+          ) : null}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export function Thread({ code, posts, members, canPost, canTag }: { code: string; posts: ThreadPost[]; members: string[]; canPost: boolean; canTag: boolean }) {
   const { t } = useI18n();
   const { pending, run } = useAction();
-  const [body, setBody] = useState("");
+  const [doc, setDoc] = useState<RichNode | null>(null);
   const [tag, setTag] = useState<"" | "chronology" | "solution">("");
   const [replyTo, setReplyTo] = useState<ThreadPost | null>(null);
-  const [stage, setStage] = useState("");
-  const [contact, setContact] = useState(progress?.defaultContact ?? "");
   const [files, setFiles] = useState<Attachment[]>([]);
-  const box = useRef<HTMLTextAreaElement>(null);
-  const hasProgress = Boolean(progress && stage && contact);
+  const [editorKey, setEditorKey] = useState(0);
+  const box = useRef<RichEditorHandle>(null);
+  const empty = docIsEmpty(doc) && !files.length;
 
   const mentionRe = useMemo(() => (members.length ? new RegExp(`(@(?:${members.map(escapeRegExp).join("|")}))`, "g") : null), [members]);
   const withMentions = (text: string): ReactNode =>
@@ -208,23 +333,15 @@ export function Thread({
       : text;
 
   const send = () => {
-    if (!body.trim() && !hasProgress && !files.length) return;
+    if (empty) return;
     run(
-      () =>
-        addPostAction({
-          code,
-          body,
-          replyToId: replyTo?.id ?? null,
-          tag: tag || null,
-          progress: hasProgress ? { stage: Number(stage), contactedById: contact } : null,
-          attachmentIds: files.map((x) => x.id),
-        }),
+      () => addPostAction({ code, body: "", doc, replyToId: replyTo?.id ?? null, tag: tag || null, attachmentIds: files.map((x) => x.id) }),
       () => {
-        setBody("");
+        setDoc(null);
         setFiles([]);
         setTag("");
         setReplyTo(null);
-        setStage("");
+        setEditorKey((k) => k + 1);
       },
     );
   };
@@ -259,50 +376,22 @@ export function Thread({
                     <strong>{p.quote.author}</strong>: {p.quote.body}
                   </div>
                 ) : null}
-                {p.body ? <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-wrap">{withMentions(p.body)}</p> : null}
-                <AttachmentList files={p.files} />
-                <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-brand">
-                  <button
-                    type="button"
-                    aria-pressed={p.boostedByMe}
-                    title={p.boosts.join(", ")}
-                    onClick={() => run(() => toggleBoostAction(p.id))}
-                    className={cn("inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-2.5 sm:min-h-7", p.boostedByMe ? "bg-brand text-white" : "bg-chip text-soft")}
-                  >
-                    👍 +1{p.boosts.length ? <span className="font-extrabold">· {p.boosts.length}</span> : null}
-                  </button>
-                  {p.boosts.length ? <span className="text-[11px] max-sm:text-xs font-normal text-muted">{p.boosts.slice(0, 3).join(", ")}{p.boosts.length > 3 ? ` +${p.boosts.length - 3}` : ""}</span> : null}
-                {canPost ? (
-                  <>
-                    <button
-                      type="button"
-                      className="inline-flex min-h-11 cursor-pointer items-center px-2 sm:min-h-0"
-                      onClick={() => {
-                        setReplyTo(p);
-                        box.current?.focus();
-                      }}
-                    >
-                      {t("case.reply")}
-                    </button>
-                    {canTag ? (
-                      p.tag ? (
-                        <button type="button" className="inline-flex min-h-11 cursor-pointer items-center px-2 text-muted sm:min-h-0" onClick={() => run(() => setPostTagAction(p.id, null))}>
-                          {t("case.clearTag")}
-                        </button>
-                      ) : (
-                        <>
-                          <button type="button" className="cursor-pointer" onClick={() => run(() => setPostTagAction(p.id, "chronology"))}>
-                            {t("case.asChrono")}
-                          </button>
-                          <button type="button" className="cursor-pointer" onClick={() => run(() => setPostTagAction(p.id, "solution"))}>
-                            {t("case.asSolution")}
-                          </button>
-                        </>
-                      )
-                    ) : null}
-                  </>
+                {p.doc ? (
+                  <RichText doc={p.doc} highlight={withMentions} className="rich text-sm leading-relaxed break-words" />
+                ) : p.body ? (
+                  <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-wrap">{withMentions(p.body)}</p>
                 ) : null}
-                </div>
+                <AttachmentList files={p.files} />
+                <PostActions
+                  post={p}
+                  canPost={canPost}
+                  canTag={canTag}
+                  run={run}
+                  onReply={() => {
+                    setReplyTo(p);
+                    box.current?.focus();
+                  }}
+                />
               </div>
             </div>
           ),
@@ -310,7 +399,7 @@ export function Thread({
       </div>
 
       {canPost ? (
-        <div className="flex flex-col gap-2 rounded-2xl border border-line-strong p-3">
+        <div className="flex flex-col gap-2">
           {replyTo ? (
             <div className="flex items-start gap-2 rounded-lg bg-canvas px-2.5 py-1.5 text-xs text-soft">
               <span className="min-w-0 flex-1 truncate">
@@ -321,65 +410,32 @@ export function Thread({
               </button>
             </div>
           ) : null}
-          <textarea
-            ref={box}
-            value={body}
-            maxLength={5000}
-            placeholder={t("case.write")}
-            aria-label={t("case.write")}
-            onChange={(e) => setBody(e.target.value)}
-            className="min-h-20 w-full resize-y border-0 bg-transparent text-sm outline-none placeholder:text-muted"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-muted">{t("case.mention")}</span>
-            {members.map((name) => (
-              <button
-                key={name}
-                type="button"
-                className="inline-flex min-h-11 cursor-pointer items-center rounded-full bg-[#E9F5FC] px-2.5 py-1 text-xs font-semibold text-[#134A6E] sm:min-h-0"
-                onClick={() => {
-                  setBody((b) => `${b}${b && !b.endsWith(" ") ? " " : ""}@${name} `);
-                  box.current?.focus();
-                }}
-              >
-                @{name}
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2 text-xs">
-            <label htmlFor="pg" className="font-bold text-soft">
-              {t("case.updateProgress")}
-            </label>
-            <select id="pg" value={stage} disabled={!progress || progress.stages.length === 0} onChange={(e) => setStage(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:min-w-11 max-sm:text-base sm:!h-8")}>
-              <option value="">{t("case.progNone")}</option>
-              {progress?.stages.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
+          <RichEditor key={editorKey} ref={box} label={t("case.write")} placeholder={t("case.write")} minHeight={90} onChange={setDoc} />
+          {members.length ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-muted">{t("case.mention")}</span>
+              {members.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  className="inline-flex min-h-11 cursor-pointer items-center rounded-full bg-[#E9F5FC] px-2.5 py-1 text-xs font-semibold text-[#134A6E] sm:min-h-0"
+                  onClick={() => box.current?.insertText(`@${name} `)}
+                >
+                  @{name}
+                </button>
               ))}
-            </select>
-            <label htmlFor="cb" className="font-bold text-soft">
-              {t("case.contactBy")}
-            </label>
-            <select id="cb" value={contact} disabled={!progress} onChange={(e) => setContact(e.target.value)} className={cn(inputCls, "!w-auto !rounded-full !px-2 text-xs max-sm:!h-11 max-sm:min-w-11 max-sm:text-base sm:!h-8")}>
-              {progress?.contacts.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-            <span title={t("case.progLock")} className="text-[11px] max-sm:text-xs text-muted">
-              🔒 {progress ? t("case.progOnly") : t("case.progLock")}
-            </span>
-          </div>
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <FileAttach value={files} onChange={setFiles} className="mr-auto" />
-            <select value={tag} aria-label={t("case.tagNone")} onChange={(e) => setTag(e.target.value as typeof tag)} className={cn(inputCls, "max-w-[230px] !rounded-full text-[13px] max-sm:text-base sm:!h-10")}>
-              <option value="">{t("case.tagNone")}</option>
-              <option value="chronology">{t("case.asChrono")}</option>
-              <option value="solution">{t("case.asSolution")}</option>
-            </select>
-            <Button onClick={send} disabled={pending || (!body.trim() && !hasProgress && !files.length)}>
+            {canTag ? (
+              <select value={tag} aria-label={t("case.tagNone")} onChange={(e) => setTag(e.target.value as typeof tag)} className={cn(inputCls, "max-w-[230px] !rounded-full text-[13px] max-sm:text-base sm:!h-10")}>
+                <option value="">{t("case.tagNone")}</option>
+                <option value="chronology">{t("case.asChrono")}</option>
+                <option value="solution">{t("case.asSolution")}</option>
+              </select>
+            ) : null}
+            <Button onClick={send} disabled={pending || empty}>
               {t("case.post")}
             </Button>
           </div>
@@ -401,12 +457,14 @@ export function CompleteCase({
   nodes,
   initial,
   doctors,
+  aiOn,
 }: {
   code: string;
   doctors: string[];
+  aiOn: boolean;
   units: { id: string; name: string }[];
   nodes: TaxNode[];
-  initial: { source: Source; severity: Severity; priority: Priority; treatmentDate: string; chronologyText: string; solutionText: string };
+  initial: { source: Source; severity: Severity; priority: Priority; treatmentDate: string; chronologyText: string; solutionText: string; compTotal: number };
 }) {
   const { t } = useI18n();
   const router = useRouter();
@@ -424,7 +482,7 @@ export function CompleteCase({
     unitId: "",
     doctorName: "",
     specialist: "",
-    transactionValue: null,
+    transactionValue: initial.compTotal > 0 ? initial.compTotal : null,
     domainId: "",
     categoryId: "",
     treatmentId: "",
@@ -440,8 +498,30 @@ export function CompleteCase({
   }));
   const set = <K extends keyof CompleteInput>(k: K, v: CompleteInput[K]) => setF((cur) => ({ ...cur, [k]: v }));
 
-  const numbered = useMemo(() => numberTaxonomy(nodes), [nodes]);
-  const kids = (parentId: string | null | undefined) => (parentId === undefined || parentId === "" ? [] : numbered.filter((n) => n.parentId === parentId));
+  const [rootEditing, setRootEditing] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const numbered = useMemo(() => [...nodes].sort((a, b) => a.position - b.position), [nodes]);
+  const kids = (parentId: string | null | undefined) =>
+    parentId === undefined ? [] : parentId === null ? numbered.filter((n) => n.parentId === null) : parentId === "" ? [] : numbered.filter((n) => n.parentId === parentId);
+  const labelOf = (id: unknown) => numbered.find((n) => n.id === id)?.label ?? "";
+  const draftRoot = () => {
+    setAiError("");
+    setAiBusy(true);
+    start(async () => {
+      const taxonomy = [units.find((u) => u.id === f.unitId)?.name, labelOf(f.domainId), labelOf(f.categoryId), labelOf(f.treatmentId), labelOf(f.subTreatmentId)].filter(Boolean).join(" › ");
+      const res = await draftRootCauseAction(code, {
+        chronologyText: f.chronologyText,
+        solutionText: f.solutionText,
+        rootCauseCategory: f.rootCauseCategory ? t(`enums.rootCause.${f.rootCauseCategory}`) : "",
+        taxonomy,
+      });
+      setAiBusy(false);
+      if (!res.ok) return setAiError(t(res.error));
+      set("rootCause", res.text);
+      setRootEditing(false);
+    });
+  };
   const domains = kids(null);
   const categories = kids(f.domainId as string);
   const treatments = kids(f.categoryId as string);
@@ -467,7 +547,7 @@ export function CompleteCase({
         <option value="">{t("common.pick")}</option>
         {options.map((n) => (
           <option key={n.id} value={n.id}>
-            {n.number} {n.label}
+            {n.label}
           </option>
         ))}
       </select>
@@ -548,32 +628,41 @@ export function CompleteCase({
                   </select>
                 </Field>
                 <Field label={t("case.fDoctor")} hint={isDoctor ? undefined : t("case.doctorOnly")} required={isDoctor}>
-                  <input className={inputCls} list="doctor-names" placeholder={t("case.doctorPh")} disabled={!isDoctor} value={isDoctor ? f.doctorName : ""} onChange={(e) => set("doctorName", e.target.value)} />
-                  <datalist id="doctor-names">
-                    {doctors.map((d) => (
-                      <option key={d} value={d} />
-                    ))}
-                  </datalist>
+                  {isDoctor ? (
+                    <SearchSelect
+                      label={t("case.fDoctor")}
+                      value={f.doctorName}
+                      placeholder={t("case.doctorPh")}
+                      allowCustom
+                      options={doctors.map((d) => ({ value: d, label: d, hint: specialistOf(d) }))}
+                      onChange={(v) => setF((cur) => ({ ...cur, doctorName: v, specialist: specialistOf(v) }))}
+                    />
+                  ) : (
+                    <input className={inputCls} disabled value="" placeholder={t("case.doctorPh")} />
+                  )}
                 </Field>
-                <Field label={t("case.fSpecialist")}>
-                  <select className={inputCls} disabled={!isDoctor} value={isDoctor ? f.specialist : ""} onChange={(e) => set("specialist", e.target.value)}>
-                    <option value="">{t("common.pick")}</option>
-                    {SPECIALISTS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                <Field label={t("case.fSpecialist")} hint={isDoctor ? (f.doctorName ? t("case.specAuto") : t("case.specPick")) : undefined}>
+                  <div className={cn(inputCls, "flex items-center justify-between bg-canvas text-soft")} aria-readonly="true">
+                    <span className="font-semibold">{isDoctor && f.specialist ? f.specialist : "—"}</span>
+                    <span aria-hidden="true">🔒</span>
+                  </div>
                 </Field>
-                <Field label={t("case.fTrxValue")} hint={t("case.fTrxHint")}>
-                  <input
-                    className={inputCls}
-                    type="number"
-                    min={0}
-                    step={1000}
-                    value={f.transactionValue ?? ""}
-                    onChange={(e) => set("transactionValue", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                  />
+                <Field label={t("case.fTrxValue")} hint={initial.compTotal > 0 ? t("case.fTrxAuto") : t("case.fTrxHint")}>
+                  {initial.compTotal > 0 ? (
+                    <div className={cn(inputCls, "flex items-center justify-between bg-canvas font-bold")} aria-readonly="true">
+                      <span>{rupiah(initial.compTotal)}</span>
+                      <span aria-hidden="true">🔒</span>
+                    </div>
+                  ) : (
+                    <input
+                      className={inputCls}
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={f.transactionValue ?? ""}
+                      onChange={(e) => set("transactionValue", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                    />
+                  )}
                 </Field>
                 {taxSelect("domainId", t("case.domain"), domains, { categoryId: "", treatmentId: "", subTreatmentId: "" })}
                 {taxSelect("categoryId", t("case.fCat"), categories, { treatmentId: "", subTreatmentId: "" })}
@@ -624,9 +713,29 @@ export function CompleteCase({
               <span className="text-xs font-bold text-soft">{t("case.rootCat")} *</span>
               <Choice label={t("case.rootCat")} value={f.rootCauseCategory} onChange={(v) => set("rootCauseCategory", v)} options={ROOT_CAUSE_CATEGORIES.map((v) => ({ value: v, label: t(`enums.rootCause.${v}`) }))} />
             </div>
-            <Field label={t("case.rootCause")} hint={t("case.rootCauseHint")}>
-              <textarea className={cn(inputCls, "!h-20 py-2")} value={f.rootCause} onChange={(e) => set("rootCause", e.target.value)} />
-            </Field>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-soft">{t("case.rootCause")}</span>
+                <span className="ml-auto flex gap-2">
+                  {aiOn ? (
+                    <Button size="sm" variant="outline" disabled={aiBusy || pending} onClick={draftRoot}>
+                      {aiBusy ? t("case.rootAiBusy") : f.rootCause ? t("case.rootAiAgain") : t("case.rootAi")}
+                    </Button>
+                  ) : null}
+                  {!rootEditing ? (
+                    <Button size="sm" variant="outline" onClick={() => setRootEditing(true)}>
+                      {f.rootCause ? t("case.rootEdit") : t("case.rootManual")}
+                    </Button>
+                  ) : null}
+                </span>
+              </div>
+              {rootEditing ? (
+                <textarea autoFocus className={cn(inputCls, "!h-28 py-2")} value={f.rootCause} onChange={(e) => set("rootCause", e.target.value)} />
+              ) : (
+                <div className="min-h-16 rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm whitespace-pre-wrap text-soft">{f.rootCause || <span className="text-muted">{aiOn ? t("case.rootEmpty") : t("case.rootAiOff")}</span>}</div>
+              )}
+              {aiError ? <ErrorNote>{aiError}</ErrorNote> : <span className="text-xs text-muted">{t("case.rootCauseHint")}</span>}
+            </div>
 
             <ErrorNote>{error}</ErrorNote>
             <div className="flex justify-end gap-2">

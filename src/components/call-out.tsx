@@ -41,7 +41,7 @@ export function CallOutHost({ people, meId, children }: { people: CallOutPerson[
       const res = await callOutAction(target.code, picked, note);
       if (!res.ok) return setMsg({ ok: false, text: t(res.error) });
       setMsg({ ok: true, text: res.names.length ? t("case.coSent", { names: res.names.join(", ") }) : t("case.coNone") });
-      setTarget({ ...target, memberIds: [...target.memberIds, ...picked] });
+      setTarget({ ...target, memberIds: [...new Set([...target.memberIds, ...picked])] });
       setPicked([]);
       setNote("");
       router.refresh();
@@ -59,14 +59,8 @@ export function CallOutHost({ people, meId, children }: { people: CallOutPerson[
                 const inCase = target.memberIds.includes(p.id);
                 const on = picked.includes(p.id);
                 return (
-                  <label key={p.id} className={cn("flex min-h-10 items-center gap-2.5 rounded-lg px-2 text-sm", inCase ? "text-muted" : "cursor-pointer hover:bg-chip", on && "bg-brand-soft")}>
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-[#0B7F70]"
-                      checked={on || inCase}
-                      disabled={inCase}
-                      onChange={() => setPicked(on ? picked.filter((x) => x !== p.id) : [...picked, p.id])}
-                    />
+                  <label key={p.id} className={cn("flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-sm hover:bg-chip", on && "bg-brand-soft")}>
+                    <input type="checkbox" className="h-4 w-4 accent-[#0B7F70]" checked={on} onChange={() => setPicked(on ? picked.filter((x) => x !== p.id) : [...picked, p.id])} />
                     <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
                     <span className="text-xs text-muted">{inCase ? t("case.inCaseAlready") : p.roleName}</span>
                   </label>

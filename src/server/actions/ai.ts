@@ -7,7 +7,7 @@ import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
 import { list } from "@/i18n/shared";
 import { rupiah } from "@/lib/domain";
-import { AiError, aiModel, maskPatient, summarize } from "@/server/ai-summary";
+import { AiError, aiEnabled, aiModel, draftRootCause, maskPatient, summarize } from "@/server/ai-summary";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { actionUser, withVisibility } from "@/server/session";
 
@@ -92,5 +92,46 @@ export async function summarizeCaseAction(code: string): Promise<ActionResult> {
     await audit(user, "summarize", "complaint", c.id, { model: row.model });
     revalidatePath(`/complaints/${c.code}`);
     return { ok: true };
+  });
+}
+
+/** Draft of the root cause analysis for the "complete case" form (not saved here). */
+export async function draftRootCauseAction(
+  code: string,
+  input: { chronologyText: string; solutionText: string; rootCauseCategory: string; taxonomy: string },
+): Promise<ActionResult<{ text: string }>> {
+  return guarded(async () => {
+    const user = await actionUser("case", "A");
+    if (!aiEnabled()) return fail("ai.errOff");
+    const { locale } = await getI18n();
+    const [c] = await db
+      .select({ id: complaints.id, summary: complaints.summary, patientId: complaints.patientId })
+      .from(complaints)
+      .where(withVisibility(user, "case", eq(complaints.code, z.string().max(20).parse(code))));
+    if (!c) return fail("common.forbidden");
+    const patient = await db.query.patients.findFirst({ where: eq(schema.patients.id, c.patientId) });
+    const clip = (s: unknown) => String(s ?? "").slice(0, 20_000);
+    const text = maskPatient(
+      [
+        `Ringkasan keluhan: ${c.summary}`,
+        `Kategori root cause: ${clip(input.rootCauseCategory) || "-"}`,
+        `Taksonomi: ${clip(input.taxonomy) || "-"}`,
+        "",
+        "Kronologi:",
+        clip(input.chronologyText) || "-",
+        "",
+        "Penyelesaian:",
+        clip(input.solutionText) || "-",
+      ].join("\n"),
+      patient ?? { name: "", phone: null, mrNumber: null },
+    );
+    try {
+      const out = await draftRootCause(text, locale === "en" ? "en" : "id");
+      await audit(user, "ai-root-cause", "complaint", c.id, { model: aiModel() });
+      return { ok: true, text: out };
+    } catch (e) {
+      if (e instanceof AiError) return fail(e.key);
+      throw e;
+    }
   });
 }

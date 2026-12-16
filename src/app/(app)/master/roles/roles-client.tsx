@@ -278,6 +278,7 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
                 </tbody>
               </table>
             </div>
+            <span className="text-xs leading-relaxed text-muted">{t("roles.legend")}</span>
             <span className="text-xs text-muted">{t("roles.dataHint")}</span>
           </div>
 

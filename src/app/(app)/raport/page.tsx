@@ -8,7 +8,7 @@ import { can } from "@/lib/rbac";
 import { branchesForUser } from "@/server/queries";
 import { hasRaport, raportRows, spvBoards } from "@/server/raport";
 import { requirePermission } from "@/server/session";
-import { NotifyButton, PositiveInput } from "./raport-client";
+import { NotifyButton, PositiveImport, PositiveInput } from "./raport-client";
 
 const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-sm";
 const PT_CLS: Record<number, string> = { 40: "bg-ok-soft text-ok", 30: "bg-mild-soft text-mild", 20: "bg-warn-soft text-warn", 0: "bg-special-soft text-special" };
@@ -68,10 +68,7 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {kpis.map((k) => (
-          <div key={k.label} className="flex flex-col gap-1">
-            <Kpi value={k.value} label={k.label} />
-            <span className="px-1 text-xs text-muted">{k.note}</span>
-          </div>
+          <Kpi key={k.label} value={k.value} label={k.label} note={k.note} />
         ))}
       </div>
 
@@ -81,6 +78,7 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
             <h2 className="m-0 text-base font-extrabold">{t("raport.tblTitle")}</h2>
             <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : t("raport.tblHintRo")}</span>
           </div>
+          {canEdit ? <PositiveImport month={month} monthText={monthLabel(month, locale)} branches={branchList.filter((b) => ids.includes(b.id)).map((b) => b.name)} /> : null}
           {canEdit ? <NotifyButton month={month} summaries={rows.map((r) => ({ branchId: r.id, text: `PSI ${dec(r.psi)} · ${r.points} ${t("raport.pts")}` }))} /> : null}
         </div>
         <div className="overflow-x-auto">
@@ -98,15 +96,27 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
               {rows.map((r) => (
                 <tr key={r.id} className="border-b border-[#EEF4F5]">
                   <td className="px-2 py-2 font-bold">{r.name}</td>
-                  <td className="px-2 py-2 text-center">{r.target || "—"}</td>
+                  <td className="px-2 py-2 text-center">{dec(r.target)}</td>
                   <td className="px-2 py-2 text-center">
-                    {r.link} <span className="text-xs text-muted">· {Math.round(r.la * 100)}%</span>
+                    {r.link === null ? "—" : dec(r.link)} <span className="text-xs text-muted">· {Math.round(r.la * 100)}%</span>
+                    <span className="block text-[11px] text-muted">{t("raport.answers", { n: r.answers })}</span>
                   </td>
                   <td className="px-2 py-2 text-center">
                     {canEdit ? <PositiveInput branchId={r.id} month={month} value={r.positive} typed={r.typed} /> : r.positive}
-                    <span className="text-xs text-muted"> · {Math.round(r.pa * 100)}%</span>
+                    <span className="text-xs text-muted">
+                      {" "}
+                      / {r.respondents} · {Math.round(r.pa * 100)}%
+                    </span>
                   </td>
-                  <td className="px-2 py-2 text-center">{r.handling === null ? "—" : `${dec(r.handling, 1)}%`}</td>
+                  <td className="px-2 py-2 text-center">
+                    {r.handling === null ? (
+                      <>
+                        100%<span className="block text-[11px] text-muted">{t("raport.noCase")}</span>
+                      </>
+                    ) : (
+                      `${dec(r.handling, 1)}%`
+                    )}
+                  </td>
                   <td className="px-2 py-2 text-center">{dec(r.linkS)}</td>
                   <td className="px-2 py-2 text-center">{dec(r.posS)}</td>
                   <td className="px-2 py-2 text-center">{dec(r.handS)}</td>

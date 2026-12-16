@@ -93,3 +93,41 @@ export async function summarize(caseText: string, language: "id" | "en"): Promis
     throw e;
   }
 }
+
+const rootCauseSchema = z.object({
+  analysis: z.string().describe("3–6 kalimat: akar masalah kasus ini, bukti dari data, dan pencegahan agar tidak terulang."),
+});
+
+const ROOT_SYSTEM = `You write the root cause analysis of a closed patient complaint for the Patient Relation team of a dental clinic chain.
+Use only facts in the case data; do not invent names, dates, amounts or outcomes. Patient identifiers are replaced with placeholders such as [PASIEN]; keep them as they are.
+Name the most likely root cause in the given root cause category, the evidence for it, and one or two concrete prevention steps. Plain prose, no headings or bullet points.`;
+
+/** Drafts the root cause analysis from the masked case text; staff can edit it before saving. */
+export async function draftRootCause(caseText: string, language: "id" | "en"): Promise<string> {
+  if (!aiEnabled()) throw new AiError("ai.errOff");
+  if (caseText.length > MAX_INPUT_CHARS) throw new AiError("ai.errTooLong");
+  const model = aiModel();
+  const client = new Anthropic({ timeout: 90_000, maxRetries: 1 });
+  try {
+    const response = await client.beta.messages.parse({
+      model,
+      max_tokens: 4000,
+      system: ROOT_SYSTEM,
+      output_config: { effort: "low", format: betaZodOutputFormat(rootCauseSchema) },
+      ...(FALLBACK_MODELS.has(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+      messages: [{ role: "user", content: `Write in ${language === "id" ? "Bahasa Indonesia" : "English"}.\n\n<case>\n${caseText}\n</case>` }],
+    });
+    if (response.stop_reason === "refusal") throw new AiError("ai.errRefused");
+    if (response.stop_reason === "max_tokens" || !response.parsed_output) throw new AiError("ai.errApi");
+    return response.parsed_output.analysis;
+  } catch (e) {
+    if (e instanceof AiError) throw e;
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) throw new AiError("ai.errKey");
+    if (e instanceof Anthropic.RateLimitError) throw new AiError("ai.errBusy");
+    if (e instanceof Anthropic.APIError) {
+      console.error("Claude API error", e.status, e.message);
+      throw new AiError("ai.errApi");
+    }
+    throw e;
+  }
+}

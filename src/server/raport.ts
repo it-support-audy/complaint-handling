@@ -1,33 +1,20 @@
 import { and, avg, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { monthRange } from "@/lib/period";
-import { psiOf, psiPoints } from "@/lib/raport";
-import { SURVEY_LOW } from "@/lib/survey";
+import { LINK_TARGET, psiOf, psiPoints } from "@/lib/raport";
+import { SURVEY_LOW, avgScore, minScore } from "@/lib/survey";
 
 const { branches, surveyResponses, raportInputs, complaints, completions, users, stageLog } = schema;
 
 export async function raportRows(month: string, branchIds: string[]) {
   if (!branchIds.length) return [];
   const [from, to] = monthRange(month);
-  const [meta, links, posAuto, inputs, handling, totals] = await Promise.all([
-    db.select({ id: branches.id, name: branches.name, target: branches.surveyTarget }).from(branches).where(inArray(branches.id, branchIds)),
+  const [meta, answers, inputs, handling, totals] = await Promise.all([
+    db.select({ id: branches.id, name: branches.name }).from(branches).where(inArray(branches.id, branchIds)),
     db
-      .select({ id: surveyResponses.branchId, n: count() })
+      .select({ id: surveyResponses.branchId, scores: surveyResponses.scores })
       .from(surveyResponses)
-      .where(and(eq(surveyResponses.month, month), inArray(surveyResponses.branchId, branchIds)))
-      .groupBy(surveyResponses.branchId),
-    // Fallback when Patrel has not typed the number: answers whose lowest score is above "needs review".
-    db
-      .select({ id: surveyResponses.branchId, n: count() })
-      .from(surveyResponses)
-      .where(
-        and(
-          eq(surveyResponses.month, month),
-          inArray(surveyResponses.branchId, branchIds),
-          sql`not exists (select 1 from jsonb_each_text(${surveyResponses.scores}) s where s.value::numeric <= ${SURVEY_LOW})`,
-        ),
-      )
-      .groupBy(surveyResponses.branchId),
+      .where(and(eq(surveyResponses.month, month), inArray(surveyResponses.branchId, branchIds))),
     db.select().from(raportInputs).where(and(eq(raportInputs.month, month), inArray(raportInputs.branchId, branchIds))),
     db
       .select({ id: complaints.branchId, v: avg(completions.scoreTotal) })
@@ -44,19 +31,37 @@ export async function raportRows(month: string, branchIds: string[]) {
   const get = <T extends { id: string }>(xs: T[], id: string) => xs.find((x) => x.id === id);
   return meta
     .map((b) => {
-      const link = get(links, b.id)?.n ?? 0;
-      const typed = inputs.find((i) => i.branchId === b.id)?.positive;
-      const positive = typed ?? get(posAuto, b.id)?.n ?? 0;
+      const mine = answers.filter((a) => a.id === b.id);
+      const avgs = mine.map((a) => avgScore(a.scores)).filter((v): v is number => v !== null);
+      // Link survei: the branch's average survey score of the month.
+      const link = avgs.length ? avgs.reduce((x, y) => x + y, 0) / avgs.length : null;
+      const input = inputs.find((i) => i.branchId === b.id);
+      // Positive respondents come from the import (or typed); without it, answers with no score ≤ 3.
+      const autoPos = mine.filter((a) => (minScore(a.scores) ?? 0) > SURVEY_LOW).length;
+      const positive = input?.positive ?? autoPos;
+      const respondents = input?.total ?? mine.length;
       const h = get(handling, b.id)?.v;
       const handlingPct = h === undefined || h === null ? null : Number(h);
-      const s = psiOf({ target: b.target, link, positive, handling: handlingPct ?? 100 });
-      return { ...b, link, positive, typed: typed !== undefined, handling: handlingPct, ...s, points: psiPoints(s.psi), complaints: get(totals, b.id)?.n ?? 0 };
+      const s = psiOf({ link, positive, respondents, handling: handlingPct ?? 100 });
+      return {
+        ...b,
+        target: LINK_TARGET,
+        link,
+        answers: mine.length,
+        positive,
+        respondents,
+        typed: input !== undefined,
+        handling: handlingPct,
+        ...s,
+        points: psiPoints(s.psi),
+        complaints: get(totals, b.id)?.n ?? 0,
+      };
     })
     .sort((a, b) => b.psi - a.psi);
 }
 
-/** Branches with no target and no survey answers have nothing to report. */
-export const hasRaport = (r: RaportRow) => r.target > 0 || r.link > 0;
+/** Branches with no survey answers and no imported numbers have nothing to report. */
+export const hasRaport = (r: RaportRow) => r.answers > 0 || r.typed;
 
 export type RaportRow = Awaited<ReturnType<typeof raportRows>>[number];
 

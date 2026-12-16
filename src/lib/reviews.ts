@@ -11,11 +11,22 @@ export const REVIEW_COLUMNS: { key: string; title: string; aliases: string[] }[]
   { key: "reply", title: "Balasan", aliases: ["reply", "balasan pemilik", "owner reply"] },
 ];
 
-export type ReviewStatus = "case" | "apr" | "noreply" | "replied" | "notext" | "acked";
+export type ReviewStatus = "case" | "apr" | "noreply" | "replied" | "notext" | "acked" | "reported";
 
-export function reviewStatus(r: { complaintId: string | null; text: string; ackAt: Date | string | null; appreciation: boolean; reply: string | null }): ReviewStatus {
+export function reviewStatus(r: {
+  complaintId: string | null;
+  text: string;
+  ackAt: Date | string | null;
+  appreciation: boolean;
+  reply: string | null;
+  unidentified?: boolean;
+  unidStatus?: string;
+}): ReviewStatus {
   if (r.complaintId) return "case";
   if (!r.text.trim()) return r.ackAt ? "acked" : "notext";
   if (r.appreciation) return "apr";
-  return r.reply ? "replied" : "noreply";
+  if (r.reply) return "replied";
+  // An unidentified review that was reported to Google (or has no owner) needs no reply any more.
+  if (r.unidentified && (r.unidStatus === "rep" || r.unidStatus === "noowner")) return "reported";
+  return "noreply";
 }

@@ -19,6 +19,8 @@ type Branch = {
   tier: string;
   surveyTarget: number;
   mapsUrl: string;
+  gbpReviewCount: number | null;
+  gbpRating: number | null;
   active: boolean;
   open: number;
 };
@@ -56,7 +58,7 @@ export function BranchesClient({
     setDraft(
       b
         ? { ...b, newArea: "" }
-        : { code: "", name: "", city: "", address: "", areaId: areas[0]?.id ?? "", picUserId: "", spvUserId: "", amUserId: "", tier: "", surveyTarget: 0, mapsUrl: "", active: true, newArea: "" },
+        : { code: "", name: "", city: "", address: "", areaId: areas[0]?.id ?? "", picUserId: "", spvUserId: "", amUserId: "", tier: "", surveyTarget: 0, mapsUrl: "", gbpReviewCount: null, gbpRating: null, active: true, newArea: "" },
     );
   };
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d));
@@ -213,11 +215,31 @@ export function BranchesClient({
                   ))}
                 </datalist>
               </Field>
-              <Field label={t("branches.fTarget")} hint={t("branches.fTargetHint")}>
-                <input className={inputCls} type="number" min={0} value={draft.surveyTarget} onChange={(e) => set("surveyTarget", Math.max(0, Math.round(Number(e.target.value) || 0)))} />
-              </Field>
+              {/* The Raport survey-link target is fixed at 4.80 now, so the per-branch number is no longer asked. */}
               <Field label={t("branches.fMaps")} className="sm:col-span-2">
                 <input className={inputCls} type="url" placeholder="https://maps.google.com/…" value={draft.mapsUrl} onChange={(e) => set("mapsUrl", e.target.value)} />
+              </Field>
+              <Field label={t("branches.fGbpCount")} hint={t("branches.fGbpHint")}>
+                <input
+                  className={inputCls}
+                  type="number"
+                  min={0}
+                  placeholder="611"
+                  value={draft.gbpReviewCount ?? ""}
+                  onChange={(e) => set("gbpReviewCount", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                />
+              </Field>
+              <Field label={t("branches.fGbpRating")}>
+                <input
+                  className={inputCls}
+                  type="number"
+                  min={1}
+                  max={5}
+                  step={0.1}
+                  placeholder="5,0"
+                  value={draft.gbpRating ?? ""}
+                  onChange={(e) => set("gbpRating", e.target.value === "" ? null : Math.min(5, Math.max(1, Number(e.target.value) || 1)))}
+                />
               </Field>
             </div>
             <label className="flex items-center gap-2 text-sm font-semibold">

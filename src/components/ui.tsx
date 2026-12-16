@@ -110,11 +110,38 @@ export function PageHeader({ title, sub, children }: { title: string; sub?: stri
   );
 }
 
-export function Kpi({ value, label, tone }: { value: ReactNode; label: string; tone?: "danger" | "warn" }) {
+/**
+ * A number with its label. `note` is a small line inside the card; `delta` is a change against an
+ * earlier period, shown as a pill (▲ / ▼) inside the card. `goodWhen` says which direction is good.
+ */
+export function Kpi({
+  value,
+  label,
+  tone,
+  note,
+  delta,
+  deltaText,
+  goodWhen = "up",
+}: {
+  value: ReactNode;
+  label: string;
+  tone?: "danger" | "warn";
+  note?: ReactNode;
+  delta?: number | null;
+  deltaText?: string;
+  goodWhen?: "up" | "down";
+}) {
+  const good = delta === null || delta === undefined || delta === 0 ? null : (delta > 0) === (goodWhen === "up");
   return (
     <Card className="flex flex-col gap-1 !p-4">
       <span className={cn("text-[28px] leading-none font-extrabold", tone === "danger" && "text-special", tone === "warn" && "text-warn")}>{value}</span>
       <span className="text-[13px] text-muted">{label}</span>
+      {delta !== null && delta !== undefined ? (
+        <span className={cn("mt-1 self-start rounded-full px-2 py-0.5 text-xs font-bold", good === null ? "bg-chip text-soft" : good ? "bg-ok-soft text-ok" : "bg-special-soft text-special")}>
+          {delta > 0 ? "▲" : delta < 0 ? "▼" : "•"} {Math.abs(Math.round(delta))}% {deltaText}
+        </span>
+      ) : null}
+      {note ? <span className="text-xs text-muted">{note}</span> : null}
     </Card>
   );
 }

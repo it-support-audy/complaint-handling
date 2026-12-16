@@ -1,27 +1,51 @@
 import type { NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
-import { pickMonth } from "@/lib/period";
 import { can } from "@/lib/rbac";
-import { reviewStatus } from "@/lib/reviews";
+import { GOOD_PER_BAD, reviewStatus } from "@/lib/reviews";
+import { parseSlicer } from "@/lib/slicer";
 import { branchesForUser } from "@/server/queries";
 import { reviewRows } from "@/server/reviews";
 import { getCurrentUser } from "@/server/session";
 import { xlsxResponse } from "@/server/xlsx";
 
+/** Reviews (or, with kind=target, the review-target monitoring table) for the page's year/month/branch filter. */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "reviews", "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
-  const sp = request.nextUrl.searchParams;
-  const month = pickMonth(sp.get("month"));
-  const allowed = (await branchesForUser(user)).map((b) => b.id);
-  const ids = allowed.includes(sp.get("branch") ?? "") ? [sp.get("branch")!] : allowed;
-  const rows = await reviewRows(month, ids);
+  const sp = Object.fromEntries(request.nextUrl.searchParams.entries());
+  const branchList = await branchesForUser(user);
+  const sl = parseSlicer(sp, branchList.map((b) => b.id));
+  const rows = await reviewRows(sl.keys, sl.branchIds);
+  const period = sl.keys.length === 1 ? sl.keys[0] : `${sl.keys[0]}_${sl.keys[sl.keys.length - 1]}`;
+
+  if (sp.kind === "target") {
+    const gbp = await db.select({ id: schema.branches.id, count: schema.branches.gbpReviewCount }).from(schema.branches).where(eq(schema.branches.active, true));
+    const data = branchList
+      .filter((b) => sl.branchIds.includes(b.id))
+      .map((b) => {
+        const mine = rows.filter((r) => r.branchId === b.id);
+        const good = mine.filter((r) => r.rating >= 4).length;
+        const bad = mine.filter((r) => r.rating <= 3).length;
+        const goal = bad * GOOD_PER_BAD;
+        const avg = mine.length ? Math.round((mine.reduce((a, r) => a + r.rating, 0) / mine.length) * 10) / 10 : null;
+        return [b.name, avg, gbp.find((g) => g.id === b.id)?.count ?? null, good, bad, goal, Math.max(0, goal - good)];
+      });
+    return xlsxResponse(`monitoring-target-review-${period}.xlsx`, t("reviews.tgtTitle"), [t("common.branch"), "Rating", t("reviews.cGbp"), t("reviews.cGood"), t("reviews.cBad"), t("reviews.cTarget"), t("reviews.cRemain")], data);
+  }
+
+  const stars = Number(sp.stars);
+  const needle = (sp.q ?? "").trim().toLowerCase().slice(0, 100);
+  const list = rows
+    .filter((r) => ![1, 2, 3, 4, 5].includes(stars) || r.rating === stars)
+    .filter((r) => !needle || [r.author, r.text, r.reply ?? "", r.branchName, r.ackMention ?? ""].some((x) => x.toLowerCase().includes(needle)));
   return xlsxResponse(
-    `google-review-${month}.xlsx`,
+    `google-review-${period}.xlsx`,
     "Google Reviews",
-    [t("reviews.date"), t("common.branch"), t("reviews.author"), t("reviews.stars"), t("reviews.text"), t("reviews.ownerReply"), t("common.status"), t("reviews.rcpName"), t("survey.mention"), "Unidentified", t("survey.complaint")],
-    rows.map((r) => [
+    [t("reviews.date"), t("common.branch"), t("reviews.author"), t("reviews.stars"), t("reviews.text"), t("reviews.ownerReply"), t("common.status"), t("survey.mention"), t("reviews.roleLabel"), "Unidentified", t("survey.complaint")],
+    list.map((r) => [
       r.reviewedAt,
       r.branchName,
       r.author,
@@ -29,8 +53,8 @@ export async function GET(request: NextRequest) {
       r.text,
       r.reply,
       t(`reviews.st.${reviewStatus(r)}`),
-      r.ackRcp,
       r.ackMention,
+      r.ackRole ? t(`reviews.role.${r.ackRole}`) : null,
       r.unidentified ? t(`reviews.unid.${r.unidStatus}`) : null,
       r.complaintCode,
     ]),

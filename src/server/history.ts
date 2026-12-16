@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, ilike, lt, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
+import { specialistOf } from "@/lib/domain";
 import { DAY_RE, dayStart, monthKey, shiftMonth } from "@/lib/period";
 import { visibleComplaints, type CurrentUser } from "./session";
 
@@ -10,6 +11,8 @@ export type HistoryFilter = {
   doctor?: string;
   spec?: string;
   domain?: string;
+  /** Taxonomy category (level 2). */
+  category?: string;
   unit?: string;
   branch?: string;
   period: "3m" | "year" | "custom";
@@ -31,12 +34,15 @@ export function readHistoryFilter(get: (k: string) => string | null | undefined)
     if (from > to) [from, to] = [to, from];
   }
   const s = (k: string) => (get(k) ?? "").trim() || undefined;
-  return { doctor: s("doctor"), spec: s("spec"), domain: s("domain"), unit: s("unit"), branch: s("branch"), period, from, to };
+  // A chosen doctor decides the specialist.
+  const doctor = s("doctor");
+  const spec = doctor ? specialistOf(doctor) || undefined : s("spec");
+  return { doctor, spec, domain: s("domain"), category: s("category"), unit: s("unit"), branch: s("branch"), period, from, to };
 }
 
 export function historyQuery(f: HistoryFilter) {
   return new URLSearchParams(
-    Object.entries({ doctor: f.doctor, spec: f.spec, domain: f.domain, unit: f.unit, branch: f.branch, period: f.period, ...(f.period === "custom" ? { from: f.from, to: f.to } : {}) }).filter(
+    Object.entries({ doctor: f.doctor, spec: f.spec, domain: f.domain, category: f.category, unit: f.unit, branch: f.branch, period: f.period, ...(f.period === "custom" ? { from: f.from, to: f.to } : {}) }).filter(
       (e): e is [string, string] => Boolean(e[1]),
     ),
   ).toString();
@@ -55,8 +61,9 @@ export async function fetchHistory(user: CurrentUser, f: HistoryFilter, limit = 
     lt(complaints.createdAt, end),
     f.branch ? eq(complaints.branchId, f.branch) : undefined,
     f.doctor ? ilike(completions.doctorName, f.doctor) : undefined,
-    f.spec ? eq(completions.specialist, f.spec) : undefined,
+    f.spec && !f.doctor ? eq(completions.specialist, f.spec) : undefined,
     f.domain ? eq(completions.domainId, f.domain) : undefined,
+    f.category ? eq(completions.categoryId, f.category) : undefined,
     f.unit ? eq(completions.unitId, f.unit) : undefined,
   ];
   return db

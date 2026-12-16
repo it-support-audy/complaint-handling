@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
     t("survey.recommend"),
     t("survey.awareness"),
     t("survey.comment"),
-    ...(full ? [t("survey.respName"), t("survey.respPhone"), t("survey.tag"), t("survey.mention"), t("survey.complaint")] : []),
+    ...(full ? [t("survey.respName"), t("survey.respPhone"), t("survey.tag"), t("survey.aspect"), t("survey.mention"), t("survey.complaint")] : []),
   ];
   return xlsxResponse(
     `survei-${month}.xlsx`,
@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
       r.recommend,
       r.awareness,
       r.comment,
-      ...(full ? [r.respondentName, r.respondentPhone, r.tag ? t(`survey.tags.${r.tag}`) : null, r.mentionedName, r.complaintCode] : []),
+      ...(full ? [r.respondentName, r.respondentPhone, r.tag ? t(`survey.tags.${r.tag}`) : null, r.aspect, r.mentionedName, r.complaintCode] : []),
     ]),
   );
 }

@@ -21,6 +21,6 @@ export async function GET(request: NextRequest) {
     `raport-clinic-${month}.xlsx`,
     "Raport Clinic",
     ["cBranch", "cTarget", "cLink", "cPos", "cHandling", "cLinkS", "cPosS", "cHandS", "cPsi", "cStd", "cCompl"].map((k) => t(`raport.${k}`)),
-    rows.map((r) => [r.name, r.target, r.link, r.positive, r.handling === null ? null : r2(r.handling), r2(r.linkS), r2(r.posS), r2(r.handS), r2(r.psi), r.points, r.complaints]),
+    rows.map((r) => [r.name, r.target, r.link === null ? null : r2(r.link), r.positive, r.handling === null ? 100 : r2(r.handling), r2(r.linkS), r2(r.posS), r2(r.handS), r2(r.psi), r.points, r.complaints]),
   );
 }

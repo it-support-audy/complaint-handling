@@ -7,6 +7,7 @@ import {
   timestamp,
   integer,
   smallint,
+  real,
   serial,
   date,
   jsonb,
@@ -38,6 +39,7 @@ export const notifKindEnum = pgEnum("notification_kind", [
   "ticket",
   "report",
   "sla",
+  "ping",
 ]);
 export const kbCategoryEnum = pgEnum("kb_category", ["sop", "tpl", "script", "policy", "file"]);
 /** Reviews that cannot be matched to a patient: not yet reported / reported / no owner. */
@@ -116,6 +118,10 @@ export const branches = pgTable("branches", {
   surveyTarget: integer("survey_target").notNull().default(0),
   /** Google Maps link of the branch profile. */
   mapsUrl: text("maps_url"),
+  /** Total reviews shown on the Google Business Profile (all time), and when it was last updated. */
+  gbpReviewCount: integer("gbp_review_count"),
+  gbpRating: real("gbp_rating"),
+  gbpUpdatedAt: ts("gbp_updated_at"),
   active: boolean("active").notNull().default(true),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
@@ -244,6 +250,8 @@ export const complaintPosts = pgTable(
     authorId: uuid("author_id").references(() => users.id),
     kind: postKindEnum("kind").notNull().default("post"),
     body: text("body").notNull(),
+    /** Formatted body (TipTap JSON, sanitised); `body` keeps the plain text for search, mentions and AI. */
+    doc: jsonb("doc"),
     tag: postTagEnum("tag"),
     replyToId: uuid("reply_to_id").references((): AnyPgColumn => complaintPosts.id),
     createdAt: ts("created_at").notNull().defaultNow(),
@@ -461,9 +469,11 @@ export const postBoosts = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    /** Reaction emoji; one row per person per emoji. */
+    emoji: text("emoji").notNull().default("👍"),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.postId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.postId, t.userId, t.emoji] })],
 );
 
 /**
@@ -506,6 +516,8 @@ export const compensations = pgTable(
     reason: text("reason").notNull(),
     total: integer("total").notNull(),
     approver: approverEnum("approver").notNull(),
+    /** The approver the requester picked; null on requests made before approvers were picked by hand. */
+    approverUserId: uuid("approver_user_id").references(() => users.id),
     status: compStatusEnum("status").notNull().default("pending"),
     requestedById: uuid("requested_by_id")
       .notNull()
@@ -535,6 +547,7 @@ export const compensationsRelations = relations(compensations, ({ one }) => ({
   requestedBy: one(users, { fields: [compensations.requestedById], references: [users.id], relationName: "compRequester" }),
   decidedBy: one(users, { fields: [compensations.decidedById], references: [users.id], relationName: "compDecider" }),
   handledBy: one(users, { fields: [compensations.handledById], references: [users.id], relationName: "compHandler" }),
+  approverUser: one(users, { fields: [compensations.approverUserId], references: [users.id], relationName: "compApprover" }),
 }));
 
 /** Date ranges a user is away (leave, sick, public holiday). */
@@ -588,8 +601,12 @@ export const surveyResponses = pgTable(
     respondentName: text("respondent_name"),
     respondentPhone: text("respondent_phone"),
     tag: text("tag"),
+    /** What the appreciation / input is about (Keramahan, Fasilitas, …). */
+    aspect: text("aspect"),
     mentionedName: text("mentioned_name"),
     complaintId: uuid("complaint_id").references(() => complaints.id, { onDelete: "set null" }),
+    /** Fingerprint of the source row when synced from Google Sheets, so a re-sync adds only new rows. */
+    sourceKey: text("source_key").unique(),
   },
   (t) => [index("survey_responses_month_idx").on(t.month, t.branchId)],
 );
@@ -612,6 +629,8 @@ export const googleReviews = pgTable(
     repliedById: uuid("replied_by_id").references(() => users.id),
     ackRcp: text("ack_rcp"),
     ackMention: text("ack_mention"),
+    /** Who the mentioned name is: clinic staff or a doctor. */
+    ackRole: text("ack_role"),
     ackById: uuid("ack_by_id").references(() => users.id),
     ackAt: ts("ack_at"),
     appreciation: boolean("appreciation").notNull().default(false),
@@ -665,6 +684,8 @@ export const raportInputs = pgTable(
       .references(() => branches.id, { onDelete: "cascade" }),
     month: text("month").notNull(),
     positive: integer("positive").notNull(),
+    /** Respondents the positive count is out of (from the import); null = the survey answers of the month. */
+    total: integer("total"),
     updatedById: uuid("updated_by_id").references(() => users.id),
   },
   (t) => [primaryKey({ columns: [t.branchId, t.month] })],
@@ -684,7 +705,11 @@ export const perfNotes = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.month] })],
 );
 
-/** Survey samples sent per Patrel member per day (daily report). */
+/**
+ * Survey samples per Patrel member per day (daily report). `sent` = the sample of that day; the
+ * "dikirim" figure is its month-to-date total. `filled` is no longer used (patients who filled the
+ * link come from survey_responses).
+ */
 export const surveySamples = pgTable(
   "survey_samples",
   {

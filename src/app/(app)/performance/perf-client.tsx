@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { ErrorNote, Field, btnCls, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
+import { copyText } from "@/lib/clipboard";
 import { SOP_KINDS } from "@/lib/raport";
 import { addSopAction, deleteSopAction, importSopAction, saveSamplesAction, savePerfNoteAction, verifyTaxonomyAction } from "@/server/actions/reports";
 
@@ -64,12 +65,16 @@ export function DailyReport({
   to,
   per,
   samples,
+  filled,
   cases,
 }: {
   from: string;
   to: string;
   per: string;
-  samples: { name: string; filled: number; sent: number }[];
+  /** Per Patrel: samples within the dates, and the month-to-date total ("dikirim"). */
+  samples: { name: string; sample: number; acc: number }[];
+  /** Survey answers received within the dates (Hasil survei). */
+  filled: number;
   cases: { line: string; status: string }[];
 }) {
   const { t, locale } = useI18n();
@@ -78,13 +83,15 @@ export function DailyReport({
   const [inc, setInc] = useState({ survey: true, cases: true, status: true });
   const [extra, setExtra] = useState("");
   const [copied, setCopied] = useState(false);
+  const [manual, setManual] = useState(false);
+  const preRef = useRef<HTMLPreElement>(null);
   const num = (n: number) => n.toLocaleString(locale === "id" ? "id-ID" : "en-US");
-  const withSamples = samples.filter((s) => s.sent > 0);
+  const withSamples = samples.filter((s) => s.sample > 0 || s.acc > 0);
   const lines = [greeting, "", `Tanggal: ${ddmmyyyy(from)}${to !== from ? ` s/d ${ddmmyyyy(to)}` : ""}`];
   if (inc.survey) {
-    lines.push(`Jumlah sample yang disurvey: ${num(withSamples.reduce((a, s) => a + s.sent, 0))}`, "");
-    withSamples.forEach((s) => lines.push(`${s.name} ${num(s.filled)}/${num(s.sent)}`));
-    lines.push("", `Jumlah pasien isi link survey: ${num(withSamples.reduce((a, s) => a + s.filled, 0))}`);
+    lines.push(`Jumlah sample yang disurvey: ${num(samples.reduce((a, s) => a + s.sample, 0))}`, "");
+    withSamples.forEach((s) => lines.push(`${s.name} ${num(s.sample)}/${num(s.acc)}`));
+    lines.push("", `Jumlah pasien isi link survey: ${num(filled)}`);
   }
   lines.push(`Jumlah komplain: ${cases.length}`);
   if (inc.cases && cases.length) {
@@ -123,34 +130,41 @@ export function DailyReport({
         </Field>
       </div>
       <div className="flex flex-col gap-2">
-        <pre className="m-0 max-h-[420px] min-h-60 overflow-auto rounded-xl bg-[#F2F8F9] p-3.5 font-sans text-[13px] whitespace-pre-wrap">{report}</pre>
+        <pre ref={preRef} className="m-0 max-h-[420px] min-h-60 overflow-auto rounded-xl bg-[#F2F8F9] p-3.5 font-sans text-[13px] whitespace-pre-wrap">{report}</pre>
         <button
           type="button"
           className={btnCls(copied ? "outline" : "primary", "sm") + " self-end"}
           onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(report);
-              setCopied(true);
-            } catch {
-              setCopied(false);
+            const done = await copyText(report);
+            setCopied(done);
+            setManual(!done);
+            // Copy refused by the browser: select the text so it can be copied with Ctrl+C.
+            if (!done && preRef.current) {
+              const range = document.createRange();
+              range.selectNodeContents(preRef.current);
+              const sel = window.getSelection();
+              sel?.removeAllRanges();
+              sel?.addRange(range);
             }
           }}
         >
           {copied ? t("perf.copied") : t("perf.copy")}
         </button>
+        {manual ? <span className="self-end text-xs text-muted">{t("perf.copyManual")}</span> : null}
       </div>
     </div>
   );
 }
 
-export function SampleTable({ day, canEdit, rows }: { day: string; canEdit: boolean; rows: { userId: string; name: string; filled: number; sent: number }[] }) {
-  const { t } = useI18n();
+export function SampleTable({ day, canEdit, rows }: { day: string; canEdit: boolean; rows: { userId: string; name: string; sample: number; accBefore: number }[] }) {
+  const { t, locale } = useI18n();
   const router = useRouter();
   const [busy, start] = useTransition();
   const [v, setV] = useState(rows);
   const [msg, setMsg] = useState("");
-  const set = (i: number, k: "filled" | "sent", n: string) => {
-    setV((cur) => cur.map((r, j) => (j === i ? { ...r, [k]: Math.max(0, Math.round(Number(n) || 0)) } : r)));
+  const num = (n: number) => n.toLocaleString(locale === "id" ? "id-ID" : "en-US");
+  const set = (i: number, n: string) => {
+    setV((cur) => cur.map((r, j) => (j === i ? { ...r, sample: Math.max(0, Math.round(Number(n) || 0)) } : r)));
     setMsg("");
   };
   return (
@@ -159,23 +173,30 @@ export function SampleTable({ day, canEdit, rows }: { day: string; canEdit: bool
         <thead>
           <tr className="border-b border-line text-left text-xs text-muted">
             <th className="px-1.5 py-2 font-bold">Patrel</th>
-            <th className="px-1.5 py-2 text-center font-bold">{t("perf.filled")}</th>
-            <th className="px-1.5 py-2 text-center font-bold">{t("perf.sent")}</th>
+            <th className="px-1.5 py-2 text-center font-bold">{t("perf.sample")}</th>
+            <th className="px-1.5 py-2 text-center font-bold">{t("perf.sentAcc")}</th>
           </tr>
         </thead>
         <tbody>
           {v.map((r, i) => (
             <tr key={r.userId} className="border-b border-[#EEF4F5]">
               <td className="px-1.5 py-1.5 font-semibold">{r.name}</td>
-              {(["filled", "sent"] as const).map((k) => (
-                <td key={k} className="px-1.5 py-1.5 text-center">
-                  {canEdit ? (
-                    <input type="number" min={0} aria-label={`${r.name} ${t(`perf.${k}`)}`} className="h-8 w-20 rounded-lg border border-line-strong px-2 text-center" value={r[k]} onChange={(e) => set(i, k, e.target.value)} />
-                  ) : (
-                    r[k]
-                  )}
-                </td>
-              ))}
+              <td className="px-1.5 py-1.5 text-center">
+                {canEdit ? (
+                  <input
+                    type="number"
+                    min={0}
+                    aria-label={`${r.name} ${t("perf.sample")}`}
+                    className="h-8 w-20 rounded-lg border border-line-strong px-2 text-center"
+                    value={r.sample || ""}
+                    placeholder="0"
+                    onChange={(e) => set(i, e.target.value)}
+                  />
+                ) : (
+                  num(r.sample)
+                )}
+              </td>
+              <td className="px-1.5 py-1.5 text-center font-bold">{num(r.accBefore + r.sample)}</td>
             </tr>
           ))}
         </tbody>
@@ -189,7 +210,7 @@ export function SampleTable({ day, canEdit, rows }: { day: string; canEdit: bool
             disabled={busy}
             onClick={() =>
               start(async () => {
-                const res = await saveSamplesAction(day, v.map(({ userId, filled, sent }) => ({ userId, filled, sent })));
+                const res = await saveSamplesAction(day, v.map(({ userId, sample }) => ({ userId, sample })));
                 setMsg(res.ok ? t("common.saved") : t(res.error));
                 router.refresh();
               })

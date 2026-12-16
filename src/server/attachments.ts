@@ -19,8 +19,9 @@ export async function linkAttachments(
   userId: string,
   ids: string[],
   target: { complaintId: string; postId?: string | null },
+  max: number = MAX_FILES,
 ) {
-  const clean = [...new Set(ids)].slice(0, MAX_FILES);
+  const clean = [...new Set(ids)].slice(0, max);
   if (!clean.length) return;
   await tx
     .update(attachments)

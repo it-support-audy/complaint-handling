@@ -22,7 +22,6 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
   const user = await requirePermission("mine");
   const sp = await searchParams;
   const tab = TABS.find((x) => x === sp.tab) ?? "all";
-  const frtView = sp.frt === "person" ? "person" : "role";
   const { t, locale, dict } = await getI18n();
   const now = new Date();
   const since = new Date(now.getTime() - 30 * 86_400_000);
@@ -65,36 +64,17 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
     limit: 10,
   });
 
-  // First Reply Time over the cases of the last 30 days.
+  // First Reply Time over the cases of the last 30 days: only the user's own figures here
+  // (the per-role / per-person table lives on Patrel's Performance).
   const frt = await frtStats(recent.map((r) => r.id));
   const mySamples = frt.samples.filter((s) => s.userId === user.id);
   const myFrt = avg(mySamples.map((s) => s.ms));
-  const flowAvg = (flow: FrtFlow) => avg(frt.samples.filter((s) => s.flow === flow).map((s) => s.ms));
+  const myFlow = (flow: FrtFlow) => avg(mySamples.filter((s) => s.flow === flow).map((s) => s.ms));
+  const mySkipped = [...(frt.skipped.get(user.id)?.flows.values() ?? [])].reduce((a, n) => a + n, 0);
   const dur = (ms: number | null) => (ms === null ? "—" : fmtDuration(ms, t));
-  type FrtRow = { key: string; name: string; role: string; flow: string; counted: number; skipped: number | null; avg: number | null };
-  const frtRows: FrtRow[] = [];
-  for (const flow of ["b2m", "m2b"] as const) {
-    const fs = frt.samples.filter((s) => s.flow === flow);
-    const groups = new Map<string, typeof fs>();
-    for (const s of fs) {
-      const k = frtView === "role" ? s.role : s.userId;
-      groups.set(k, [...(groups.get(k) ?? []), s]);
-    }
-    for (const [k, g] of groups) {
-      frtRows.push({
-        key: `${flow}-${k}`,
-        name: frtView === "role" ? g[0].role : g[0].name,
-        role: frtView === "role" ? "" : g[0].role,
-        flow: t(`mine.${flow}`),
-        counted: g.length,
-        skipped: frtView === "role" ? null : (frt.skipped.get(k)?.flows.get(flow) ?? 0),
-        avg: avg(g.map((s) => s.ms)),
-      });
-    }
-  }
   const called = new Set(calledRows.map((r) => r.id));
   const tabRows = { all: team, mine, called: team.filter((r) => called.has(r.id)) };
-  const tabLink = (k: string, extra: Record<string, string> = {}) => `/my-cases?${new URLSearchParams({ tab, frt: frtView, ...extra, ...(k ? { tab: k } : {}) })}`;
+  const tabLink = (k: string, extra: Record<string, string> = {}) => `/my-cases?${new URLSearchParams({ tab, ...extra, ...(k ? { tab: k } : {}) })}`;
 
   const stages = list(dict, "enums.stage");
   const activeDue = (r: ComplaintRow) => r.resolveDueAt;
@@ -281,24 +261,15 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
       </Card>
 
       <Card className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex flex-col">
-            <h2 className="m-0 text-base font-extrabold">{t("mine.frtTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("mine.frtHint")}</span>
-          </div>
-          <span className="inline-flex rounded-full bg-chip p-1">
-            {(["role", "person"] as const).map((v) => (
-              <Link key={v} scroll={false} href={tabLink("", { frt: v })} className={`inline-flex min-h-11 items-center rounded-full px-3 py-1 text-xs font-bold sm:min-h-0 ${frtView === v ? "bg-brand text-white" : "text-soft"}`}>
-                {t(`mine.by.${v}`)}
-              </Link>
-            ))}
-          </span>
+        <div className="flex flex-col">
+          <h2 className="m-0 text-base font-extrabold">{t("mine.frtMineTitle")}</h2>
+          <span className="text-[13px] text-muted">{t("mine.frtMineHint")}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           {[
-            { label: t("mine.b2m"), v: dur(flowAvg("b2m")), note: t("mine.b2mNote") },
-            { label: t("mine.m2b"), v: dur(flowAvg("m2b")), note: t("mine.m2bNote") },
-            { label: t("mine.myFrt"), v: dur(myFrt), note: t("mine.myFrtNote") },
+            { label: t("mine.myFrt"), v: dur(myFrt), note: t("mine.myCount", { n: mySamples.length, skip: mySkipped }) },
+            { label: t("mine.b2m"), v: dur(myFlow("b2m")), note: t("mine.b2mMine") },
+            { label: t("mine.m2b"), v: dur(myFlow("m2b")), note: t("mine.m2bMine") },
           ].map((c) => (
             <div key={c.label} className="flex flex-col gap-0.5 rounded-xl bg-canvas p-3">
               <span className="text-[13px] font-bold">{c.label}</span>
@@ -306,34 +277,6 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
               <span className="text-xs text-muted">{c.note}</span>
             </div>
           ))}
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse text-left text-sm">
-            <thead>
-              <tr className="text-xs text-muted">
-                <th className="border-b border-line px-2 py-2 font-bold">{frtView === "role" ? t("mine.cRole") : t("mine.cPerson")}</th>
-                <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cFlow")}</th>
-                <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cCounted")}</th>
-                {frtView === "person" ? <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cSkipped")}</th> : null}
-                <th className="border-b border-line px-2 py-2 font-bold">{t("mine.cAvg")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {frtRows.map((r) => (
-                <tr key={r.key} className="border-b border-[#EEF4F5] last:border-0">
-                  <td className="px-2 py-2">
-                    <span className="font-bold">{r.name}</span>
-                    {r.role ? <span className="text-xs text-muted"> · {r.role}</span> : null}
-                  </td>
-                  <td className="px-2 py-2 text-soft">{r.flow}</td>
-                  <td className="px-2 py-2">{r.counted}</td>
-                  {r.skipped !== null ? <td className="px-2 py-2">{r.skipped}</td> : null}
-                  <td className="px-2 py-2 font-bold">{dur(r.avg)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {frtRows.length === 0 ? <p className="m-0 py-3 text-sm text-muted">{t("mine.frtEmpty")}</p> : null}
         </div>
         <span className="text-xs text-muted">
           <strong>{t("mine.ruleTitle")}</strong> {t("mine.rule")}

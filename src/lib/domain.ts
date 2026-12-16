@@ -106,6 +106,16 @@ export function avatarColors(seed: string): [string, string] {
 /** Dental specialities used in history, survey and PSI. */
 export const SPECIALISTS = ["GP", "Sp.Ort", "Sp.KG", "Sp.KGA", "Sp.BM", "Sp.Pros", "Sp.Perio", "Sp.PM", "Sp.RKG"] as const;
 
+/** Specialty from the doctor's title ("drg. Bima S., Sp.Ort" → "Sp.Ort"); no "Sp." title means a GP. */
+export function specialistOf(doctorName: string): (typeof SPECIALISTS)[number] | "" {
+  const name = doctorName.trim();
+  if (!name) return "";
+  const m = name.match(/\bSp\.?\s*([A-Za-z]+)/i);
+  if (!m) return "GP";
+  const found = SPECIALISTS.find((s) => s.toLowerCase() === `sp.${m[1].toLowerCase()}`);
+  return found ?? "GP";
+}
+
 export const VOUCHER_TYPES = ["discount", "control", "scaling"] as const;
 export type VoucherType = (typeof VOUCHER_TYPES)[number];
 

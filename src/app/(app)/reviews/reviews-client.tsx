@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { Avatar, ErrorNote, Field, Pill, btnCls, cn, inputCls, type Tone } from "@/components/ui";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { Avatar, ErrorNote, Field, Modal, Pill, btnCls, cn, inputCls, type Tone } from "@/components/ui";
+import { ShareBar } from "@/components/charts";
 import { useI18n } from "@/i18n/client";
 import type { ReviewStatus } from "@/lib/reviews";
 import {
   ackReviewAction,
-  addReviewAction,
   appreciateReviewAction,
   importReviewsAction,
   raiseReviewAction,
@@ -27,13 +27,18 @@ export type ReviewItem = {
   replyWhen: string;
   status: ReviewStatus;
   complaintCode: string | null;
-  ack: { rcp: string; mention: string } | null;
+  ack: { mention: string; role: "staff" | "doctor" | null; rcp: string } | null;
   unidentified: boolean;
   unidStatus: "not" | "rep" | "noowner";
   mapsUrl: string | null;
 };
 
-const STATUS_TONE: Record<ReviewStatus, Tone> = { case: "special", apr: "ok", noreply: "warn", replied: "neutral", notext: "mild", acked: "neutral" };
+const STATUS_TONE: Record<ReviewStatus, Tone> = { case: "special", apr: "ok", noreply: "warn", replied: "neutral", notext: "mild", acked: "neutral", reported: "ok" };
+
+export type ReplyTemplate = { id: string; title: string; body: string };
+
+/** Fills the reviewer's name into a template ({name}, {nama}, [Nama] …). */
+const fillTemplate = (body: string, name: string) => body.replace(/\{\s*(name|nama)\s*\}|\[\s*(name|nama)[^\]]*\]/gi, name);
 
 function Stars({ n }: { n: number }) {
   return (
@@ -47,15 +52,15 @@ function Stars({ n }: { n: number }) {
   );
 }
 
-export function ReviewCard({ item, canEdit, canRaise }: { item: ReviewItem; canEdit: boolean; canRaise: boolean }) {
+export function ReviewCard({ item, canEdit, canRaise, templates }: { item: ReviewItem; canEdit: boolean; canRaise: boolean; templates: ReplyTemplate[] }) {
   const { t } = useI18n();
   const router = useRouter();
   const [busy, start] = useTransition();
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<"reply" | "ack" | null>(null);
   const [draft, setDraft] = useState("");
-  const [rcp, setRcp] = useState("");
   const [mention, setMention] = useState("");
+  const [role, setRole] = useState<"" | "staff" | "doctor">("");
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>) =>
     start(async () => {
       const res = await fn();
@@ -81,7 +86,7 @@ export function ReviewCard({ item, canEdit, canRaise }: { item: ReviewItem; canE
             <Link href={`/complaints/${item.complaintCode}`}>
               <Pill tone="special">{item.complaintCode}</Pill>
             </Link>
-          ) : (
+          ) : item.status === "reported" ? null : (
             <Pill tone={STATUS_TONE[item.status]}>{t(`reviews.st.${item.status}`)}</Pill>
           )}
         </span>
@@ -96,7 +101,8 @@ export function ReviewCard({ item, canEdit, canRaise }: { item: ReviewItem; canE
       ) : null}
       {item.ack ? (
         <span className="text-xs text-muted">
-          {t("reviews.ackBy")}: {item.ack.rcp}
+          {t("reviews.ackDone")}
+          {item.ack.role ? ` · ${t(`reviews.role.${item.ack.role}`)}` : ""}
           {item.ack.mention ? ` · ${t("survey.mention")}: ${item.ack.mention}` : ""}
         </span>
       ) : null}
@@ -150,11 +156,20 @@ export function ReviewCard({ item, canEdit, canRaise }: { item: ReviewItem; canE
       ) : null}
       {open === "reply" ? (
         <div className="flex flex-col gap-2">
+          {templates.length ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-bold text-muted">{t("reviews.template")}:</span>
+              {templates.map((tpl) => (
+                <button key={tpl.id} type="button" title={tpl.body.slice(0, 200)} className="cursor-pointer rounded-full bg-chip px-3 py-1.5 text-xs font-bold text-soft hover:bg-brand-soft hover:text-brand-dark" onClick={() => setDraft(fillTemplate(tpl.body, item.author))}>
+                  {tpl.title}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="text-xs text-muted">{t("reviews.noTemplates")}</span>
+          )}
           <textarea className={cn(inputCls, "!h-24 py-2")} placeholder={t("reviews.replyPh")} value={draft} onChange={(e) => setDraft(e.target.value)} />
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={btnCls("ghost", "sm")} onClick={() => setDraft(t("reviews.tplText", { name: item.author }))}>
-              {t("reviews.template")}
-            </button>
             <span className="text-xs text-muted">{t("reviews.publicNote")}</span>
             <button type="button" className={btnCls("primary", "sm") + " ml-auto"} disabled={busy || !draft.trim()} onClick={() => run(() => replyReviewAction(item.id, draft))}>
               {t("reviews.saveReply")}
@@ -163,14 +178,18 @@ export function ReviewCard({ item, canEdit, canRaise }: { item: ReviewItem; canE
         </div>
       ) : null}
       {open === "ack" ? (
-        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-          <Field label={t("reviews.rcpName")} required>
-            <input className={inputCls} placeholder={t("reviews.rcpPh")} value={rcp} onChange={(e) => setRcp(e.target.value)} />
-          </Field>
+        <div className="grid gap-2 sm:grid-cols-[1fr_200px_auto] sm:items-end">
           <Field label={t("survey.mention")}>
             <input className={inputCls} placeholder={t("reviews.menPh")} value={mention} onChange={(e) => setMention(e.target.value)} />
           </Field>
-          <button type="button" className={btnCls("primary")} disabled={busy || !rcp.trim()} onClick={() => run(() => ackReviewAction(item.id, rcp, mention))}>
+          <Field label={t("reviews.roleLabel")}>
+            <select className={inputCls} value={role} disabled={!mention.trim()} onChange={(e) => setRole(e.target.value as typeof role)}>
+              <option value="">{t("common.pick")}</option>
+              <option value="staff">{t("reviews.role.staff")}</option>
+              <option value="doctor">{t("reviews.role.doctor")}</option>
+            </select>
+          </Field>
+          <button type="button" className={btnCls("primary")} disabled={busy || (mention.trim() !== "" && !role)} onClick={() => run(() => ackReviewAction(item.id, mention, role))}>
             {t("common.save")}
           </button>
         </div>
@@ -230,74 +249,150 @@ export function ReviewImport() {
   );
 }
 
-export function AddReview({ branches, today }: { branches: { id: string; name: string }[]; today: string }) {
+/** Keyword search over reviewer, review text, reply and mentioned name (kept in the URL). */
+export function ReviewSearch({ value }: { value: string }) {
   const { t } = useI18n();
   const router = useRouter();
-  const [busy, start] = useTransition();
-  const empty = { branchId: branches[0]?.id ?? "", author: "", rating: 5, text: "", date: today, autoRaise: true };
-  const [f, setF] = useState(empty);
-  const [err, setErr] = useState("");
-  const [done, setDone] = useState(false);
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
-    setF((c) => ({ ...c, [k]: v }));
-    setDone(false);
+  const path = usePathname();
+  const sp = useSearchParams();
+  const [q, setQ] = useState(value);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      const p = new URLSearchParams(sp.toString());
+      if (q.trim()) p.set("q", q.trim());
+      else p.delete("q");
+      router.replace(`${path}?${p.toString()}`, { scroll: false });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [q, path, router, sp]);
+  return (
+    <div className="relative">
+      <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted" aria-hidden="true">
+        ⌕
+      </span>
+      <input type="search" className={cn(inputCls, "pl-9")} placeholder={t("reviews.searchPh")} aria-label={t("reviews.searchPh")} value={q} onChange={(e) => setQ(e.target.value)} />
+    </div>
+  );
+}
+
+export type MonitorRow = {
+  id: string;
+  name: string;
+  ratingText: string;
+  gbpText: string;
+  gbpRatingText: string;
+  good: number;
+  bad: number;
+  goal: number;
+  remain: number;
+  pct: number;
+};
+
+/** "Monitoring Target Review" table: 8 branches first, the rest behind "show other branches". */
+export function MonitoringTable({ rows, linkBase, gbpNote }: { rows: MonitorRow[]; linkBase: string; gbpNote: string }) {
+  const { t } = useI18n();
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, 8);
+  const link = (id: string) => {
+    const [path, qs] = linkBase.split("?");
+    const p = new URLSearchParams(qs);
+    p.set("b", id);
+    return `${path}?${p.toString()}`;
   };
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        <Field label={t("common.branch")} required>
-          <select className={inputCls} value={f.branchId} onChange={(e) => set("branchId", e.target.value)}>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
+    <div className="flex flex-col gap-2">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[820px] border-collapse text-[13px]">
+          <thead>
+            <tr className="border-b border-line text-left text-xs text-muted">
+              <th className="px-2 py-2 font-bold">{t("common.branch")}</th>
+              <th className="px-2 py-2 text-center font-bold">Rating</th>
+              <th className="px-2 py-2 text-center font-bold" title={gbpNote}>
+                {t("reviews.cGbp")}
+              </th>
+              <th className="px-2 py-2 text-center font-bold">{t("reviews.cGood")}</th>
+              <th className="px-2 py-2 text-center font-bold">{t("reviews.cBad")}</th>
+              <th className="px-2 py-2 text-center font-bold">{t("reviews.cTarget")}</th>
+              <th className="px-2 py-2 text-center font-bold">{t("reviews.cRemain")}</th>
+              <th className="w-48 px-2 py-2 font-bold" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.id} className="border-b border-[#EEF4F5]">
+                <td className="px-2 py-2 font-bold">
+                  <Link href={link(r.id)} className="hover:underline">
+                    {r.name}
+                  </Link>
+                </td>
+                <td className="px-2 py-2 text-center">{r.ratingText}</td>
+                <td className="px-2 py-2 text-center">
+                  <span className="font-semibold">{r.gbpText}</span>
+                  {r.gbpRatingText ? <span className="text-xs text-muted"> · {r.gbpRatingText}★</span> : null}
+                </td>
+                <td className="px-2 py-2 text-center">{r.good}</td>
+                <td className="px-2 py-2 text-center">{r.bad}</td>
+                <td className="px-2 py-2 text-center">{r.goal}</td>
+                <td className={cn("px-2 py-2 text-center font-extrabold", r.remain ? "bg-special-soft text-special" : "bg-ok-soft text-ok")}>{r.remain || "✓"}</td>
+                <td className="px-2 py-2">
+                  <ShareBar pct={r.pct} />
+                </td>
+              </tr>
             ))}
-          </select>
-        </Field>
-        <Field label={t("reviews.author")} required>
-          <input className={inputCls} value={f.author} onChange={(e) => set("author", e.target.value)} />
-        </Field>
-        <Field label={t("reviews.stars")} required>
-          <select className={inputCls} value={f.rating} onChange={(e) => set("rating", Number(e.target.value))}>
-            {[5, 4, 3, 2, 1].map((n) => (
-              <option key={n} value={n}>
-                {n} ★
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t("reviews.date")} required>
-          <input className={inputCls} type="date" max={today} value={f.date} onChange={(e) => set("date", e.target.value)} />
-        </Field>
+          </tbody>
+        </table>
       </div>
-      <Field label={t("reviews.text")}>
-        <textarea className={cn(inputCls, "!h-20 py-2")} value={f.text} onChange={(e) => set("text", e.target.value)} />
-      </Field>
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="inline-flex items-center gap-2 text-[13px]">
-          <input type="checkbox" checked={f.autoRaise} onChange={(e) => set("autoRaise", e.target.checked)} />
-          {t("reviews.autoRaise")}
-        </label>
-        {done ? <span className="text-[13px] font-semibold text-ok">{t("common.saved")}</span> : null}
-        <button
-          type="button"
-          className={btnCls("primary", "sm") + " ml-auto"}
-          disabled={busy || !f.author.trim() || !f.branchId}
-          onClick={() =>
-            start(async () => {
-              const res = await addReviewAction(f);
-              if (!res.ok) return setErr(t(res.error));
-              setErr("");
-              setF({ ...empty, branchId: f.branchId });
-              setDone(true);
-              router.refresh();
-            })
-          }
-        >
-          {t("reviews.add")}
-        </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted">{gbpNote}</span>
+        {rows.length > 8 ? (
+          <button type="button" className={btnCls("ghost", "sm") + " ml-auto"} onClick={() => setAll(!all)}>
+            {all ? t("reviews.showLess") : t("reviews.showMore", { n: rows.length - 8 })}
+          </button>
+        ) : null}
       </div>
-      {err ? <ErrorNote>{err}</ErrorNote> : null}
+    </div>
+  );
+}
+
+/**
+ * Reviews normally come from Google Business Profile. Until that connection is live, the CSV
+ * import stays available here, out of the way, instead of on the page (no manual entry).
+ */
+export function InputMenu() {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<"" | "import">("");
+  return (
+    <div className="relative">
+      <button type="button" className={btnCls("outline")} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {t("reviews.inputMenu")} ▾
+      </button>
+      {open ? (
+        <>
+          <span className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div className="absolute top-[52px] right-0 z-40 flex w-60 flex-col gap-0.5 rounded-xl bg-white p-1.5 shadow-[0_10px_30px_rgba(16,60,70,0.18)]">
+            <button type="button" className="cursor-pointer rounded-lg px-3 py-2.5 text-left text-[13px] font-semibold hover:bg-chip" onClick={() => (setDialog("import"), setOpen(false))}>
+              {t("reviews.importTitle")}
+            </button>
+            <span className="px-3 py-1.5 text-[11px] leading-snug text-muted">{t("reviews.inputNote")}</span>
+          </div>
+        </>
+      ) : null}
+      {dialog === "import" ? (
+        <Modal title={t("reviews.importTitle")} sub={t("reviews.importHint")} onClose={() => setDialog("")}>
+          <div className="flex flex-col gap-3">
+            <a href="/api/reviews/template" className={btnCls("ghost", "sm") + " self-start"}>
+              {t("survey.template")}
+            </a>
+            <ReviewImport />
+          </div>
+        </Modal>
+      ) : null}
     </div>
   );
 }

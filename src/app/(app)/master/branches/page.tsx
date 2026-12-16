@@ -46,6 +46,8 @@ export default async function BranchesPage() {
           tier: b.tier ?? "",
           surveyTarget: b.surveyTarget,
           mapsUrl: b.mapsUrl ?? "",
+          gbpReviewCount: b.gbpReviewCount,
+          gbpRating: b.gbpRating,
           active: b.active,
           open: openBy.get(b.id) ?? 0,
         }))}

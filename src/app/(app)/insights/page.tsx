@@ -2,23 +2,29 @@ import Link from "next/link";
 import { and, asc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
+import { ReportFilters } from "@/components/report-filters";
 import { Donut, GroupedBars, PALETTE, ShareBar } from "@/components/charts";
 import { HeaderTools } from "@/components/header-tools";
 import { Card, Kpi, PageHeader, Pill, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
-import { SPECIALISTS, rupiah } from "@/lib/domain";
+import { SPECIALISTS, rupiah, specialistOf } from "@/lib/domain";
 import { monthKey, monthLabel, monthRange, pickMonth, recentMonths, shiftMonth } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
 import { can } from "@/lib/rbac";
-import { SURVEY_TAGS, isAppreciation, isInput, nps } from "@/lib/survey";
+import { SURVEY_TAGS, aspectColors, isAppreciation, isInput, nps } from "@/lib/survey";
 import { fetchHistory, type HistoryFilter } from "@/server/history";
 import { compensationRows } from "@/server/insights";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
 
 const selectCls = "h-11 max-w-52 rounded-full border border-line-strong bg-white px-4 text-sm";
-const COMP_TONE = { pending: "warn", approved: "mild", rejected: "breach", done: "ok" } as const;
+const COMP_TONE = {
+  pending: "warn",
+  approved: "mild",
+  rejected: "breach",
+  done: "ok",
+} as const;
 
 export default async function InsightsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("insights");
@@ -33,10 +39,13 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   const first = shiftMonth(month, -5);
   const [, monthEnd] = monthRange(month);
   const lastDay = new Date(monthEnd.getTime() - 86_400_000);
+  const doctorQ = sp.doctor || undefined;
   const f: HistoryFilter = {
-    doctor: sp.doctor || undefined,
-    spec: sp.spec || undefined,
+    doctor: doctorQ,
+    // A chosen doctor decides the specialist.
+    spec: doctorQ ? specialistOf(doctorQ) || undefined : sp.spec || undefined,
     domain: sp.domain || undefined,
+    category: sp.category || undefined,
     unit: sp.unit || undefined,
     branch: branchId,
     period: "custom",
@@ -44,7 +53,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     to: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(lastDay),
   };
   const months = Array.from({ length: 6 }, (_, i) => shiftMonth(first, i));
-  const [all6, doctors, domains, units, survey6, sop, comps] = await Promise.all([
+  const [all6, doctors, domains, units, survey6, sop, comps, categories] = await Promise.all([
     fetchHistory(user, f, 20_000),
     db
       .selectDistinct({ name: completions.doctorName })
@@ -55,18 +64,35 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     db.select().from(taxonomyUnits).orderBy(asc(taxonomyUnits.position)),
     ids.length
       ? db
-          .select({ month: surveyResponses.month, specialist: surveyResponses.specialist, doctor: surveyResponses.doctorName, recommend: surveyResponses.recommend, awareness: surveyResponses.awareness, tag: surveyResponses.tag, comment: surveyResponses.comment, at: surveyResponses.submittedAt })
+          .select({
+            month: surveyResponses.month,
+            specialist: surveyResponses.specialist,
+            doctor: surveyResponses.doctorName,
+            recommend: surveyResponses.recommend,
+            awareness: surveyResponses.awareness,
+            tag: surveyResponses.tag,
+            aspect: surveyResponses.aspect,
+            comment: surveyResponses.comment,
+            at: surveyResponses.submittedAt,
+          })
           .from(surveyResponses)
           .where(and(inArray(surveyResponses.branchId, ids), gte(surveyResponses.month, first), lte(surveyResponses.month, month)))
       : [],
     ids.length
       ? db
-          .select({ month: sopViolations.month, doctor: sopViolations.doctorName, kind: sopViolations.kind, amount: sopViolations.amount, branch: branches.name })
+          .select({
+            month: sopViolations.month,
+            doctor: sopViolations.doctorName,
+            kind: sopViolations.kind,
+            amount: sopViolations.amount,
+            branch: branches.name,
+          })
           .from(sopViolations)
           .innerJoin(branches, eq(branches.id, sopViolations.branchId))
           .where(and(inArray(sopViolations.branchId, ids), gte(sopViolations.month, `${month.slice(0, 4)}-01`), lte(sopViolations.month, month)))
       : [],
     compensationRows(user, month, ids),
+    db.select().from(taxonomyNodes).where(eq(taxonomyNodes.level, 2)).orderBy(asc(taxonomyNodes.position)),
   ]);
   const rows = all6.filter((r) => monthKey(r.createdAt) === month);
   const now = new Date();
@@ -76,9 +102,22 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   const scored = rows.filter((r) => r.score !== null);
   const prevN = all6.filter((r) => monthKey(r.createdAt) === shiftMonth(month, -1)).length;
   const kpis = [
-    { label: t("insights.k1"), value: rows.length, note: prevN ? t("insights.vsPrev", { p: `${rows.length >= prevN ? "+" : ""}${Math.round(((rows.length - prevN) / prevN) * 100)}%` }) : "" },
-    { label: t("insights.k3"), value: pct(doneOk, doneDecided.length) === null ? "—" : `${pct(doneOk, doneDecided.length)}%`, note: t("insights.goal", { n: 90 }) },
-    { label: t("insights.k4"), value: scored.length ? Math.round(scored.reduce((a, r) => a + (r.score ?? 0), 0) / scored.length) : "—", note: t("insights.of100") },
+    {
+      label: t("insights.k1"),
+      value: rows.length,
+      note: "",
+      delta: prevN ? ((rows.length - prevN) / prevN) * 100 : null,
+    },
+    {
+      label: t("insights.k3"),
+      value: pct(doneOk, doneDecided.length) === null ? "—" : `${pct(doneOk, doneDecided.length)}%`,
+      note: t("insights.goal", { n: 90 }),
+    },
+    {
+      label: t("insights.k4"),
+      value: scored.length ? Math.round(scored.reduce((a, r) => a + (r.score ?? 0), 0) / scored.length) : "—",
+      note: t("insights.of100"),
+    },
   ];
 
   // PSI per specialist: 100% − complaints as a share of surveyed patients.
@@ -95,7 +134,10 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   // Treatment result complaints per month (top 5 treatments over the six months).
   const treatCount = new Map<string, number>();
   for (const r of all6) if (r.treatmentLabel) treatCount.set(r.treatmentLabel, (treatCount.get(r.treatmentLabel) ?? 0) + 1);
-  const topTreat = [...treatCount].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k);
+  const topTreat = [...treatCount]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k]) => k);
   const SHADES = ["#C8D4F2", "#9FB4E6", "#7189D3", "#4A67C0", "#2D4BA0", "#1F3A8A"];
 
   // Recurring issues: taxonomy category of closed cases; recurring = consecutive months up to this one.
@@ -114,26 +156,71 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
       for (const r of list) if (r.rootCauseCategory) causes.set(r.rootCauseCategory, (causes.get(r.rootCauseCategory) ?? 0) + 1);
       const topCause = [...causes].sort((a, b) => b[1] - a[1])[0]?.[0];
       const latest = [...list].reverse().find((r) => r.rootCause)?.rootCause ?? "";
-      return { k, n: inMonth.length, streak, topCause, latest, open: inMonth.filter((r) => r.status !== "closed").length };
+      return {
+        k,
+        n: inMonth.length,
+        streak,
+        topCause,
+        latest,
+        open: inMonth.filter((r) => r.status !== "closed").length,
+      };
     })
     .filter((x) => x.n > 0)
     .sort((a, b) => b.n - a.n)
     .slice(0, 8);
 
   // Survey: appreciation and input tags, source of awareness, NPS per month.
-  const aprCount = SURVEY_TAGS.filter(isAppreciation).map((k, i) => ({ label: t(`survey.tags.${k}`), value: surveyM.filter((s) => s.tag === k).length, color: PALETTE[i] }));
-  const mskCount = SURVEY_TAGS.filter(isInput).map((k, i) => ({ label: t(`survey.tags.${k}`), value: surveyM.filter((s) => s.tag === k).length, color: PALETTE[(i + 3) % PALETTE.length] }));
+  const aprCount = SURVEY_TAGS.filter(isAppreciation).map((k, i) => ({
+    label: t(`survey.tags.${k}`),
+    value: surveyM.filter((s) => s.tag === k).length,
+    color: PALETTE[i],
+  }));
+  const mskCount = SURVEY_TAGS.filter(isInput).map((k, i) => ({
+    label: t(`survey.tags.${k}`),
+    value: surveyM.filter((s) => s.tag === k).length,
+    color: PALETTE[(i + 3) % PALETTE.length],
+  }));
   const quotes = surveyM
     .filter((s) => s.comment && (isAppreciation(s.tag) || isInput(s.tag)))
     .sort((a, b) => b.at.getTime() - a.at.getTime())
     .slice(0, 5);
   const aw = new Map<string, number>();
   for (const s of surveyM) if (s.awareness) aw.set(s.awareness, (aw.get(s.awareness) ?? 0) + 1);
-  const awareness = [...aw].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([label, value], i) => ({ label, value, color: PALETTE[i % PALETTE.length] }));
+  const awareness = [...aw]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([label, value], i) => ({
+      label,
+      value,
+      color: PALETTE[i % PALETTE.length],
+    }));
+  const awTotal = awareness.reduce((a, x) => a + x.value, 0);
   const npsRows = months.map((m) => {
     const v = survey6.filter((s) => s.month === m && s.recommend !== null).map((s) => s.recommend as number);
-    return { m, n: v.length, nps: nps(v) };
+    return {
+      m,
+      n: v.length,
+      nps: nps(v),
+      pro: v.filter((x) => x >= 9).length,
+      pas: v.filter((x) => x >= 7 && x <= 8).length,
+      det: v.filter((x) => x <= 6).length,
+    };
   });
+  const npsNow = npsRows[npsRows.length - 1]?.nps ?? null;
+  const aspectCount = (kind: (tag: string | null) => boolean) => {
+    const m = new Map<string, number>();
+    for (const s of surveyM) if (kind(s.tag) && s.aspect) m.set(s.aspect, (m.get(s.aspect) ?? 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1]);
+  };
+  const aprAspects = aspectCount(isAppreciation);
+  const mskAspects = aspectCount(isInput);
+  const exportQs = new URLSearchParams(
+    Object.entries({
+      month,
+      branch: branchId ?? "",
+      doctor: f.doctor ?? "",
+    }).filter((e) => e[1]),
+  ).toString();
 
   // Pricing SOP.
   const sopM = sop.filter((s) => s.month === month);
@@ -144,7 +231,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     for (const s of sopM) m.set(key(s), (m.get(key(s)) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1]).slice(0, 5);
   };
-  const filtered = Boolean(f.doctor || f.spec || f.domain || f.unit || branchId);
+  const filtered = Boolean(f.doctor || f.spec || f.domain || f.category || f.unit || branchId);
   const canExport = can(perms, "insights", "X");
 
   return (
@@ -154,69 +241,45 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
       </PageHeader>
 
       <Card className="flex flex-col gap-2">
-        <AutoForm action="/insights" className="flex flex-wrap items-center gap-2.5">
-          <select name="month" defaultValue={month} aria-label={t("survey.fMonth")} className={selectCls}>
-            {recentMonths(12).map((m) => (
-              <option key={m} value={m}>
-                {monthLabel(m, locale)}
-              </option>
-            ))}
-          </select>
-          <select name="branch" defaultValue={branchId ?? ""} aria-label={t("common.branch")} className={selectCls}>
-            <option value="">{t("dash.allBranches")}</option>
-            {branchList.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <select name="doctor" defaultValue={f.doctor ?? ""} aria-label={t("history.fDoctor")} className={selectCls}>
-            <option value="">{t("history.allDoctors")}</option>
-            {doctors.map((d) => (
-              <option key={d.name} value={d.name ?? ""}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-          <select name="spec" defaultValue={f.spec ?? ""} aria-label={t("history.fSpec")} className={selectCls}>
-            <option value="">{t("history.allSpecs")}</option>
-            {SPECIALISTS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select name="domain" defaultValue={f.domain ?? ""} aria-label={t("history.fDomain")} className={selectCls}>
-            <option value="">{t("history.allDomains")}</option>
-            {domains.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-          <select name="unit" defaultValue={f.unit ?? ""} aria-label={t("history.fUnit")} className={selectCls}>
-            <option value="">{t("history.allUnits")}</option>
-            {units.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <AutoForm action="/insights" className="contents">
+            <select name="month" defaultValue={month} aria-label={t("survey.fMonth")} className={selectCls}>
+              {recentMonths(12).map((m) => (
+                <option key={m} value={m}>
+                  {monthLabel(m, locale)}
+                </option>
+              ))}
+            </select>
+            {(["doctor", "spec", "category", "unit"] as const).map((k) => (f[k] ? <input key={k} type="hidden" name={k} value={f[k]} /> : null))}
+            {branchId ? <input type="hidden" name="branch" value={branchId} /> : null}
+          </AutoForm>
+          <ReportFilters
+            doctor={f.doctor ?? ""}
+            spec={f.spec ?? ""}
+            category={f.category ?? ""}
+            unit={f.unit ?? ""}
+            branch={branchId ?? ""}
+            doctors={doctors.map((d) => d.name ?? "").filter(Boolean)}
+            categories={categories.map((c) => ({
+              value: c.id,
+              label: c.label,
+              hint: domains.find((d) => d.id === c.parentId)?.label,
+            }))}
+            units={units.map((u) => ({ value: u.id, label: u.name }))}
+            branches={branchList.map((b) => ({ value: b.id, label: b.name }))}
+          />
           {filtered ? (
             <Link href={`/insights?month=${month}`} className={btnCls("ghost", "sm")}>
               {t("history.reset")}
             </Link>
           ) : null}
-        </AutoForm>
+        </div>
         <span className="text-xs text-muted">{t("insights.syncNote")}</span>
       </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {kpis.map((k) => (
-          <div key={k.label} className="flex flex-col gap-1">
-            <Kpi value={k.value} label={k.label} />
-            {k.note ? <span className="px-1 text-xs text-muted">{k.note}</span> : null}
-          </div>
+          <Kpi key={k.label} value={k.value} label={k.label} note={k.note || undefined} delta={"delta" in k ? k.delta : undefined} deltaText={t("insights.vsLast")} goodWhen="down" />
         ))}
       </div>
 
@@ -300,8 +363,14 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
           <h2 className="m-0 text-base font-extrabold">{t("insights.trTitle")}</h2>
           {topTreat.length ? (
             <GroupedBars
-              groups={topTreat.map((label) => ({ label, values: months.map((m) => all6.filter((r) => r.treatmentLabel === label && monthKey(r.createdAt) === m).length) }))}
-              series={months.map((m, i) => ({ label: monthLabel(m, locale, true), color: SHADES[i] }))}
+              groups={topTreat.map((label) => ({
+                label,
+                values: months.map((m) => all6.filter((r) => r.treatmentLabel === label && monthKey(r.createdAt) === m).length),
+              }))}
+              series={months.map((m, i) => ({
+                label: monthLabel(m, locale, true),
+                color: SHADES[i],
+              }))}
             />
           ) : (
             <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
@@ -309,53 +378,171 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
         </Card>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Card className="flex flex-col gap-3 xl:col-span-2">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("insights.fbTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("insights.fbHint")}</span>
+      <Card className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 className="m-0 text-base font-extrabold">{t("insights.fbTitle")}</h2>
+          <span className="text-[13px] text-muted">{t("insights.fbHint")}</span>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          {(
+            [
+              [t("insights.apr"), aprCount, aprAspects, "text-ok"],
+              [t("insights.msk"), mskCount, mskAspects, "text-hard"],
+            ] as const
+          ).map(([title, parts, aspects, cls]) => (
+            <div key={title} className="flex flex-col gap-2">
+              <span className={cn("text-sm font-extrabold", cls)}>{title}</span>
+              <Donut parts={parts} size={110} empty={t("common.empty")} />
+              {aspects.length ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-bold text-muted">{t("survey.aspect")}:</span>
+                  {aspects.map(([a, n]) => (
+                    <span key={a} className="rounded-full px-2 py-0.5 text-xs font-bold" style={aspectColors(a)}>
+                      {a} · {n}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+        {quotes.length ? (
+          <div className="flex flex-col gap-2 border-t border-line pt-3">
+            <span className="text-xs font-extrabold tracking-wide text-muted uppercase">{t("insights.quotes")}</span>
+            {quotes.map((q, i) => (
+              <p key={i} className="m-0 text-[13px]">
+                <Pill tone={isAppreciation(q.tag) ? "ok" : "hard"} className="mr-2">
+                  {t(`survey.tags.${q.tag}`)}
+                </Pill>
+                {q.aspect ? (
+                  <span className="mr-2 rounded-full px-2 py-0.5 text-xs font-bold" style={aspectColors(q.aspect)}>
+                    {q.aspect}
+                  </span>
+                ) : null}
+                “{q.comment}”
+              </p>
+            ))}
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="flex flex-col gap-2">
-              <span className="text-sm font-extrabold text-ok">{t("insights.apr")}</span>
-              <Donut parts={aprCount} size={110} empty={t("common.empty")} />
-            </div>
-            <div className="flex flex-col gap-2">
-              <span className="text-sm font-extrabold text-hard">{t("insights.msk")}</span>
-              <Donut parts={mskCount} size={110} empty={t("common.empty")} />
-            </div>
-          </div>
-          {quotes.length ? (
-            <div className="flex flex-col gap-2 border-t border-line pt-3">
-              <span className="text-xs font-extrabold tracking-wide text-muted uppercase">{t("insights.quotes")}</span>
-              {quotes.map((q, i) => (
-                <p key={i} className="m-0 text-[13px]">
-                  <Pill tone={isAppreciation(q.tag) ? "ok" : "hard"} className="mr-2">
-                    {t(`survey.tags.${q.tag}`)}
-                  </Pill>
-                  “{q.comment}”
-                </p>
-              ))}
-            </div>
-          ) : null}
-        </Card>
+        ) : null}
+      </Card>
+
+      <div className="grid gap-4 xl:grid-cols-2">
         <Card className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">Source of Awareness</h2>
-            <span className="text-[13px] text-muted">{t("insights.srcHint")}</span>
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h2 className="m-0 text-base font-extrabold">Source of Awareness</h2>
+              <span className="text-[13px] text-muted">{t("insights.srcHint")}</span>
+            </div>
+            {canExport ? (
+              <a href={`/api/export/insights?kind=soa&${exportQs}`} className={btnCls("outline", "sm")}>
+                ⤓ Export
+              </a>
+            ) : null}
           </div>
-          <Donut parts={awareness} size={110} empty={t("common.empty")} />
-          <div className="flex flex-col gap-1.5 border-t border-line pt-3">
-            <span className="text-sm font-extrabold">NPS</span>
-            <span className="text-xs text-muted">{t("insights.npsHint")}</span>
+          {awareness.length ? (
+            <>
+              <div className="flex flex-col gap-1.5">
+                {awareness.map((a) => (
+                  <div key={a.label} className="grid grid-cols-[minmax(90px,170px)_1fr_auto] items-center gap-3 text-[13px]">
+                    <span className="truncate" title={a.label}>
+                      {a.label}
+                    </span>
+                    <span className="h-3 overflow-hidden rounded-full bg-[#EEF2F5]">
+                      <span
+                        className="block h-full rounded-full bg-[#2E4BA0]"
+                        style={{
+                          width: `${Math.round((a.value / awareness[0].value) * 100)}%`,
+                        }}
+                      />
+                    </span>
+                    <span className="w-10 text-right font-extrabold">{a.value}</span>
+                  </div>
+                ))}
+              </div>
+              <table className="w-full border-collapse text-[13px]">
+                <thead>
+                  <tr className="bg-[#1F2F66] text-xs text-white">
+                    <th className="px-3 py-2 text-left font-bold">{t("insights.cSource")}</th>
+                    <th className="px-3 py-2 text-right font-bold">{t("insights.cResponses")}</th>
+                    <th className="px-3 py-2 text-right font-bold">%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {awareness.map((a) => (
+                    <tr key={a.label} className="border-b border-[#EEF4F5]">
+                      <td className="px-3 py-2">{a.label}</td>
+                      <td className="px-3 py-2 text-right">{a.value}</td>
+                      <td className="px-3 py-2 text-right">{Math.round((a.value / awTotal) * 100)}%</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-[#F2F6F8] font-extrabold">
+                    <td className="px-3 py-2">Total</td>
+                    <td className="px-3 py-2 text-right">{awTotal}</td>
+                    <td className="px-3 py-2 text-right">100%</td>
+                  </tr>
+                </tbody>
+              </table>
+            </>
+          ) : (
+            <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
+          )}
+        </Card>
+
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h2 className="m-0 text-base font-extrabold">NPS (Net Promoter Score)</h2>
+              <span className="text-[13px] text-muted">{t("insights.npsHint")}</span>
+            </div>
+            <span className={cn("text-2xl font-extrabold", npsNow !== null && npsNow < 0 ? "text-special" : "text-brand-dark")}>NPS {npsNow ?? "—"}</span>
+            {canExport ? (
+              <a href={`/api/export/insights?kind=nps&${exportQs}`} className={btnCls("outline", "sm")}>
+                ⤓ Export
+              </a>
+            ) : null}
+          </div>
+          <div className="flex h-44 items-end gap-3 border-b border-line px-2 pt-6" role="img" aria-label="NPS">
             {npsRows.map((r) => (
-              <span key={r.m} className="flex items-center gap-2 text-[13px]">
-                <span className="w-16">{monthLabel(r.m, locale, true)}</span>
-                <span className={cn("w-10 font-extrabold", r.nps !== null && r.nps < 0 && "text-special")}>{r.nps ?? "—"}</span>
-                <span className="text-xs text-muted">n={r.n}</span>
+              <div key={r.m} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
+                <span className={cn("text-xs font-bold", r.nps !== null && r.nps < 0 ? "text-special" : "text-soft")}>{r.nps ?? "—"}</span>
+                <span
+                  className={cn("w-full max-w-10 rounded-t-md", r.nps !== null && r.nps < 0 ? "bg-special" : "bg-brand")}
+                  style={{
+                    height: `${r.nps === null ? 0 : Math.max(2, Math.abs(r.nps))}%`,
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="-mt-2 flex gap-3 px-2">
+            {npsRows.map((r) => (
+              <span key={r.m} className="flex-1 text-center text-xs text-muted">
+                {monthLabel(r.m, locale, true)}
               </span>
             ))}
           </div>
+          <table className="w-full border-collapse text-[13px]">
+            <thead>
+              <tr className="bg-[#1F2F66] text-xs text-white">
+                <th className="px-3 py-2 text-left font-bold">{t("insights.cMonth")}</th>
+                <th className="px-3 py-2 text-right font-bold">Promoter (9–10)</th>
+                <th className="px-3 py-2 text-right font-bold">Passive (7–8)</th>
+                <th className="px-3 py-2 text-right font-bold">Detractor (0–6)</th>
+                <th className="px-3 py-2 text-right font-bold">NPS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {npsRows.map((r) => (
+                <tr key={r.m} className="border-b border-[#EEF4F5]">
+                  <td className="px-3 py-2 font-bold">{monthLabel(r.m, locale, true)}</td>
+                  <td className="px-3 py-2 text-right">{r.pro}</td>
+                  <td className="px-3 py-2 text-right">{r.pas}</td>
+                  <td className="px-3 py-2 text-right">{r.det}</td>
+                  <td className={cn("px-3 py-2 text-right font-extrabold", r.nps !== null && r.nps < 0 && "text-special")}>{r.nps ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Card>
       </div>
 
@@ -365,10 +552,22 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
             <h2 className="m-0 text-base font-extrabold">{t("insights.sopTitle")}</h2>
             <span className="text-[13px] text-muted">{t("insights.sopHint")}</span>
           </div>
-          {can(perms, "perf", "V") ? (
-            <Link href="/performance" className={btnCls("ghost", "sm")}>
-              {t("insights.sopInput")}
-            </Link>
+          {can(perms, "perf", "V") || canExport ? (
+            <details className="relative">
+              <summary className={btnCls("outline", "sm") + " list-none [&::-webkit-details-marker]:hidden"}>{t("insights.sopMenu")} ▾</summary>
+              <div className="absolute top-11 right-0 z-30 flex w-56 flex-col gap-0.5 rounded-xl bg-white p-1.5 shadow-[0_10px_30px_rgba(16,60,70,0.18)]">
+                {can(perms, "perf", "V") ? (
+                  <Link href="/performance#sop" className="rounded-lg px-3 py-2.5 text-[13px] font-semibold hover:bg-chip">
+                    {t("insights.sopInput")}
+                  </Link>
+                ) : null}
+                {canExport ? (
+                  <a href={`/api/export/insights?kind=sop&${exportQs}`} className="rounded-lg px-3 py-2.5 text-[13px] font-semibold hover:bg-chip">
+                    {t("insights.sopExport")}
+                  </a>
+                ) : null}
+              </div>
+            </details>
           ) : null}
         </div>
         <div className="grid grid-cols-3 gap-3">
@@ -397,11 +596,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
             </div>
           ))}
         </div>
-        {sopM.length ? (
-          <span className="text-xs text-muted">
-            {SOP_KINDS.map((k, i) => `${t(`perf.sKinds.${k}`)}: ${sopM.filter((s) => s.kind === i).length}`).join(" · ")}
-          </span>
-        ) : null}
+        {sopM.length ? <span className="text-xs text-muted">{SOP_KINDS.map((k, i) => `${t(`perf.sKinds.${k}`)}: ${sopM.filter((s) => s.kind === i).length}`).join(" · ")}</span> : null}
       </Card>
 
       {(["refund", "voucher"] as const).map((type) => {

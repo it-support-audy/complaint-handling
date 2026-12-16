@@ -5,15 +5,16 @@ import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
-import { parseCsv, parseDateCell } from "@/lib/csv";
+import { parseCsv } from "@/lib/csv";
 import { MONTH_RE, monthKey } from "@/lib/period";
-import { SURVEY_LOW, SURVEY_TAGS, SURVEY_UNITS, matchColumns, minScore } from "@/lib/survey";
+import { ASPECT_NAMES, SURVEY_LOW, SURVEY_TAGS, minScore } from "@/lib/survey";
 import { createComplaintRecord } from "@/server/complaint-service";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
 import { actionUser } from "@/server/session";
+import { SHEET_STALE_MS, getSheetSetting, parseSurveyRows, saveSheetSetting, sheetCsvUrl, syncSurveySheet, type SheetSetting } from "@/server/survey-sheet";
 
-const { surveyBatches, surveyResponses, branches } = schema;
+const { surveyBatches, surveyResponses } = schema;
 const MAX_CSV = 3_000_000;
 
 export async function importSurveyAction(
@@ -26,51 +27,10 @@ export async function importSurveyAction(
     if (!MONTH_RE.test(month) || text.length > MAX_CSV) return fail("survey.errFile");
     const rows = parseCsv(text);
     if (rows.length < 2) return fail("survey.errEmpty");
-    const col = matchColumns(rows[0]);
-    if (col.branch < 0) return fail("survey.errBranchCol");
-    const all = await db.select({ id: branches.id, code: branches.code, name: branches.name }).from(branches);
-    const byKey = new Map<string, string>();
-    for (const b of all) {
-      byKey.set(b.name.trim().toLowerCase(), b.id);
-      byKey.set(b.code.trim().toLowerCase(), b.id);
-    }
-    const unknown = new Set<string>();
-    let skipped = 0;
-    const cell = (r: string[], k: string) => (col[k] >= 0 ? (r[col[k]] ?? "").trim() : "");
-    const values: (typeof surveyResponses.$inferInsert)[] = [];
-    for (const r of rows.slice(1, 5001)) {
-      const branchName = cell(r, "branch");
-      const branchId = byKey.get(branchName.toLowerCase());
-      if (!branchId) {
-        if (branchName) unknown.add(branchName);
-        skipped++;
-        continue;
-      }
-      const scores: Record<string, number> = {};
-      for (const u of SURVEY_UNITS) {
-        const n = Number(cell(r, u).replace(",", "."));
-        if (n >= 1 && n <= 5) scores[u] = Math.round(n * 100) / 100;
-      }
-      if (!Object.keys(scores).length) {
-        skipped++;
-        continue;
-      }
-      const rec = Number(cell(r, "recommend"));
-      values.push({
-        batchId: "",
-        branchId,
-        month,
-        submittedAt: parseDateCell(cell(r, "timestamp")) ?? new Date(),
-        doctorName: cell(r, "doctor").slice(0, 120) || null,
-        specialist: cell(r, "specialist").slice(0, 40) || null,
-        scores,
-        recommend: cell(r, "recommend") !== "" && rec >= 0 && rec <= 10 ? Math.round(rec) : null,
-        awareness: cell(r, "awareness").slice(0, 120) || null,
-        comment: cell(r, "comment").slice(0, 4000) || null,
-        respondentName: cell(r, "name").slice(0, 120) || null,
-        respondentPhone: cell(r, "phone").slice(0, 40) || null,
-      });
-    }
+    const parsed = await parseSurveyRows(rows.slice(0, 5001), month);
+    if (!parsed.ok) return fail(parsed.error);
+    // A CSV import has no row identity: the fingerprint is only for sheet sync.
+    const values = parsed.values.map((v) => ({ ...v, sourceKey: null }));
     if (!values.length) return fail("survey.errNoRows");
     await db.transaction(async (tx) => {
       const [batch] = await tx
@@ -81,9 +41,49 @@ export async function importSurveyAction(
         await tx.insert(surveyResponses).values(values.slice(i, i + 500).map((v) => ({ ...v, batchId: batch.id })));
       }
     });
-    await audit(me, "import", "survey", month, { fileName, rows: values.length, skipped });
+    await audit(me, "import", "survey", month, { fileName, rows: values.length, skipped: parsed.skipped });
     revalidatePath("/surveys");
-    return { ok: true, imported: values.length, skipped, unknown: [...unknown].slice(0, 10) };
+    return { ok: true, imported: values.length, skipped: parsed.skipped, unknown: parsed.unknown };
+  });
+}
+
+/** Connects (or, with an empty link, disconnects) the Google Sheet the survey form writes to, and syncs it once. */
+export async function connectSurveySheetAction(url: string): Promise<ActionResult<{ added: number }>> {
+  return guarded(async () => {
+    const me = await actionUser("survey", "C");
+    const raw = z.string().trim().max(1000).parse(url);
+    if (!raw) {
+      await saveSheetSetting(null);
+      await audit(me, "delete", "survey_sheet", null);
+      revalidatePath("/surveys");
+      return { ok: true, added: 0 };
+    }
+    const csvUrl = sheetCsvUrl(raw);
+    if (!csvUrl) return fail("survey.sheetErrUrl");
+    const setting: SheetSetting = { url: raw, csvUrl, byUserId: me.id, syncedAt: null, lastAdded: 0, lastError: null };
+    const res = await syncSurveySheet(setting);
+    if (!res.ok) return fail(res.error);
+    await saveSheetSetting({ ...setting, syncedAt: new Date().toISOString(), lastAdded: res.added });
+    await audit(me, "connect", "survey_sheet", null, { added: res.added });
+    revalidatePath("/surveys");
+    return { ok: true, added: res.added };
+  });
+}
+
+/** Pulls new rows from the connected sheet; without `force` only when the last sync is stale. */
+export async function syncSurveySheetAction(force: boolean): Promise<ActionResult<{ added: number; ran: boolean }>> {
+  return guarded(async () => {
+    await actionUser("survey", "V");
+    const setting = await getSheetSetting();
+    if (!setting) return { ok: true, added: 0, ran: false };
+    if (!force && setting.syncedAt && Date.now() - new Date(setting.syncedAt).getTime() < SHEET_STALE_MS) return { ok: true, added: 0, ran: false };
+    // Mark first so that several open pages do not all sync at once.
+    await saveSheetSetting({ ...setting, syncedAt: new Date().toISOString() });
+    const res = await syncSurveySheet(setting);
+    await saveSheetSetting({ ...setting, syncedAt: new Date().toISOString(), lastAdded: res.ok ? res.added : 0, lastError: res.ok ? null : res.error });
+    if (!res.ok) return fail(res.error);
+    if (res.added) revalidatePath("/surveys");
+    return { ok: true, added: res.added, ran: true };
   });
 }
 
@@ -108,15 +108,19 @@ async function ownResponse(meId: Parameters<typeof branchesForUser>[0], id: stri
   return r ?? null;
 }
 
-export async function tagSurveyAction(id: string, tag: string, mentioned: string): Promise<ActionResult> {
+export async function tagSurveyAction(id: string, tag: string, mentioned: string, aspect = ""): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("survey", "E");
-    const v = z.object({ tag: z.union([z.literal(""), z.enum(SURVEY_TAGS)]), mentioned: z.string().trim().max(120) }).parse({ tag, mentioned });
+    const v = z
+      .object({ tag: z.union([z.literal(""), z.enum(SURVEY_TAGS)]), mentioned: z.string().trim().max(120), aspect: z.string().trim().max(60) })
+      .parse({ tag, mentioned, aspect });
+    if (v.aspect && !ASPECT_NAMES.includes(v.aspect)) return fail("survey.errAspect");
     const r = await ownResponse(me, id);
     if (!r) return fail("common.forbidden");
+    const labelled = v.tag.startsWith("apr") || v.tag.startsWith("msk");
     await db
       .update(surveyResponses)
-      .set({ tag: v.tag || null, mentionedName: v.tag.startsWith("apr") ? v.mentioned || null : null })
+      .set({ tag: v.tag || null, aspect: labelled ? v.aspect || null : null, mentionedName: v.tag.startsWith("apr") ? v.mentioned || null : null })
       .where(eq(surveyResponses.id, r.id));
     revalidatePath("/surveys");
     return { ok: true };

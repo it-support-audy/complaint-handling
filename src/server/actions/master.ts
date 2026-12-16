@@ -201,6 +201,8 @@ const branchSchema = z.object({
   tier: z.string().trim().max(40).optional().default(""),
   surveyTarget: z.number().int().min(0).max(100_000).optional().default(0),
   mapsUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ }).max(500)]).optional().default(""),
+  gbpReviewCount: z.number().int().min(0).max(10_000_000).nullable().optional().default(null),
+  gbpRating: z.number().min(1).max(5).nullable().optional().default(null),
   active: z.boolean(),
 });
 
@@ -232,8 +234,12 @@ export async function saveBranchAction(input: z.input<typeof branchSchema>): Pro
       mapsUrl: v.mapsUrl || null,
       active: v.active,
     };
-    if (v.id) await db.update(branches).set(values).where(eq(branches.id, v.id));
-    else await db.insert(branches).values(values);
+    // The Google review count is kept apart so its "as of" time only moves when it changes.
+    const [before] = v.id ? await db.select({ c: branches.gbpReviewCount, r: branches.gbpRating }).from(branches).where(eq(branches.id, v.id)) : [];
+    const gbpChanged = !before || before.c !== v.gbpReviewCount || before.r !== v.gbpRating;
+    const gbp = gbpChanged ? { gbpReviewCount: v.gbpReviewCount, gbpRating: v.gbpRating, gbpUpdatedAt: v.gbpReviewCount === null ? null : new Date() } : {};
+    if (v.id) await db.update(branches).set({ ...values, ...gbp }).where(eq(branches.id, v.id));
+    else await db.insert(branches).values({ ...values, ...gbp });
     await audit(me, v.id ? "update" : "create", "branch", v.id ?? v.code, values);
     revalidatePath("/master/branches");
     return done;

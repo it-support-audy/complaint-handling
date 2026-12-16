@@ -8,11 +8,12 @@ import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { monthLabel, pickMonth, recentMonths } from "@/lib/period";
 import { can } from "@/lib/rbac";
-import { LUXURY_ONLY, SURVEY_LOW, SURVEY_MIN_AVG, SURVEY_UNITS, avgScore, fmtScore, isAppreciation, isInput, minScore } from "@/lib/survey";
+import { LUXURY_ONLY, SURVEY_LOW, SURVEY_MIN_AVG, SURVEY_UNITS, avgScore, fmtScore, isAppreciation, isInput, minScore, needsReview } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
+import { SHEET_STALE_MS, getSheetSetting } from "@/server/survey-sheet";
 import { mostMentioned, surveyRows } from "@/server/surveys";
-import { BatchList, ResponseRow, SurveyImport } from "./survey-client";
+import { BatchList, ResponseTable, SheetConnect, SurveyImport } from "./survey-client";
 
 const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-sm";
 
@@ -38,7 +39,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const pic = pics.some(([id]) => id === sp.pic) ? sp.pic : undefined;
   const scopeIds = meta.filter((m) => !pic || m.picId === pic).map((m) => m.id);
   const branchId = scopeIds.includes(sp.branch ?? "") ? sp.branch : undefined;
-  const [rows, mentions, batches] = await Promise.all([
+  const [rows, mentions, batches, sheet] = await Promise.all([
     surveyRows(month, scopeIds),
     mostMentioned(month, scopeIds),
     canManage
@@ -49,11 +50,16 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           .where(and(eq(surveyBatches.month, month)))
           .orderBy(desc(surveyBatches.importedAt))
       : Promise.resolve([]),
+    getSheetSetting(),
   ]);
+  // eslint-disable-next-line react-hooks/purity -- compared once per request
+  const now = Date.now();
+  const sheetStale = Boolean(sheet && (!sheet.syncedAt || now - new Date(sheet.syncedAt).getTime() > SHEET_STALE_MS));
   const shown = branchId ? rows.filter((r) => r.branchId === branchId) : rows;
   const kpis = [
     { label: t("survey.k1"), value: shown.length },
-    { label: t("survey.k2"), value: shown.filter((r) => (minScore(r.scores) ?? 5) <= SURVEY_LOW).length, tone: "danger" as const },
+    // Answers that were tagged or raised as a complaint have been reviewed.
+    { label: t("survey.k2"), value: shown.filter(needsReview).length, tone: "danger" as const },
     { label: t("survey.k3"), value: shown.filter((r) => r.complaintId).length },
     { label: t("survey.k4"), value: shown.filter((r) => isAppreciation(r.tag) || isInput(r.tag)).length },
   ];
@@ -121,23 +127,38 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
         ))}
       </div>
 
-      {can(perms, "survey", "C") ? (
+      {can(perms, "survey", "C") || sheet ? (
         <Card className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start gap-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h2 className="m-0 text-base font-extrabold">{t("survey.importTitle")}</h2>
-              <span className="text-[13px] text-muted">{t("survey.importHint")}</span>
-            </div>
-            <a href="/api/surveys/template" className={btnCls("ghost", "sm")}>
-              {t("survey.template")}
-            </a>
+          <div className="flex flex-col gap-1">
+            <h2 className="m-0 text-base font-extrabold">{t("survey.sheetTitle")}</h2>
+            <span className="text-[13px] text-muted">{t("survey.sheetHint")}</span>
           </div>
-          <SurveyImport month={month} monthText={monthLabel(month, locale)} />
+          <SheetConnect
+            canManage={can(perms, "survey", "C")}
+            url={sheet?.url ?? ""}
+            stale={sheetStale}
+            error={sheet?.lastError ?? ""}
+            status={sheet?.syncedAt ? t("survey.sheetStatus", { at: fmtDate(new Date(sheet.syncedAt), locale, true), n: sheet.lastAdded }) : t("survey.sheetNever")}
+          />
+          {can(perms, "survey", "C") ? (
+            <details className="border-t border-line pt-3">
+              <summary className="cursor-pointer text-[13px] font-bold text-soft">{t("survey.csvBackup")}</summary>
+              <div className="mt-3 flex flex-col gap-3">
+                <div className="flex flex-wrap items-start gap-3">
+                  <span className="min-w-0 flex-1 text-[13px] text-muted">{t("survey.importHint")}</span>
+                  <a href="/api/surveys/template" className={btnCls("ghost", "sm")}>
+                    {t("survey.template")}
+                  </a>
+                </div>
+                <SurveyImport month={month} monthText={monthLabel(month, locale)} />
+              </div>
+            </details>
+          ) : null}
           {batches.length ? <BatchList batches={batches.map((b) => ({ id: b.id, fileName: b.fileName, rowCount: b.rowCount, meta: `${b.by} · ${fmtDate(b.importedAt, locale, true)}` }))} /> : null}
         </Card>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="flex flex-col gap-4">
         <Card className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="m-0 text-base font-extrabold">{t("survey.recapTitle")}</h2>
@@ -191,7 +212,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
             <span className="text-[13px] text-muted">{t("survey.mmHint")}</span>
           </div>
           {mentions.length ? (
-            <ol className="m-0 flex list-none flex-col gap-2 p-0">
+            <ol className="m-0 grid list-none gap-x-6 gap-y-2 p-0 sm:grid-cols-2 xl:grid-cols-4">
               {mentions.map((m, i) => (
                 <li key={m.name} className="flex items-center gap-2.5 text-[13px]">
                   <span className={cn("flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-extrabold", i === 0 ? "bg-[#F2B630] text-[#3A2A00]" : "bg-chip text-soft")}>
@@ -223,28 +244,25 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           </div>
           {!canManage ? <span className="text-[13px] text-muted">{t("survey.privacy")}</span> : null}
           {shown.length ? (
-            <div className="flex flex-col gap-2.5">
-              {shown.map((r) => (
-                <ResponseRow
-                  key={r.id}
-                  canManage={canManage}
-                  canRaise={canManage && can(perms, "log", "C")}
-                  item={{
-                    id: r.id,
-                    when: fmtDate(r.submittedAt, locale, true),
-                    scores: SURVEY_UNITS.filter((u) => r.scores[u] !== undefined).map((u) => ({ unit: t(`survey.unit.${u}`), v: r.scores[u] })),
-                    low: (minScore(r.scores) ?? 5) <= SURVEY_LOW,
-                    doctor: r.doctorName ?? "",
-                    comment: r.comment ?? "",
-                    name: canManage ? (r.respondentName ?? "") : "",
-                    phone: canManage ? (r.respondentPhone ?? "") : "",
-                    tag: canManage ? (r.tag ?? "") : "",
-                    mentioned: canManage ? (r.mentionedName ?? "") : "",
-                    complaintCode: r.complaintCode,
-                  }}
-                />
-              ))}
-            </div>
+            <ResponseTable
+              units={SURVEY_UNITS.map((u) => t(`survey.unit.${u}`))}
+              canManage={canManage}
+              canRaise={canManage && can(perms, "log", "C")}
+              items={shown.map((r) => ({
+                id: r.id,
+                when: fmtDate(r.submittedAt, locale, true),
+                scores: SURVEY_UNITS.map((u) => (typeof r.scores[u] === "number" ? r.scores[u] : null)),
+                low: (minScore(r.scores) ?? 5) <= SURVEY_LOW,
+                doctor: r.doctorName ?? "",
+                comment: r.comment ?? "",
+                name: canManage ? (r.respondentName ?? "") : "",
+                phone: canManage ? (r.respondentPhone ?? "") : "",
+                tag: canManage ? (r.tag ?? "") : "",
+                aspect: canManage ? (r.aspect ?? "") : "",
+                mentioned: canManage ? (r.mentionedName ?? "") : "",
+                complaintCode: r.complaintCode,
+              }))}
+            />
           ) : (
             <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
           )}

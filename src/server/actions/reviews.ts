@@ -150,13 +150,18 @@ export async function replyReviewAction(id: string, text: string): Promise<Actio
   });
 }
 
-export async function ackReviewAction(id: string, rcp: string, mention: string): Promise<ActionResult> {
+/** Acknowledge: records the name mentioned in the review (if any) and whether it is clinic staff or a doctor. */
+export async function ackReviewAction(id: string, mention: string, role: string): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("reviews", "E");
-    const v = z.object({ rcp: z.string().trim().min(1).max(120), mention: z.string().trim().max(120) }).parse({ rcp, mention });
+    const v = z.object({ mention: z.string().trim().max(120), role: z.enum(["", "staff", "doctor"]) }).parse({ mention, role });
+    if (v.mention && !v.role) return fail("reviews.errRole");
     const r = await ownReview(me, id);
     if (!r) return fail("common.forbidden");
-    await db.update(googleReviews).set({ ackRcp: v.rcp, ackMention: v.mention || null, ackById: me.id, ackAt: new Date() }).where(eq(googleReviews.id, r.id));
+    await db
+      .update(googleReviews)
+      .set({ ackMention: v.mention || null, ackRole: v.mention ? v.role : null, ackById: me.id, ackAt: new Date() })
+      .where(eq(googleReviews.id, r.id));
     touch();
     return { ok: true };
   });

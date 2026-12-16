@@ -2,9 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { btnCls, cn } from "@/components/ui";
+import { ErrorNote, Modal, btnCls, cn } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { notifyRaportAction, setPositiveAction } from "@/server/actions/reports";
+import { importPositiveAction, notifyRaportAction, setPositiveAction } from "@/server/actions/reports";
 
 export function PositiveInput({ branchId, month, value, typed }: { branchId: string; month: string; value: number; typed: boolean }) {
   const { t } = useI18n();
@@ -53,5 +53,62 @@ export function NotifyButton({ month, summaries }: { month: string; summaries: {
     >
       {sent === null ? t("raport.notify") : t("raport.notified", { n: sent })}
     </button>
+  );
+}
+
+/** Import of positive respondents (CSV: Cabang, Responden positif, Total responden) for the shown month. */
+export function PositiveImport({ month, monthText, branches }: { month: string; monthText: string; branches: string[] }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, start] = useTransition();
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const template = () => {
+    const esc = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const csv = ["Cabang,Responden positif,Total responden", ...branches.map((b) => `${esc(b)},,`)].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `responden-positif-${month}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  return (
+    <>
+      <button type="button" className={btnCls("outline", "sm")} onClick={() => (setOpen(true), setMsg(""), setErr(""))}>
+        {t("raport.importBtn")}
+      </button>
+      {open ? (
+        <Modal title={t("raport.importTitle", { month: monthText })} sub={t("raport.importHint")} onClose={() => setOpen(false)}>
+          <div className="flex flex-col gap-3">
+            <button type="button" className={btnCls("ghost", "sm") + " self-start"} onClick={template}>
+              {t("survey.template")}
+            </button>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              disabled={busy}
+              className="text-sm"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                setMsg("");
+                setErr("");
+                start(async () => {
+                  const res = await importPositiveAction(month, await f.text());
+                  if (res.ok) {
+                    setMsg(t("raport.imported", { n: res.imported, skip: res.skipped }));
+                    router.refresh();
+                  } else setErr(t(res.error));
+                });
+              }}
+            />
+            {msg ? <span className="text-[13px] font-semibold text-ok">{msg}</span> : null}
+            {err ? <ErrorNote>{err}</ErrorNote> : null}
+          </div>
+        </Modal>
+      ) : null}
+    </>
   );
 }

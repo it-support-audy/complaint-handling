@@ -18,7 +18,7 @@ import {
   handlingScore,
   type Severity, awayReason } from "@/lib/domain";
 import { can, type Action } from "@/lib/rbac";
-import { docToText, sanitizeDoc } from "@/lib/rich";
+import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
 import { autoJoinUserIds, createComplaintRecord } from "@/server/complaint-service";
 import { branchesForUser } from "@/server/queries";
@@ -110,10 +110,20 @@ export async function mergeIntoCaseAction(input: z.input<typeof mergeSchema>): P
   const allowed = await branchesForUser(user, true);
   if (!c || !allowed.some((b) => b.id === c.branchId)) return fail("common.forbidden");
 
-  const text = docToText(sanitizeDoc(v.chronology)).trim();
+  const mergedDoc = sanitizeDoc(v.chronology);
+  const text = docToText(mergedDoc).trim();
   await db.transaction(async (tx) => {
     await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `merged:${v.source}` });
-    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, body: text ? `${v.summary}\n\n${text}` : v.summary });
+    const [post] = await tx
+      .insert(complaintPosts)
+      .values({
+        complaintId: c.id,
+        authorId: user.id,
+        body: text ? `${v.summary}\n\n${text}` : v.summary,
+        doc: mergedDoc && text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: v.summary, marks: [{ type: "bold" }] }] }, ...(mergedDoc.content ?? [])] } : null,
+      })
+      .returning({ id: complaintPosts.id });
+    await linkAttachments(tx, user.id, docImageIds(mergedDoc), { complaintId: c.id, postId: post.id }, 30);
     await tx
       .insert(complaintMembers)
       .values({ complaintId: c.id, userId: user.id, addedById: user.id })
@@ -213,6 +223,8 @@ export async function createComplaintAction(input: z.input<typeof newComplaintSc
     createdById: user.id,
   });
   await linkAttachments(db, user.id, v.attachmentIds, { complaintId: id });
+  // Images pasted into the chronology belong to the case too (not listed as separate files).
+  await linkAttachments(db, user.id, docImageIds(doc), { complaintId: id }, 30);
   if (v.callback) await db.update(complaints).set({ callbackDueAt: callbackDeadline() }).where(eq(complaints.id, id));
   touch(code);
   return { ok: true, code, canOpen: can(user.role.permissions, "case", "V") };
@@ -223,6 +235,8 @@ export async function createComplaintAction(input: z.input<typeof newComplaintSc
 const postSchema = z.object({
   code: z.string(),
   body: z.string().trim().max(5000),
+  /** Formatted body from the editor; when given, the plain text is taken from it. */
+  doc: z.unknown().optional(),
   replyToId: uuid.nullable().optional(),
   tag: z.enum(["chronology", "solution"]).nullable().optional(),
   /** Progress update sent along with the post: forward only, up to "investigating". */
@@ -245,7 +259,10 @@ export async function addPostAction(input: z.input<typeof postSchema>): Promise<
   if (!user) return fail("common.forbidden");
   if (!parsed.success) return fail("common.failed");
   const v = parsed.data;
-  if (!v.body && !v.progress && !v.attachmentIds.length) return fail("common.failed");
+  const doc = v.doc ? sanitizeDoc(v.doc) : null;
+  const imageIds = docImageIds(doc);
+  if (doc) v.body = docToText(doc).trim().slice(0, 5000);
+  if (!v.body && !imageIds.length && !v.progress && !v.attachmentIds.length) return fail("common.failed");
   const c = await visibleCase(user, v.code);
   if (!c || c.status !== "open") return fail("common.forbidden");
 
@@ -272,12 +289,14 @@ export async function addPostAction(input: z.input<typeof postSchema>): Promise<
       await tx.insert(stageLog).values({ complaintId: c.id, stage, byUserId: user.id, contactedById: contact.id, createdAt: now });
       await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `progress:${stage}|${contact.team}|${contact.name}`, createdAt: now });
     }
-    if (v.body || v.attachmentIds.length) {
+    if (v.body || imageIds.length || v.attachmentIds.length) {
       const [post] = await tx
         .insert(complaintPosts)
-        .values({ complaintId: c.id, authorId: user.id, body: v.body, replyToId: v.replyToId ?? null, tag: v.tag ?? null, createdAt: new Date(now.getTime() + 1) })
+        .values({ complaintId: c.id, authorId: user.id, body: v.body, doc: doc && (imageIds.length || hasFormatting(doc)) ? doc : null, replyToId: v.replyToId ?? null, tag: v.tag ?? null, createdAt: new Date(now.getTime() + 1) })
         .returning({ id: complaintPosts.id });
       await linkAttachments(tx, user.id, v.attachmentIds, { complaintId: c.id, postId: post.id });
+      await linkAttachments(tx, user.id, imageIds, { complaintId: c.id, postId: post.id }, 30);
+      if (v.tag === "solution") await advanceForSolution(tx, c, user.id, now);
     }
     await tx.update(complaints).set({ updatedAt: now }).where(eq(complaints.id, c.id));
     const mentioned = members.filter((m) => m.id !== user.id && v.body.includes(`@${m.name}`));
@@ -289,19 +308,22 @@ export async function addPostAction(input: z.input<typeof postSchema>): Promise<
   return { ok: true };
 }
 
-/** "+1" on a post; pressing again takes it back. */
-export async function toggleBoostAction(postId: string): Promise<Result> {
+/** Reactions the conversation offers. */
+const REACTIONS = ["👍", "❤️", "🙏", "👏", "😊", "😮", "✅", "⚠️"];
+
+/** A reaction on a post; pressing the same emoji again takes it back. */
+export async function toggleBoostAction(postId: string, emoji = "👍"): Promise<Result> {
   const user = await userWith("case", "V");
-  if (!user || !uuid.safeParse(postId).success) return fail("common.forbidden");
+  if (!user || !uuid.safeParse(postId).success || !REACTIONS.includes(emoji)) return fail("common.forbidden");
   const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
   if (!post || post.kind !== "post") return fail("common.failed");
   const [c] = await db.select().from(complaints).where(withVisibility(user, "case", eq(complaints.id, post.complaintId)));
   if (!c) return fail("common.forbidden");
   const removed = await db
     .delete(postBoosts)
-    .where(and(eq(postBoosts.postId, postId), eq(postBoosts.userId, user.id)))
+    .where(and(eq(postBoosts.postId, postId), eq(postBoosts.userId, user.id), eq(postBoosts.emoji, emoji)))
     .returning({ postId: postBoosts.postId });
-  if (!removed.length) await db.insert(postBoosts).values({ postId, userId: user.id }).onConflictDoNothing();
+  if (!removed.length) await db.insert(postBoosts).values({ postId, userId: user.id, emoji }).onConflictDoNothing();
   touch(c.code);
   return { ok: true };
 }
@@ -313,9 +335,38 @@ export async function setPostTagAction(postId: string, tag: "chronology" | "solu
   if (!post || post.kind !== "post") return fail("common.failed");
   const [c] = await db.select().from(complaints).where(withVisibility(user, "case", eq(complaints.id, post.complaintId)));
   if (!c || c.status !== "open") return fail("common.forbidden");
-  await db.update(complaintPosts).set({ tag }).where(eq(complaintPosts.id, postId));
+  await db.transaction(async (tx) => {
+    await tx.update(complaintPosts).set({ tag }).where(eq(complaintPosts.id, postId));
+    if (tag === "solution") await advanceForSolution(tx, c, user.id, new Date());
+  });
   touch(c.code);
   return { ok: true };
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** True when the document uses anything plain text cannot show (formatting, lists, tables…). */
+function hasFormatting(doc: { type: string; marks?: unknown[]; attrs?: object; content?: unknown[] }): boolean {
+  if (!["doc", "paragraph", "text", "hardBreak"].includes(doc.type)) return true;
+  if (doc.marks?.length || (doc.type === "paragraph" && doc.attrs && Object.keys(doc.attrs).length)) return true;
+  return (doc.content ?? []).some((c) => hasFormatting(c as typeof doc));
+}
+
+/**
+ * A post marked as the solution means the solution is being given to the patient, so the
+ * progress moves to that stage ("Pemberian solusi") if it is not there yet.
+ */
+async function advanceForSolution(tx: Tx, c: { id: string; stage: number }, userId: string, now: Date) {
+  const stage = STAGE_CLOSED - 1;
+  if (c.stage >= stage) return;
+  // The person who contacted the patient last stays the contact for this step.
+  const [last] = await tx.select({ contactedById: stageLog.contactedById }).from(stageLog).where(eq(stageLog.complaintId, c.id)).orderBy(desc(stageLog.createdAt)).limit(1);
+  const contactId = last?.contactedById ?? userId;
+  const [contact] = await tx.select({ name: users.name, team: users.team }).from(users).where(eq(users.id, contactId));
+  await tx.update(complaints).set({ stage }).where(eq(complaints.id, c.id));
+  await tx.insert(stageLog).values({ complaintId: c.id, stage, byUserId: userId, contactedById: contactId, createdAt: now });
+  await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: userId, kind: "system", body: `progress:${stage}|${contact?.team ?? ""}|${contact?.name ?? ""}`, createdAt: now });
+  c.stage = stage;
 }
 
 /* ---------------- members, call out, handover ---------------- */
@@ -349,10 +400,15 @@ export async function callOutAction(code: string, userIds: string[], note: strin
         .values({ complaintId: c.id, userId: target.id, addedById: user.id, pending: true, calledOut: true, note: text })
         .onConflictDoNothing()
         .returning({ userId: complaintMembers.userId });
-      if (!added.length) continue;
       names.push(target.name);
-      await tx.insert(notifications).values({ userId: target.id, complaintId: c.id, kind: "callout", actorId: user.id, note: text });
-      await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `called:${target.name}` });
+      if (added.length) {
+        await tx.insert(notifications).values({ userId: target.id, complaintId: c.id, kind: "callout", actorId: user.id, note: text });
+        await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `called:${target.name}` });
+      } else {
+        // Already in the case: a ping is a reminder with a message, nothing else changes.
+        await tx.insert(notifications).values({ userId: target.id, complaintId: c.id, kind: "ping", actorId: user.id, note: text });
+        await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `pinged:${target.name}` });
+      }
     }
   });
   touch(c.code);

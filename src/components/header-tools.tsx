@@ -25,7 +25,13 @@ export async function HeaderTools({ logButton = false }: { logButton?: boolean }
   const items: BellItem[] = rows.map((n) => ({
     id: n.id,
     text: n.kind === "sla" ? t(`enums.notifSla.${n.note}`) : t(`enums.notif.${n.kind}`, { name: n.actor?.name ?? t("case.system") }),
-    meta: [n.complaint?.code, n.complaint?.summary ?? (n.kind === "report" ? n.note : null), fmtDate(n.createdAt, locale, true)].filter(Boolean).join(" · "),
+    meta: [
+      n.complaint?.code,
+      (n.kind === "ping" || n.kind === "callout") && n.note ? `“${n.note}”` : (n.complaint?.summary ?? (n.kind === "report" ? n.note : null)),
+      fmtDate(n.createdAt, locale, true),
+    ]
+      .filter(Boolean)
+      .join(" · "),
     href: n.complaint?.code ? `/complaints/${n.complaint.code}` : n.kind === "report" ? "/raport" : "#",
     unread: !n.readAt,
   }));

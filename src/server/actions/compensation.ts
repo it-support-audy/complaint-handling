@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, approverFor, can } from "@/lib/rbac";
@@ -22,6 +22,7 @@ const requestSchema = z.discriminatedUnion("type", [
     refundAmount: money,
     depositAmount: money,
     reason: z.string().trim().min(5).max(2000),
+    approverId: z.string().uuid(),
   }),
   z.object({
     type: z.literal("voucher"),
@@ -29,8 +30,29 @@ const requestSchema = z.discriminatedUnion("type", [
     voucherValue: money,
     validUntil: dateStr,
     reason: z.string().trim().min(5).max(2000),
+    approverId: z.string().uuid(),
   }),
 ]);
+
+const APPROVER_ROLES = Object.values(COMP_APPROVER_ROLE) as string[];
+
+/** Everyone who may approve a compensation (Area Manager, Head of Patrel, Management), for the picker. */
+export async function compensationApproversAction(code: string): Promise<{ id: string; name: string; roleName: string; level: string; suggested: boolean }[]> {
+  const user = await getCurrentUser();
+  if (!user || !can(user.role.permissions, "case", "E")) return [];
+  const [c] = await db.select({ branchId: complaints.branchId }).from(complaints).where(withVisibility(user, "case", eq(complaints.code, String(code ?? "").slice(0, 20))));
+  if (!c) return [];
+  const rows = await db
+    .select({ id: users.id, name: users.name, roleName: roles.name, roleKey: roles.key })
+    .from(users)
+    .innerJoin(roles, eq(roles.id, users.roleId))
+    .where(and(eq(users.active, true), inArray(roles.key, APPROVER_ROLES)));
+  const own = new Set((await approversFor("area", c.branchId)).map((a) => a.id));
+  const levelOf = (key: string) => (Object.entries(COMP_APPROVER_ROLE).find(([, v]) => v === key)?.[0] ?? "area");
+  return rows
+    .map((r) => ({ id: r.id, name: r.name, roleName: r.roleName, level: levelOf(r.roleKey), suggested: own.has(r.id) }))
+    .sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.name.localeCompare(b.name));
+}
 export type CompensationInput = z.input<typeof requestSchema>;
 
 function touch(code: string | null) {
@@ -85,9 +107,15 @@ export async function requestCompensationAction(code: string, input: Compensatio
 
   const total = v.type === "refund" ? v.refundAmount + v.depositAmount : v.voucherValue;
   if (v.type === "refund" && total <= 0) return fail("comp.errAmount");
-  const level = approverFor(total);
-  const approvers = await approversFor(level, c.branchId);
-  if (!approvers.length) return fail("comp.errNoApprover");
+  // The requester picks the approver by hand; it must be someone holding an approver role.
+  const [approver] = await db
+    .select({ id: users.id, roleKey: roles.key })
+    .from(users)
+    .innerJoin(roles, eq(roles.id, users.roleId))
+    .where(and(eq(users.id, v.approverId), eq(users.active, true), inArray(roles.key, APPROVER_ROLES)));
+  if (!approver) return fail("comp.errNoApprover");
+  const level = (Object.entries(COMP_APPROVER_ROLE).find(([, key]) => key === approver.roleKey)?.[0] ?? approverFor(total)) as keyof typeof COMP_APPROVER_ROLE;
+  const approvers = [approver];
 
   await db.transaction(async (tx) => {
     await tx.insert(compensations).values({
@@ -102,6 +130,7 @@ export async function requestCompensationAction(code: string, input: Compensatio
       reason: v.reason,
       total,
       approver: level,
+      approverUserId: approver.id,
       requestedById: user.id,
     });
     await addMembers(tx, c.id, approvers.map((a) => a.id), user.id);
@@ -118,7 +147,7 @@ export async function decideCompensationAction(id: string, approve: boolean, not
   if (!user || !z.string().uuid().safeParse(id).success) return fail("common.forbidden");
   const [comp] = await db.select().from(compensations).where(eq(compensations.id, id));
   if (!comp || comp.status !== "pending") return fail("comp.errState");
-  if (user.role.key !== COMP_APPROVER_ROLE[comp.approver]) return fail("comp.errNotApprover");
+  if (comp.approverUserId ? comp.approverUserId !== user.id : user.role.key !== COMP_APPROVER_ROLE[comp.approver]) return fail("comp.errNotApprover");
   const c = await caseOf(user, comp.complaintId);
   if (!c) return fail("common.forbidden");
   const text = note.trim().slice(0, 1000);
