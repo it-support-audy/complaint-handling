@@ -13,6 +13,7 @@ type UserRow = {
   name: string;
   email: string;
   phone: string;
+  gchatUserId: string;
   roleId: string;
   roleName: string;
   team: Team;
@@ -61,8 +62,8 @@ export function UsersClient({
     setError("");
     setDraft(
       u
-        ? { id: u.id, name: u.name, email: u.email, phone: u.phone, roleId: u.roleId, team: u.team, areaId: u.areaId, branchIds: u.branchIds, active: u.active, leaveUntil: u.leaveUntil, password: "" }
-        : { name: "", email: "", phone: "", roleId: roles[0]?.id ?? "", team: "branch", areaId: "", branchIds: [], active: true, leaveUntil: "", password: "" },
+        ? { id: u.id, name: u.name, email: u.email, phone: u.phone, gchatUserId: u.gchatUserId, roleId: u.roleId, team: u.team, areaId: u.areaId, branchIds: u.branchIds, active: u.active, leaveUntil: u.leaveUntil, password: "" }
+        : { name: "", email: "", phone: "", gchatUserId: "", roleId: roles[0]?.id ?? "", team: "branch", areaId: "", branchIds: [], active: true, leaveUntil: "", password: "" },
     );
   };
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d));
@@ -185,6 +186,9 @@ export function UsersClient({
               </Field>
               <Field label={t("common.phone")}>
                 <input className={inputCls} value={draft.phone} onChange={(e) => set("phone", e.target.value)} />
+              </Field>
+              <Field label={t("users.fGchat")} hint={t("users.fGchatHint")}>
+                <input className={inputCls} inputMode="numeric" value={draft.gchatUserId} placeholder="123456789012345678901" onChange={(e) => set("gchatUserId", e.target.value.replace(/\D/g, ""))} />
               </Field>
               <Field label={t("common.role")} required>
                 <select className={inputCls} value={draft.roleId} onChange={(e) => set("roleId", e.target.value)}>

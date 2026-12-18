@@ -34,6 +34,7 @@ export default async function UsersPage() {
           name: u.name,
           email: u.email,
           phone: u.phone ?? "",
+          gchatUserId: u.gchatUserId ?? "",
           roleId: u.roleId,
           roleName: u.role.name,
           team: u.team,

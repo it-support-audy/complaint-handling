@@ -47,6 +47,7 @@ Untuk mengulang dari nol: hentikan server, hapus folder `.pglite`, lalu jalankan
 | `ANTHROPIC_MODEL` | Opsional | Model untuk ringkasan (default `claude-opus-5-5`). |
 | `LOGIN_IP_HEADER` | Opsional | Isi `cf-connecting-ip` bila domain lewat proxy Cloudflare. Kosong = memakai `x-forwarded-for` dari Vercel. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Opsional | Email ke anggota kasus (kasus baru / ditambahkan ke kasus). Untuk Amazon SES: host `email-smtp.<region>.amazonaws.com`, port 587, kredensial dari *SES → SMTP settings* (bukan IAM access key), pengirim dari identitas yang sudah diverifikasi. Kosongkan `SMTP_HOST` = tanpa email. |
+| `GOOGLE_CHAT_WEBHOOK_URL` | Opsional | Ping juga dikirim ke satu Space Google Chat lewat incoming webhook (Space › Apps & integrations › Webhooks). Isi `APP_URL` agar pesannya bertautan. Kosong = ping hanya di Pings aplikasi. |
 | `APP_URL` | Ya bila email aktif | Alamat publik aplikasi (mis. `https://complaints.example.com`) untuk tautan di email. |
 
 Jangan isi `SEED_PASSWORD`, `SEED_ADMIN_EMAIL`, `ALLOW_DEMO_SEED`, atau `PGLITE_DIR` di Vercel: semuanya hanya untuk lokal.
@@ -144,6 +145,7 @@ drizzle/              berkas migrasi SQL
 - Peringatan tidak di kantor: pengguna dengan tanggal cuti (diisi di Pengguna) dan tim Patrel di hari Sabtu/Minggu (WIB) ditandai saat menugaskan dan di detail kasus.
 - Catat komplain: opsi "Telepon balik hari ini sebelum 17:00" (pengingat di kasus sampai ada respons). Tanggal perawatan tidak boleh lewat hari ini.
 - Email (opsional, aktif bila `SMTP_HOST` dan `SMTP_FROM` diisi): orang yang ditambahkan ke kasus baru atau dipanggil ke kasus mendapat email berisi kode kasus, cabang, dan tautan ke kasus (`APP_URL`). Email dikirim setelah respons, satu per orang secara berurutan; kegagalan SMTP hanya dicatat di log (per alamat) dan tidak menggagalkan pembuatan kasus.
+- **Ping seseorang**: dari popover Pings (avatar pilihan cepat + tombol Ping) atau dari Detail kasus. Ping boleh tanpa kasus (pesan wajib) atau tentang kasus (yang belum di kasus diajak bergabung). Semua ping masuk ke Pings penerima; halaman `/pings` berisi semua notifikasi dan ping terkirim (sudah/belum dilihat). Bila `GOOGLE_CHAT_WEBHOOK_URL` diisi, ping juga diposting ke Space Google Chat (ping per kasus dalam satu thread). Webhook hanya bisa @mention dengan **ID numerik Google Chat** (bukan email), jadi isi *Google Chat user ID* di menu Pengguna; tanpa ID nama ditulis tebal tanpa mention. Teks `<…>` dari pengguna dinetralkan agar tidak bisa mem-mention semua orang.
 - Kompensasi: Refund/deposit (no. invoice diisi manual) atau Voucher (diskon perawatan / kontrol gratis / scaling gratis). Approver menurut total: ≤ Rp 1 jt Area Manager cabang, ≤ Rp 5 jt Head of Patrel, di atasnya Management (CEO). Setelah disetujui diteruskan ke Finance (refund) atau Marketing (voucher), yang menandai selesai. Semua yang terlibat otomatis masuk ke kasus dan mendapat notifikasi.
 
 ## Menu data (Fase 2)

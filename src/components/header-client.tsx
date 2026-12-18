@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { useI18n } from "@/i18n/client";
 import type { Locale } from "@/i18n/shared";
 import { markNotificationsReadAction, setLocaleAction } from "@/server/actions/app";
+import { PingSomeone } from "./ping-dialog";
 import { cn } from "./ui";
 
 export function LangToggle({ locale }: { locale: Locale }) {
@@ -51,7 +52,8 @@ export function NotificationsBell({ items }: { items: BellItem[] }) {
       </button>
       {open ? (
         <div className="absolute right-0 top-[52px] z-30 flex max-h-[70vh] w-[400px] max-w-[90vw] flex-col overflow-y-auto rounded-2xl bg-white p-2 shadow-[0_10px_30px_rgba(16,60,70,0.18)] max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:w-auto">
-          <div className="flex items-center justify-between px-2.5 pt-2 pb-1">
+          <PingSomeone onNavigate={() => setOpen(false)} />
+          <div className="flex items-center justify-between px-2.5 pt-3 pb-1">
             <span className="text-[13px] font-extrabold">{t("common.newForYou")}</span>
             {unread ? (
               <button type="button" className="cursor-pointer text-xs font-semibold text-brand" onClick={() => start(() => markNotificationsReadAction())}>

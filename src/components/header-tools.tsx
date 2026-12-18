@@ -17,12 +17,11 @@ export async function loadNotifications(userId: string, limit = 12) {
   });
 }
 
-/** Right side of every page header: log-a-complaint shortcut, notifications, language. */
-export async function HeaderTools({ logButton = false }: { logButton?: boolean }) {
-  const user = await requireUser();
-  const { t, locale } = await getI18n();
-  const rows = await loadNotifications(user.id);
-  const items: BellItem[] = rows.map((n) => ({
+type NotifRow = Awaited<ReturnType<typeof loadNotifications>>[number];
+
+/** Text, details and link of each notification, shared by the Pings popover and the Pings page. */
+export function toBellItems(rows: NotifRow[], t: Awaited<ReturnType<typeof getI18n>>["t"], locale: Awaited<ReturnType<typeof getI18n>>["locale"]): BellItem[] {
+  return rows.map((n) => ({
     id: n.id,
     text: n.kind === "sla" ? t(`enums.notifSla.${n.note}`) : t(`enums.notif.${n.kind}`, { name: n.actor?.name ?? t("case.system") }),
     meta: [
@@ -32,9 +31,16 @@ export async function HeaderTools({ logButton = false }: { logButton?: boolean }
     ]
       .filter(Boolean)
       .join(" · "),
-    href: n.complaint?.code ? `/complaints/${n.complaint.code}` : n.kind === "report" ? "/raport" : "#",
+    href: n.complaint?.code ? `/complaints/${n.complaint.code}` : n.kind === "report" ? "/raport" : n.kind === "ping" ? "/pings" : "#",
     unread: !n.readAt,
   }));
+}
+
+/** Right side of every page header: log-a-complaint shortcut, notifications, language. */
+export async function HeaderTools({ logButton = false }: { logButton?: boolean }) {
+  const user = await requireUser();
+  const { t, locale } = await getI18n();
+  const items = toBellItems(await loadNotifications(user.id), t, locale);
   return (
     <>
       <NotificationsBell items={items} />
