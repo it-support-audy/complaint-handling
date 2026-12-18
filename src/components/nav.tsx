@@ -85,6 +85,13 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M4 19V5M9 7h6" />
     </>
   ),
+  integ: (
+    <>
+      <path d="M9 7V3M15 7V3" />
+      <path d="M6 7h12v4a6 6 0 0 1-12 0z" />
+      <path d="M12 17v4" />
+    </>
+  ),
   tax: (
     <>
       <path d="M3 6h18M7 12h14M11 18h10" />

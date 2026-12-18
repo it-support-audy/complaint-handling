@@ -1,18 +1,20 @@
 import { inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { chatWebhook } from "./integrations";
 
 const { users } = schema;
 
 /**
- * Pings to Google Chat through an incoming webhook of one Chat space. Optional: without
- * GOOGLE_CHAT_WEBHOOK_URL nothing is sent and nothing fails (the ping still lands in Pings).
+ * Pings to Google Chat through an incoming webhook of one Chat space. Optional: the webhook is
+ * pasted in Master data › Google integrations (or GOOGLE_CHAT_WEBHOOK_URL); without one nothing
+ * is sent and nothing fails (the ping still lands in Pings).
  *
  * A webhook can only @mention someone by their numeric Google Chat user ID (`<users/123…>`), not
  * by e-mail, so the ID is kept per user (Users › Google Chat ID). Without it the name is shown in
  * bold and nobody gets a mention notification. The person must be a member of the space.
  */
-export function gchatEnabled() {
-  return /^https:\/\/chat\.googleapis\.com\//.test(process.env.GOOGLE_CHAT_WEBHOOK_URL ?? "");
+export async function gchatEnabled() {
+  return Boolean(await chatWebhook());
 }
 
 /**
@@ -35,8 +37,10 @@ export type ChatPing = {
 
 /** Posts one message for a ping. Best effort: errors are logged, never thrown. */
 export async function sendChatPing(p: ChatPing) {
-  if (!gchatEnabled() || !p.targetIds.length) return;
+  if (!p.targetIds.length) return;
   try {
+    const webhook = await chatWebhook();
+    if (!webhook) return;
     const people = await db
       .select({ name: users.name, gchatUserId: users.gchatUserId })
       .from(users)
@@ -53,7 +57,7 @@ export async function sendChatPing(p: ChatPing) {
       ...(c ? [`${c.code} · ${oneLine(c.summary).slice(0, 160)}`] : []),
       ...(base ? [c ? `${base}/complaints/${c.code}` : `${base}/pings`] : []),
     ];
-    const url = new URL(process.env.GOOGLE_CHAT_WEBHOOK_URL!);
+    const url = new URL(webhook);
     // Pings about one case are grouped in one thread of the space.
     if (c) url.searchParams.set("messageReplyOption", "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD");
     const res = await fetch(url, {

@@ -33,6 +33,8 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
   const perms = user.role.permissions;
   const main = MAIN.filter((m) => can(perms, m.mod, m.action));
   const master = MASTER.filter((m) => can(perms, m.mod, "V"));
+  // Company-wide credentials: only people who may edit roles (IT Admin) manage integrations.
+  const integ = can(perms, "roles", "E");
   const data = DATA.filter((m) => can(perms, m.mod, "V"));
   const brand = (
     <>
@@ -48,7 +50,7 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
       {data.map((m) => (
         <NavLink key={m.mod} href={m.href} icon={m.mod} label={t(`nav.${m.mod}`)} />
       ))}
-      {master.length ? (
+      {master.length || integ ? (
         <span className="flex-none px-3 pt-[18px] pb-1.5 text-[11px] font-extrabold tracking-[0.06em] whitespace-nowrap text-muted uppercase max-sm:text-xs">
           {t("nav.master")}
         </span>
@@ -56,6 +58,7 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
       {master.map((m) => (
         <NavLink key={m.mod} href={m.href} icon={m.mod} label={t(`nav.${m.mod}`)} />
       ))}
+      {integ ? <NavLink href="/master/integrations" icon="integ" label={t("nav.integ")} /> : null}
     </>
   );
   const footer = (

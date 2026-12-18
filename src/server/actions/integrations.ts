@@ -1,0 +1,166 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { can } from "@/lib/rbac";
+import { audit } from "@/server/guard";
+import {
+  getIntegrations,
+  isChatWebhook,
+  saveIntegrations,
+  testChat,
+  testGbp,
+  testPlaces,
+  type GbpSummary,
+  type PlaceHit,
+  type TestState,
+} from "@/server/integrations";
+import { hint, open, seal } from "@/server/secret-box";
+import { getCurrentUser, type CurrentUser } from "@/server/session";
+
+/** Integrations hold company-wide credentials: only people who may edit roles (IT Admin) manage them. */
+async function admin(): Promise<CurrentUser | null> {
+  const user = await getCurrentUser();
+  return user && can(user.role.permissions, "roles", "E") ? user : null;
+}
+
+type Res<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+const forbidden = { ok: false as const, error: "common.forbidden" };
+const done = () => revalidatePath("/master/integrations");
+
+const secretStr = (max: number) => z.string().trim().max(max);
+
+/* ---------------- Places API ---------------- */
+
+/** Tests the pasted key (or the saved one when the field is empty) with a text search. */
+export async function testPlacesAction(key: string, query: string): Promise<Res<{ test: TestState; places: PlaceHit[] }>> {
+  const user = await admin();
+  if (!user) return forbidden;
+  const v = z.object({ key: secretStr(200), query: z.string().trim().min(2).max(120) }).safeParse({ key, query });
+  if (!v.success) return { ok: false, error: "integ.errQuery" };
+  const s = await getIntegrations();
+  const apiKey = v.data.key || open(s.places?.key);
+  if (!apiKey) return { ok: false, error: "integ.errEmpty" };
+  const r = await testPlaces(apiKey, v.data.query);
+  const { places = [], ...test } = r;
+  if (!v.data.key && s.places) {
+    await saveIntegrations({ ...s, places: { ...s.places, test } });
+    done();
+  }
+  return { ok: true, test, places };
+}
+
+export async function savePlacesAction(key: string): Promise<Res<{ test: TestState }>> {
+  const user = await admin();
+  if (!user) return forbidden;
+  const v = secretStr(200).min(20).safeParse(key);
+  if (!v.success) return { ok: false, error: "integ.errEmpty" };
+  const { places: _hits, ...test } = await testPlaces(v.data, "Audy Dental");
+  void _hits;
+  const s = await getIntegrations();
+  await saveIntegrations({ ...s, places: { key: seal(v.data), hint: hint(v.data), test } });
+  await audit(user, "integration.save", "places", null, { ok: test.ok });
+  done();
+  return { ok: true, test };
+}
+
+/* ---------------- Business Profile API ---------------- */
+
+const gbpSchema = z.object({
+  clientId: z.string().trim().max(200).regex(/^$|\.apps\.googleusercontent\.com$/),
+  clientSecret: secretStr(200),
+  refreshToken: secretStr(512),
+});
+
+/**
+ * Saves the OAuth client and, when pasted, a refresh token (e.g. from the OAuth Playground).
+ * Empty secret fields keep what is stored. With a token the connection is tested at once.
+ */
+export async function saveGbpAction(input: z.input<typeof gbpSchema>): Promise<Res<{ test?: TestState; summary?: GbpSummary }>> {
+  const user = await admin();
+  if (!user) return forbidden;
+  const v = gbpSchema.safeParse(input);
+  if (!v.success) return { ok: false, error: "integ.errClientId" };
+  const s = await getIntegrations();
+  const clientId = v.data.clientId || s.gbp?.clientId || "";
+  const secret = v.data.clientSecret || open(s.gbp?.clientSecret) || "";
+  if (!clientId || !secret) return { ok: false, error: "integ.errEmpty" };
+  // A different OAuth client invalidates the old token: it was issued to the old client.
+  const sameClient = s.gbp?.clientId === clientId;
+  const token = v.data.refreshToken || (sameClient ? open(s.gbp?.refreshToken) : null) || "";
+  let test: TestState | undefined;
+  let summary: GbpSummary | undefined;
+  if (token) ({ summary, ...test } = await testGbp(clientId, secret, token));
+  await saveIntegrations({
+    ...s,
+    gbp: {
+      clientId,
+      clientSecret: seal(secret),
+      secretHint: hint(secret),
+      ...(token ? { refreshToken: seal(token) } : {}),
+      ...(v.data.refreshToken ? { connectedAt: new Date().toISOString() } : sameClient && s.gbp?.connectedAt ? { connectedAt: s.gbp.connectedAt, email: s.gbp.email } : {}),
+      ...(test ? { test } : {}),
+    },
+  });
+  await audit(user, "integration.save", "gbp", null, { ok: test?.ok ?? null, token: Boolean(v.data.refreshToken) });
+  done();
+  return { ok: true, test, summary };
+}
+
+export async function testGbpAction(): Promise<Res<{ test: TestState; summary?: GbpSummary }>> {
+  const user = await admin();
+  if (!user) return forbidden;
+  const s = await getIntegrations();
+  const secret = open(s.gbp?.clientSecret);
+  const token = open(s.gbp?.refreshToken);
+  if (!s.gbp?.clientId || !secret || !token) return { ok: false, error: "integ.errNotConnected" };
+  const { summary, ...test } = await testGbp(s.gbp.clientId, secret, token);
+  await saveIntegrations({ ...s, gbp: { ...s.gbp, test } });
+  done();
+  return { ok: true, test, summary };
+}
+
+/** Forgets the Google account (keeps the OAuth client so it can be connected again). */
+export async function disconnectGbpAction(): Promise<Res> {
+  const user = await admin();
+  if (!user) return forbidden;
+  const s = await getIntegrations();
+  if (s.gbp) {
+    const { clientId, clientSecret, secretHint } = s.gbp;
+    await saveIntegrations({ ...s, gbp: { clientId, clientSecret, secretHint } });
+    await audit(user, "integration.disconnect", "gbp", null);
+  }
+  done();
+  return { ok: true };
+}
+
+/* ---------------- Google Chat ---------------- */
+
+/** Sends a test message to the pasted webhook (or the saved one) and saves it when it works. */
+export async function saveChatAction(webhook: string): Promise<Res<{ test: TestState }>> {
+  const user = await admin();
+  if (!user) return forbidden;
+  const v = secretStr(1000).safeParse(webhook);
+  if (!v.success) return { ok: false, error: "integ.errWebhook" };
+  const s = await getIntegrations();
+  const url = v.data || open(s.chat?.webhook) || "";
+  if (!url) return { ok: false, error: "integ.errEmpty" };
+  if (!isChatWebhook(url)) return { ok: false, error: "integ.errWebhook" };
+  const test = await testChat(url);
+  if (v.data && !test.ok) return { ok: true, test }; // a webhook that does not work is not saved
+  await saveIntegrations({ ...s, chat: { webhook: seal(url), hint: hint(url), test } });
+  if (v.data) await audit(user, "integration.save", "chat", null, { ok: test.ok });
+  done();
+  return { ok: true, test };
+}
+
+export async function removeIntegrationAction(which: "places" | "gbp" | "chat"): Promise<Res> {
+  const user = await admin();
+  if (!user || !["places", "gbp", "chat"].includes(which)) return forbidden;
+  const s = await getIntegrations();
+  delete s[which];
+  await saveIntegrations(s);
+  await audit(user, "integration.remove", which, null);
+  done();
+  return { ok: true };
+}

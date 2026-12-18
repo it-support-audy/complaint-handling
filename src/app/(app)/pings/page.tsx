@@ -126,7 +126,7 @@ export default async function PingsPage({ searchParams }: { searchParams: Promis
         <Link href="/pings?tab=sent" className={tabCls(tab === "sent")} aria-current={tab === "sent" ? "page" : undefined}>
           {t("ping.sent")}
         </Link>
-        <span className="text-[13px] text-muted">{gchatEnabled() ? t("ping.gchatOn") : t("ping.gchatOff")}</span>
+        <span className="text-[13px] text-muted">{(await gchatEnabled()) ? t("ping.gchatOn") : t("ping.gchatOff")}</span>
       </div>
       <Card className="flex flex-col gap-1">
         {body}

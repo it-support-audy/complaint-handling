@@ -1,0 +1,401 @@
+"use client";
+
+import { useState, useTransition, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { Button, Card, ErrorNote, Field, Pill, btnCls, cn, inputCls } from "@/components/ui";
+import { useI18n } from "@/i18n/client";
+import { fmtDate } from "@/i18n/shared";
+import { copyText } from "@/lib/clipboard";
+import {
+  disconnectGbpAction,
+  removeIntegrationAction,
+  saveChatAction,
+  saveGbpAction,
+  savePlacesAction,
+  testGbpAction,
+  testPlacesAction,
+} from "@/server/actions/integrations";
+import type { GbpSummary, PlaceHit, TestState } from "@/server/integrations";
+
+export type IntegView = {
+  places: { hint: string; test: TestState | null } | null;
+  gbp: { clientId: string; secretHint: string; connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null } | null;
+  chat: { hint: string; test: TestState | null } | null;
+  chatFromEnv: boolean;
+  redirectUri: string;
+  oauthPossible: boolean;
+  notice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | null;
+};
+
+const PLAYGROUND = "https://developers.google.com/oauthplayground";
+
+function Status({ configured, test }: { configured: boolean; test: TestState | null }) {
+  const { t, locale } = useI18n();
+  if (!configured) return <Pill>{t("integ.stNone")}</Pill>;
+  if (!test) return <Pill tone="warn">{t("integ.stUntested")}</Pill>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Pill tone={test.ok ? "ok" : "special"}>{test.ok ? t("integ.stOk") : t("integ.stFail")}</Pill>
+      <span className="text-xs text-muted">{t("integ.testedAt", { date: fmtDate(test.at, locale, true) })}</span>
+    </span>
+  );
+}
+
+/** Result of the last test: success line, or what went wrong and Google's own words. */
+function TestNote({ test }: { test: TestState | null }) {
+  const { t } = useI18n();
+  if (!test || test.ok) return null;
+  return (
+    <div className="flex flex-col gap-1 rounded-xl bg-special-soft px-3 py-2 text-[13px] text-special" role="alert">
+      <span className="font-semibold">{t(`integ.code.${test.code}`)}</span>
+      {test.detail ? <span className="font-mono text-xs break-words opacity-80">{test.detail}</span> : null}
+    </div>
+  );
+}
+
+function Steps({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-[13px] text-soft">
+      <summary className="cursor-pointer font-bold text-ink">{title}</summary>
+      <ol className="mt-2 mb-0 flex list-decimal flex-col gap-1.5 pl-5">{children}</ol>
+    </details>
+  );
+}
+
+function CopyField({ value }: { value: string }) {
+  const { t } = useI18n();
+  const [done, setDone] = useState(false);
+  return (
+    <span className="mt-1 flex items-center gap-2">
+      <code className="min-w-0 flex-1 truncate rounded-lg bg-white px-2 py-1 text-xs">{value}</code>
+      <button
+        type="button"
+        className={btnCls("outline", "sm")}
+        onClick={async () => {
+          setDone(await copyText(value));
+          setTimeout(() => setDone(false), 1500);
+        }}
+      >
+        {done ? t("integ.copied") : t("integ.copy")}
+      </button>
+    </span>
+  );
+}
+
+function Section({ title, sub, status, children }: { title: string; sub: string; status: ReactNode; children: ReactNode }) {
+  return (
+    <Card className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="m-0 text-lg font-extrabold">{title}</h2>
+          <span className="max-w-[720px] text-[13px] text-muted">{sub}</span>
+        </div>
+        {status}
+      </div>
+      {children}
+    </Card>
+  );
+}
+
+export function IntegrationsClient({ view }: { view: IntegView }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col gap-4">
+      {view.notice ? (
+        view.notice === "connected" ? (
+          <p className="m-0 rounded-xl bg-ok-soft px-3 py-2 text-[13px] font-semibold text-ok">{t("integ.notice.connected")}</p>
+        ) : (
+          <ErrorNote>{t(`integ.notice.${view.notice}`)}</ErrorNote>
+        )
+      ) : null}
+      <p className="m-0 text-[13px] text-muted">{t("integ.secretNote")}</p>
+      <ChatSection view={view} />
+      <PlacesSection view={view} />
+      <GbpSection view={view} />
+    </div>
+  );
+}
+
+/* ---------------- Google Chat ---------------- */
+
+function ChatSection({ view }: { view: IntegView }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [url, setUrl] = useState("");
+  const [test, setTest] = useState<TestState | null>(view.chat?.test ?? null);
+  const [err, setErr] = useState("");
+  const [pending, start] = useTransition();
+  const run = (value: string) =>
+    start(async () => {
+      setErr("");
+      const r = await saveChatAction(value);
+      if (!r.ok) return setErr(t(r.error));
+      setTest(r.test);
+      if (r.test.ok) setUrl("");
+      router.refresh();
+    });
+  return (
+    <Section title={t("integ.chatTitle")} sub={t("integ.chatSub")} status={<Status configured={Boolean(view.chat)} test={view.chat ? test : null} />}>
+      <Steps title={t("integ.howTo")}>
+        <li>{t("integ.chatS1")}</li>
+        <li>{t("integ.chatS2")}</li>
+        <li>{t("integ.chatS3")}</li>
+      </Steps>
+      {view.chatFromEnv ? <p className="m-0 text-[13px] text-muted">{t("integ.chatEnv")}</p> : null}
+      <Field label={t("integ.webhook")} hint={view.chat ? t("integ.saved", { hint: view.chat.hint }) : undefined}>
+        <input
+          className={inputCls}
+          type="password"
+          autoComplete="off"
+          value={url}
+          placeholder="https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…"
+          onChange={(e) => setUrl(e.target.value)}
+        />
+      </Field>
+      <TestNote test={test} />
+      {test?.ok && !pending ? <span className="text-[13px] font-bold text-ok">{t("integ.chatOk")}</span> : null}
+      <ErrorNote>{err}</ErrorNote>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={pending || !url.trim()} onClick={() => run(url)}>
+          {t("integ.testSave")}
+        </Button>
+        {view.chat ? (
+          <>
+            <Button variant="outline" disabled={pending} onClick={() => run("")}>
+              {t("integ.sendTest")}
+            </Button>
+            <RemoveButton which="chat" />
+          </>
+        ) : null}
+      </div>
+    </Section>
+  );
+}
+
+/* ---------------- Places API ---------------- */
+
+function PlacesSection({ view }: { view: IntegView }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [key, setKey] = useState("");
+  const [query, setQuery] = useState("Audy Dental");
+  const [test, setTest] = useState<TestState | null>(view.places?.test ?? null);
+  const [hits, setHits] = useState<PlaceHit[] | null>(null);
+  const [err, setErr] = useState("");
+  const [pending, start] = useTransition();
+  return (
+    <Section title={t("integ.placesTitle")} sub={t("integ.placesSub")} status={<Status configured={Boolean(view.places)} test={view.places ? test : null} />}>
+      <Steps title={t("integ.howTo")}>
+        <li>{t("integ.placesS1")}</li>
+        <li>{t("integ.placesS2")}</li>
+        <li>{t("integ.placesS3")}</li>
+        <li>{t("integ.placesS4")}</li>
+      </Steps>
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_260px]">
+        <Field label={t("integ.apiKey")} hint={view.places ? t("integ.saved", { hint: view.places.hint }) : undefined}>
+          <input className={inputCls} type="password" autoComplete="off" value={key} placeholder="AIza…" onChange={(e) => setKey(e.target.value)} />
+        </Field>
+        <Field label={t("integ.query")}>
+          <input className={inputCls} value={query} onChange={(e) => setQuery(e.target.value)} />
+        </Field>
+      </div>
+      <TestNote test={test} />
+      <ErrorNote>{err}</ErrorNote>
+      {hits ? (
+        hits.length ? (
+          <div className="flex flex-col gap-1 rounded-xl border border-line p-2">
+            <span className="px-1 text-[13px] font-bold text-ok">{t("integ.placesFound", { n: hits.length })}</span>
+            {hits.map((h) => (
+              <div key={h.id} className="flex flex-col rounded-lg px-1 py-1 text-[13px]">
+                <span className="font-semibold">{h.name}</span>
+                <span className="text-muted">{h.address}</span>
+                <span className="font-mono text-xs text-soft">Place ID: {h.id}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[13px] text-muted">{t("integ.placesNone")}</span>
+        )
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          disabled={pending || (!key.trim() && !view.places)}
+          onClick={() =>
+            start(async () => {
+              setErr("");
+              const r = await testPlacesAction(key, query);
+              if (!r.ok) return setErr(t(r.error));
+              setTest(r.test);
+              setHits(r.test.ok ? r.places : null);
+              router.refresh();
+            })
+          }
+        >
+          {t("integ.test")}
+        </Button>
+        <Button
+          disabled={pending || !key.trim()}
+          onClick={() =>
+            start(async () => {
+              setErr("");
+              const r = await savePlacesAction(key);
+              if (!r.ok) return setErr(t(r.error));
+              setTest(r.test);
+              setKey("");
+              router.refresh();
+            })
+          }
+        >
+          {t("integ.save")}
+        </Button>
+        {view.places ? <RemoveButton which="places" /> : null}
+      </div>
+      <p className="m-0 text-xs text-muted">{t("integ.placesCost")}</p>
+    </Section>
+  );
+}
+
+/* ---------------- Business Profile API ---------------- */
+
+function GbpSection({ view }: { view: IntegView }) {
+  const { t, locale } = useI18n();
+  const router = useRouter();
+  const g = view.gbp;
+  const [clientId, setClientId] = useState(g?.clientId ?? "");
+  const [secret, setSecret] = useState("");
+  const [token, setToken] = useState("");
+  const [test, setTest] = useState<TestState | null>(g?.test ?? null);
+  const [summary, setSummary] = useState<GbpSummary | null>(null);
+  const [err, setErr] = useState("");
+  const [pending, start] = useTransition();
+  const after = (r: { test?: TestState; summary?: GbpSummary }) => {
+    if (r.test) setTest(r.test);
+    setSummary(r.summary ?? null);
+    setSecret("");
+    setToken("");
+    router.refresh();
+  };
+  return (
+    <Section title={t("integ.gbpTitle")} sub={t("integ.gbpSub")} status={<Status configured={Boolean(g?.connected)} test={g?.connected ? test : null} />}>
+      <Steps title={t("integ.howTo")}>
+        <li>
+          {t("integ.gbpS1")}{" "}
+          <a className="font-semibold text-brand-dark underline" href="https://developers.google.com/my-business/content/prereqs" target="_blank" rel="noreferrer">
+            {t("integ.gbpS1Link")}
+          </a>
+        </li>
+        <li>{t("integ.gbpS2")}</li>
+        <li>{t("integ.gbpS3")}</li>
+        <li>
+          {t("integ.gbpS4")}
+          <CopyField value={view.redirectUri} />
+          <CopyField value={PLAYGROUND} />
+        </li>
+        <li>{t("integ.gbpS5")}</li>
+        <li>{view.oauthPossible ? t("integ.gbpS6Oauth") : t("integ.gbpS6Paste")}</li>
+      </Steps>
+      {g?.connected ? (
+        <p className="m-0 text-[13px] text-soft">
+          {g.email ? t("integ.gbpAs", { email: g.email }) : t("integ.gbpAsToken")}
+          {g.connectedAt ? ` · ${fmtDate(g.connectedAt, locale, true)}` : ""}
+        </p>
+      ) : null}
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label={t("integ.clientId")}>
+          <input className={inputCls} autoComplete="off" value={clientId} placeholder="1234…apps.googleusercontent.com" onChange={(e) => setClientId(e.target.value.trim())} />
+        </Field>
+        <Field label={t("integ.clientSecret")} hint={g ? t("integ.saved", { hint: g.secretHint }) : undefined}>
+          <input className={inputCls} type="password" autoComplete="off" value={secret} placeholder="GOCSPX-…" onChange={(e) => setSecret(e.target.value)} />
+        </Field>
+      </div>
+      <Field label={t("integ.refreshToken")} hint={t("integ.refreshHint")}>
+        <input className={inputCls} type="password" autoComplete="off" value={token} placeholder="1//0…" onChange={(e) => setToken(e.target.value)} />
+      </Field>
+      <TestNote test={g?.connected || token ? test : null} />
+      {summary ? (
+        <div className="rounded-xl bg-ok-soft px-3 py-2 text-[13px] text-ok">
+          <span className="font-semibold">{t("integ.gbpSummary", { accounts: summary.accounts, locations: summary.locations })}</span>
+          {summary.sample.length ? <span className="block text-xs">{summary.sample.join(" · ")}</span> : null}
+        </div>
+      ) : null}
+      <ErrorNote>{err}</ErrorNote>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          disabled={pending || !clientId || (!secret && !g) || (Boolean(g) && clientId === g?.clientId && !secret && !token)}
+          onClick={() =>
+            start(async () => {
+              setErr("");
+              const r = await saveGbpAction({ clientId, clientSecret: secret, refreshToken: token });
+              if (!r.ok) return setErr(t(r.error));
+              after(r);
+            })
+          }
+        >
+          {token ? t("integ.saveConnect") : t("integ.save")}
+        </Button>
+        {g && view.oauthPossible ? (
+          <a href="/api/integrations/google/start" className={cn(btnCls("primary"), "!bg-navy")}>
+            {g.connected ? t("integ.gbpReconnect") : t("integ.gbpConnect")}
+          </a>
+        ) : null}
+        {g?.connected ? (
+          <>
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() =>
+                start(async () => {
+                  setErr("");
+                  const r = await testGbpAction();
+                  if (!r.ok) return setErr(t(r.error));
+                  after(r);
+                })
+              }
+            >
+              {t("integ.test")}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={pending}
+              onClick={() =>
+                window.confirm(t("integ.disconnectConfirm")) &&
+                start(async () => {
+                  await disconnectGbpAction();
+                  setSummary(null);
+                  router.refresh();
+                })
+              }
+            >
+              {t("integ.disconnect")}
+            </Button>
+          </>
+        ) : null}
+        {g ? <RemoveButton which="gbp" /> : null}
+      </div>
+      {!view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.noHttps")}</p> : null}
+    </Section>
+  );
+}
+
+function RemoveButton({ which }: { which: "places" | "gbp" | "chat" }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  return (
+    <Button
+      variant="ghost"
+      className="!text-special"
+      disabled={pending}
+      onClick={() =>
+        window.confirm(t("integ.removeConfirm")) &&
+        start(async () => {
+          await removeIntegrationAction(which);
+          router.refresh();
+        })
+      }
+    >
+      {t("integ.remove")}
+    </Button>
+  );
+}

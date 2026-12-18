@@ -1,0 +1,45 @@
+import { timingSafeEqual } from "node:crypto";
+import { can } from "@/lib/rbac";
+import { audit } from "@/server/guard";
+import { appBase, gbpExchangeCode, gbpRedirectUri, getIntegrations, saveIntegrations, testGbp } from "@/server/integrations";
+import { open, seal } from "@/server/secret-box";
+import { getCurrentUser } from "@/server/session";
+
+const STATE_COOKIE = "gbp_oauth_state";
+
+function cookie(request: Request, name: string) {
+  const m = (request.headers.get("cookie") ?? "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m?.[1] ?? "";
+}
+const same = (a: string, b: string) => a.length > 0 && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/** Google sends the admin back here with a code, which becomes the stored refresh token. */
+export async function GET(request: Request) {
+  const base = appBase(request.headers);
+  const clear = `${STATE_COOKIE}=; Path=/api/integrations/google; HttpOnly; SameSite=Lax; Max-Age=0`;
+  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?gbp=${q}`, "Set-Cookie": clear } });
+
+  const user = await getCurrentUser();
+  if (!user || !can(user.role.permissions, "roles", "E")) return new Response("Forbidden", { status: 403 });
+  const params = new URL(request.url).searchParams;
+  if (!same(params.get("state") ?? "", cookie(request, STATE_COOKIE))) return back("state");
+  if (params.get("error")) return back("denied");
+  const code = params.get("code");
+  const s = await getIntegrations();
+  const secret = open(s.gbp?.clientSecret);
+  if (!code || !s.gbp?.clientId || !secret) return back("noclient");
+
+  const r = await gbpExchangeCode(s.gbp.clientId, secret, code, gbpRedirectUri(base));
+  if ("code" in r) {
+    await saveIntegrations({ ...s, gbp: { ...s.gbp, test: r } });
+    return back("failed");
+  }
+  const { summary, ...test } = await testGbp(s.gbp.clientId, secret, r.refreshToken);
+  void summary;
+  await saveIntegrations({
+    ...s,
+    gbp: { ...s.gbp, refreshToken: seal(r.refreshToken), email: r.email, connectedAt: new Date().toISOString(), test },
+  });
+  await audit(user, "integration.connect", "gbp", null, { email: r.email ?? null, ok: test.ok });
+  return back(test.ok ? "connected" : "failed");
+}
