@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "gchat_user_id" text;

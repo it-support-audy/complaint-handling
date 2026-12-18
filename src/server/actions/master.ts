@@ -44,12 +44,13 @@ const userSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().toLowerCase().email().max(200),
   phone: z.string().trim().max(40).optional().default(""),
+  gchatUserId: z.union([z.literal(""), z.string().trim().regex(/^\d{5,30}$/)]).optional().default(""),
   roleId: uuid,
   team: z.enum(TEAMS),
   areaId: optUuid,
   branchIds: z.array(uuid).max(200),
   active: z.boolean(),
-  leaveUntil: z.union([z.literal(""), z.string().regex(/^d{4}-d{2}-d{2}$/)]).optional().default(""),
+  leaveUntil: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional().default(""),
   password: z.string().max(200).optional().default(""),
 });
 
@@ -66,7 +67,7 @@ export async function saveUserAction(input: z.input<typeof userSchema>): Promise
       .where(v.id ? and(eq(users.email, v.email), ne(users.id, v.id)) : eq(users.email, v.email));
     if (clash.length) return fail("users.errEmail");
 
-    const base = { name: v.name, email: v.email, phone: v.phone || null, roleId: v.roleId, team: v.team, areaId: v.areaId, active: v.active, leaveUntil: v.leaveUntil || null };
+    const base = { name: v.name, email: v.email, phone: v.phone || null, gchatUserId: v.gchatUserId || null, roleId: v.roleId, team: v.team, areaId: v.areaId, active: v.active, leaveUntil: v.leaveUntil || null };
     await db.transaction(async (tx) => {
       let id = v.id;
       if (id) {

@@ -4,6 +4,7 @@ import { onLeaveIds } from "@/server/away";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { mailCaseMembers } from "@/server/mailer";
+import { sendChatPing } from "@/server/gchat";
 import { validTaxonomyChain } from "@/server/taxonomy-chain";
 import { and, desc, eq, ilike, inArray, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
@@ -470,6 +471,10 @@ export async function callOutAction(code: string, userIds: string[], note: strin
     }
   });
   if (newly.length) after(() => mailCaseMembers(c.id, newly, user.name, "added"));
+  const pinged = targets.map((x) => x.id).filter((id) => !newly.includes(id));
+  const complaint = { code: c.code ?? "", summary: c.summary };
+  if (newly.length) after(() => sendChatPing({ actorName: user.name, targetIds: newly, note: text, complaint, invite: true }));
+  if (pinged.length) after(() => sendChatPing({ actorName: user.name, targetIds: pinged, note: text, complaint }));
   touch(c.code);
   return { ok: true, names };
 }

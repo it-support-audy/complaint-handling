@@ -86,6 +86,8 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   phone: text("phone"),
+  /** Numeric Google Chat user ID, used to @mention the person when a ping goes to Google Chat. */
+  gchatUserId: text("gchat_user_id"),
   roleId: uuid("role_id")
     .notNull()
     .references(() => roles.id),
