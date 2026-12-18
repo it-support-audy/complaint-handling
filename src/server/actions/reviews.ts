@@ -48,38 +48,6 @@ async function raise(me: CurrentUser, r: typeof googleReviews.$inferSelect) {
   return code;
 }
 
-const reviewInput = z.object({
-  branchId: uuid,
-  author: z.string().trim().min(1).max(120),
-  rating: z.number().int().min(1).max(5),
-  text: z.string().trim().max(4000),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  autoRaise: z.boolean(),
-});
-
-export async function addReviewAction(input: z.input<typeof reviewInput>): Promise<ActionResult> {
-  return guarded(async () => {
-    const me = await actionUser("reviews", "C");
-    const v = reviewInput.parse(input);
-    if (!(await branchesForUser(me)).some((b) => b.id === v.branchId)) return fail("common.forbidden");
-    const [r] = await db
-      .insert(googleReviews)
-      .values({
-        branchId: v.branchId,
-        author: v.author,
-        rating: v.rating,
-        text: v.text,
-        reviewedAt: new Date(`${v.date}T12:00:00+07:00`),
-        appreciation: v.rating === 5 && v.text.length > 0,
-      })
-      .returning();
-    if (v.autoRaise && v.rating <= 3 && v.text) await raise(me, r);
-    await audit(me, "create", "review", r.id);
-    touch();
-    return { ok: true };
-  });
-}
-
 export async function importReviewsAction(fileName: string, text: string, autoRaise: boolean): Promise<ActionResult<{ imported: number; skipped: number; raised: number; unknown: string[] }>> {
   return guarded(async () => {
     const me = await actionUser("reviews", "C");

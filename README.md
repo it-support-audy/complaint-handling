@@ -27,21 +27,54 @@ Login memakai `SEED_ADMIN_EMAIL` dan `SEED_PASSWORD` dari `.env.local`. Pengguna
 
 Untuk mengulang dari nol: hentikan server, hapus folder `.pglite`, lalu jalankan lagi migrate dan seed.
 
-> **Docker + PGlite:** container berjalan sebagai user `node` (uid 1000) dan memakai bind mount `./.pglite`.
-> Jalankan migrasi/seed dalam keadaan container berhenti, lalu pastikan pemiliknya tetap uid 1000:
-> `docker compose stop && npm run db:migrate && chown -R 1000:1000 .pglite && docker compose up -d`.
-> Kalau `.pglite` berisi file milik root (mis. `pg_logical/replorigin_checkpoint`), PGlite gagal start
-> dan semua query gagal (`Permission denied` / `Aborted()`).
-
 ## Deploy ke Vercel + Neon
 
-1. Push repo ini ke GitHub, lalu impor sebagai project di Vercel.
-2. Di project Vercel: Storage → Create Database → Neon (region Singapore). Vercel mengisi `DATABASE_URL` secara otomatis.
-3. Tambahkan environment variable `AUTH_SECRET` (hasil `npx auth secret`).
-4. Deploy. Script `vercel-build` menjalankan migrasi database lalu build.
-5. Opsional: `ANTHROPIC_API_KEY` (ringkasan AI), `CRON_SECRET` (pengingat SLA, isi string acak panjang), dan `LOGIN_IP_HEADER=cf-connecting-ip` bila di belakang Cloudflare. Lihat `.env.example`.
-6. Isi data awal sekali saja dari komputer lokal: salin `DATABASE_URL` Neon ke `.env.local`, isi `SEED_ADMIN_EMAIL` dan `SEED_PASSWORD`, lalu `npm run db:seed`. Setelah itu hapus lagi `DATABASE_URL` dari `.env.local` agar lokal kembali memakai PGlite.
-7. Cloudflare: arahkan domain ke Vercel dengan proxy aktif dan SSL mode Full (strict).
+### 1. Persiapan (sekali saja)
+
+1. Pastikan `main` di GitHub sudah berisi versi yang mau dirilis. Vercel men-deploy production dari branch `main`.
+2. Di Vercel: **Add New → Project → Import** repo `complaint-handling`. Framework terdeteksi otomatis (Next.js); build command biarkan default (Vercel memakai script `vercel-build`).
+3. Di project Vercel: **Storage → Create Database → Neon**, pilih region **Singapore (aws-ap-southeast-1)**, lalu hubungkan ke environment Production (dan Preview bila perlu). Vercel mengisi `DATABASE_URL` secara otomatis.
+4. Region fungsi sudah dikunci ke Singapura (`"regions": ["sin1"]` di `vercel.json`) supaya dekat dengan database. Jangan diubah kecuali database juga dipindah.
+
+### 2. Environment variable (Settings → Environment Variables, scope Production)
+
+| Nama | Wajib | Isi |
+| --- | --- | --- |
+| `DATABASE_URL` | Ya | Diisi otomatis oleh integrasi Neon (connection string *pooled*). |
+| `AUTH_SECRET` | Ya | String acak dari `npx auth secret`. Bedakan antara Preview dan Production. Mengganti nilai ini membuat semua user harus login ulang. |
+| `CRON_SECRET` | Disarankan | String acak panjang (mis. `openssl rand -hex 32`). Tanpa ini pengingat SLA harian tidak jalan. |
+| `ANTHROPIC_API_KEY` | Opsional | Untuk ringkasan kasus AI. Kosong = fitur disembunyikan. |
+| `ANTHROPIC_MODEL` | Opsional | Model untuk ringkasan (default `claude-opus-5-5`). |
+| `LOGIN_IP_HEADER` | Opsional | Isi `cf-connecting-ip` bila domain lewat proxy Cloudflare. Kosong = memakai `x-forwarded-for` dari Vercel. |
+
+Jangan isi `SEED_PASSWORD`, `SEED_ADMIN_EMAIL`, `ALLOW_DEMO_SEED`, atau `PGLITE_DIR` di Vercel: semuanya hanya untuk lokal.
+
+### 3. Deploy pertama
+
+1. Klik **Deploy** (atau push ke `main`). Script `vercel-build` menjalankan `npm run db:migrate` lalu `next build`, jadi tabel dan index dibuat otomatis di Neon.
+2. Isi data awal **sekali saja** dari komputer lokal:
+   - Salin `DATABASE_URL` Production dari Vercel ke `.env.local`, lalu isi `SEED_ADMIN_EMAIL` (email admin sungguhan) dan `SEED_PASSWORD` (kata sandi kuat, sementara).
+   - Jalankan `npm run db:seed` (**tanpa** `--demo`; seed demo sengaja ditolak bila `DATABASE_URL` terisi karena semua user demo berbagi satu kata sandi).
+   - Hapus lagi `DATABASE_URL` dan `SEED_PASSWORD` dari `.env.local` agar lokal kembali memakai PGlite.
+3. Login sebagai admin, **ganti kata sandi** lewat menu profil, lalu buat user, cabang, dan taksonomi lewat menu Master data.
+
+### 4. Cek setelah deploy
+
+- Buka `/login` dan login sebagai admin; buka Dashboard, Kasus saya, Riwayat, Insight, dan coba satu **Export (.xlsx)**.
+- Catat satu komplain uji, unggah satu lampiran (JPG/PNG/PDF ≤ 4 MB), lalu tutup atau hapus kasus uji itu.
+- Cek header keamanan: `curl -sI https://<domain>/login` harus memuat `content-security-policy`, `strict-transport-security`, dan `x-frame-options: DENY`.
+- **Settings → Cron Jobs**: job `/api/cron/sla` (setiap hari 01.00 UTC = 08.00 WIB) terdaftar. Tombol *Run* bisa dipakai untuk uji; tanpa `CRON_SECRET` job menjawab 401.
+- **Logs** di Vercel: tidak ada error 500 berulang.
+
+### 5. Domain (Cloudflare)
+
+Tambahkan domain di **Settings → Domains**, lalu di Cloudflare arahkan DNS ke Vercel. Bila proxy (awan oranye) aktif, pakai SSL mode **Full (strict)** dan isi `LOGIN_IP_HEADER=cf-connecting-ip`, agar batas percobaan login dihitung per IP pengunjung, bukan per IP Cloudflare.
+
+### 6. Update dan rollback
+
+- Setiap push ke `main` = deploy production baru; migrasi baru di `drizzle/` ikut dijalankan otomatis. Branch lain mendapat Preview deployment (pakai database Preview/branch Neon, bukan Production).
+- Rollback kode: **Deployments → pilih deploy sebelumnya → Promote to Production**. Catatan: migrasi database tidak ikut di-rollback, jadi buat migrasi yang aman untuk kode lama (menambah kolom/index, bukan menghapus).
+- Backup: Neon menyimpan riwayat (point-in-time restore) sesuai paket; untuk salinan manual gunakan `pg_dump` dengan connection string *unpooled* (`DATABASE_URL_UNPOOLED`).
 
 ## Hak akses
 

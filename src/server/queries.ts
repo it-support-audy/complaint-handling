@@ -70,7 +70,11 @@ export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
         .where(inArray(complaintMembers.complaintId, ids))
     : [];
   const byComplaint = new Map<string, typeof members>();
-  for (const m of members) byComplaint.set(m.complaintId, [...(byComplaint.get(m.complaintId) ?? []), m]);
+  for (const m of members) {
+    const list = byComplaint.get(m.complaintId);
+    if (list) list.push(m);
+    else byComplaint.set(m.complaintId, [m]);
+  }
   return rows.map((r) => {
     const all = byComplaint.get(r.id) ?? [];
     return {

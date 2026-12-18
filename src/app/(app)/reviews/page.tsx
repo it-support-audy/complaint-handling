@@ -113,7 +113,10 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const exportQs = slicerQuery(sl, pickedBranches);
   const canEdit = can(perms, "reviews", "E");
   const canExport = can(perms, "reviews", "X");
-  const items: ReviewItem[] = list.map((r) => ({
+  // The list grows 50 cards at a time, so a month with hundreds of reviews stays light.
+  const PAGE = 50;
+  const page = Math.min(100, Math.max(1, Math.floor(Number(sp.page) || 1)));
+  const items: ReviewItem[] = list.slice(0, page * PAGE).map((r) => ({
     id: r.id,
     author: r.author,
     rating: r.rating,
@@ -227,6 +230,11 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
           ) : (
             <p className="m-0 text-sm text-muted">{t("reviews.empty")}</p>
           )}
+          {items.length < list.length ? (
+            <Link href={q({ page: page + 1 })} scroll={false} className={btnCls("outline", "sm") + " self-center"}>
+              {t("common.loadMore", { n: Math.min(PAGE, list.length - items.length) })} · {items.length}/{list.length}
+            </Link>
+          ) : null}
         </Card>
 
         <Card className="flex flex-col gap-3 self-start">

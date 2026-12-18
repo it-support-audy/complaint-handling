@@ -31,12 +31,15 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await auth();
   const id = session?.user?.id;
   if (!id) return null;
-  const row = await db.query.users.findFirst({
-    where: eq(users.id, id),
-    with: { role: true, branches: true },
-  });
+  // Both reads in parallel: on Neon every query is a network round trip.
+  const [row, policy] = await Promise.all([
+    db.query.users.findFirst({
+      where: eq(users.id, id),
+      with: { role: true, branches: true },
+    }),
+    getOpenOnlyAssigned(),
+  ]);
   if (!row || !row.active) return null;
-  const policy = await getOpenOnlyAssigned();
   return {
     id: row.id,
     name: row.name,

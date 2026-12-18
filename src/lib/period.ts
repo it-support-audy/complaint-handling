@@ -1,3 +1,5 @@
+import { dtf } from "./intl";
+
 /** Month and date-range helpers. All boundaries are in Jakarta time (UTC+7). */
 
 export const MONTH_RE = /^\d{4}-\d{2}$/;
@@ -5,7 +7,7 @@ export const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** YYYY-MM of a date in Jakarta. */
 export function monthKey(d = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit" }).format(d).slice(0, 7);
+  return dtf("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit" }).format(d).slice(0, 7);
 }
 
 export function shiftMonth(key: string, n: number) {
@@ -29,7 +31,7 @@ export function recentMonths(n: number, from = monthKey()) {
 
 export function monthLabel(key: string, locale: string, short = false) {
   const [y, m] = key.split("-").map(Number);
-  return new Intl.DateTimeFormat(locale === "id" ? "id-ID" : "en-GB", { month: short ? "short" : "long", year: short ? undefined : "numeric", timeZone: "UTC" }).format(
+  return dtf(locale === "id" ? "id-ID" : "en-GB", { month: short ? "short" : "long", year: short ? undefined : "numeric", timeZone: "UTC" }).format(
     new Date(Date.UTC(y, m - 1, 1)),
   );
 }

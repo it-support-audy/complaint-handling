@@ -55,18 +55,19 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
       .orderBy(desc(complaintMembers.createdAt)),
     canCallOut ? activeUsers() : Promise.resolve([]),
   ]);
-  const compTodo = await compensationTodo(user);
-  // Handovers stay in "Needs your action" until they are read.
-  const handovers = await db.query.notifications.findMany({
-    where: and(eq(notifications.userId, user.id), eq(notifications.kind, "handover"), isNull(notifications.readAt)),
-    with: { actor: { columns: { name: true } }, complaint: { columns: { code: true, summary: true } } },
-    orderBy: desc(notifications.createdAt),
-    limit: 10,
-  });
-
-  // First Reply Time over the cases of the last 30 days: only the user's own figures here
-  // (the per-role / per-person table lives on Patrel's Performance).
-  const frt = await frtStats(recent.map((r) => r.id));
+  const [compTodo, handovers, frt] = await Promise.all([
+    compensationTodo(user),
+    // Handovers stay in "Needs your action" until they are read.
+    db.query.notifications.findMany({
+      where: and(eq(notifications.userId, user.id), eq(notifications.kind, "handover"), isNull(notifications.readAt)),
+      with: { actor: { columns: { name: true } }, complaint: { columns: { code: true, summary: true } } },
+      orderBy: desc(notifications.createdAt),
+      limit: 10,
+    }),
+    // First Reply Time over the cases of the last 30 days: only the user's own figures here
+    // (the per-role / per-person table lives on Patrel's Performance).
+    frtStats(recent.map((r) => r.id)),
+  ]);
   const mySamples = frt.samples.filter((s) => s.userId === user.id);
   const myFrt = avg(mySamples.map((s) => s.ms));
   const myFlow = (flow: FrtFlow) => avg(mySamples.filter((s) => s.flow === flow).map((s) => s.ms));
@@ -84,8 +85,18 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
     return left >= 0 && left <= 86_400_000;
   }).length;
 
+  // Long lists render the first rows only (a Patrel account can see hundreds of open cases).
+  const ROW_LIMIT = 100;
+  const tabAll = tabRows[tab];
+  const shown = sp.all === "1" ? tabAll : tabAll.slice(0, ROW_LIMIT);
+  const branchTotal = new Map<string, number>();
+  for (const r of tabAll) branchTotal.set(r.branchName, (branchTotal.get(r.branchName) ?? 0) + 1);
   const byBranch = new Map<string, ComplaintRow[]>();
-  for (const r of tabRows[tab]) byBranch.set(r.branchName, [...(byBranch.get(r.branchName) ?? []), r]);
+  for (const r of shown) {
+    const list = byBranch.get(r.branchName);
+    if (list) list.push(r);
+    else byBranch.set(r.branchName, [r]);
+  }
 
   const caseRow = (r: ComplaintRow) => {
     const sla = slaInfo(r, t, now);
@@ -253,11 +264,16 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
         {[...byBranch].map(([branch, rows]) => (
           <div key={branch} className="flex flex-col gap-1">
             <span className="px-2 text-[11px] max-sm:text-xs font-extrabold tracking-wide text-muted uppercase">
-              {branch} · {rows.length}
+              {branch} · {branchTotal.get(branch) ?? rows.length}
             </span>
             <div className="flex flex-col divide-y divide-[#EEF4F5]">{rows.map(caseRow)}</div>
           </div>
         ))}
+        {shown.length < tabAll.length ? (
+          <Link href={tabLink(tab, { all: "1" })} className={btnCls("outline", "sm") + " self-center"}>
+            {t("common.showAll", { n: tabAll.length })}
+          </Link>
+        ) : null}
       </Card>
 
       <Card className="flex flex-col gap-3">

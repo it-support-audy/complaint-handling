@@ -1,4 +1,5 @@
 import type { Dict } from "./dict/id";
+import { dtf } from "@/lib/intl";
 
 export const LOCALES = ["id", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -32,7 +33,7 @@ const TZ = "Asia/Jakarta";
 export function fmtDate(d: Date | string | null | undefined, locale: Locale, withTime = false) {
   if (!d) return "—";
   const date = typeof d === "string" ? new Date(d.length === 10 ? d + "T00:00:00+07:00" : d) : d;
-  return new Intl.DateTimeFormat(locale === "id" ? "id-ID" : "en-GB", {
+  return dtf(locale === "id" ? "id-ID" : "en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",

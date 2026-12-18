@@ -34,6 +34,11 @@ const {
 } = schema;
 
 const demo = process.argv.includes("--demo");
+// Demo users all share SEED_PASSWORD: never create them in a real (Neon) database by accident.
+if (demo && process.env.DATABASE_URL && process.env.ALLOW_DEMO_SEED !== "1") {
+  console.error("Refusing --demo on DATABASE_URL (demo users share one password). Set ALLOW_DEMO_SEED=1 for a staging database.");
+  process.exit(1);
+}
 
 const AREAS = ["Jakarta", "Bodetabek", "Jawa Barat", "Jawa Tengah & Timur"];
 const BRANCHES: [string, string, string, string][] = [

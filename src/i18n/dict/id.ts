@@ -1,6 +1,8 @@
 const id = {
   common: {
     saving: "Menyimpan…",
+    showAll: "Tampilkan semua ({n})",
+    loadMore: "Tampilkan {n} lagi",
     duplicate: "Data yang sama sudah ada.",
     exportAll: "Export semua (.xlsx)",
     brand: "Complaint Hub",

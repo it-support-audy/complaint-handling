@@ -3,6 +3,8 @@ import type { Dict } from "./id";
 const en: Dict = {
   common: {
     saving: "Saving…",
+    showAll: "Show all ({n})",
+    loadMore: "Show {n} more",
     duplicate: "The same data already exists.",
     exportAll: "Export all (.xlsx)",
     brand: "Complaint Hub",

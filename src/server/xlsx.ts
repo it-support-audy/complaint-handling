@@ -2,6 +2,11 @@ import writeExcelFile, { type Row } from "write-excel-file/node";
 
 type CellValue = string | number | Date | null | undefined;
 
+/** Excel rejects \ / ? * [ ] : in sheet names and anything over 31 characters. */
+export function sheetName(name: string) {
+  return name.replace(/[\\/?*[\]:]/g, "-").trim().slice(0, 31) || "Sheet1";
+}
+
 /** One-sheet .xlsx download. Text is always written as text (never as a formula). */
 export async function xlsxResponse(fileName: string, sheet: string, header: string[], rows: CellValue[][]) {
   const data: Row[] = [
@@ -19,7 +24,7 @@ export async function xlsxResponse(fileName: string, sheet: string, header: stri
     ),
   ];
   const buffer = await writeExcelFile(data, {
-    sheet: sheet.slice(0, 31),
+    sheet: sheetName(sheet),
     columns: header.map((h) => ({ width: Math.min(40, Math.max(12, h.length + 4)) })),
     stickyRowsCount: 1,
   }).toBuffer();

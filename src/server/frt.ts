@@ -36,7 +36,17 @@ export async function frtStats(complaintIds: string[]) {
   ]);
 
   const byCase = new Map<string, typeof posts>();
-  for (const p of posts) byCase.set(p.complaintId, [...(byCase.get(p.complaintId) ?? []), p]);
+  for (const p of posts) {
+    const list = byCase.get(p.complaintId);
+    if (list) list.push(p);
+    else byCase.set(p.complaintId, [p]);
+  }
+  const membersByCase = new Map<string, typeof members>();
+  for (const m of members) {
+    const list = membersByCase.get(m.complaintId);
+    if (list) list.push(m);
+    else membersByCase.set(m.complaintId, [m]);
+  }
   const samples: FrtSample[] = [];
   const skipped = new Map<string, { name: string; role: string; flows: Map<FrtFlow, number> }>();
 
@@ -49,8 +59,8 @@ export async function frtStats(complaintIds: string[]) {
       const reply = start && list.find((p) => p.at > start.at && sideOf(p.team) === to);
       if (!start || !reply) continue;
       samples.push({ flow, ms: reply.at.getTime() - start.at.getTime(), userId: reply.userId, name: reply.name, role: reply.role });
-      for (const m of members) {
-        if (m.complaintId !== complaintId || m.userId === reply.userId || sideOf(m.team) !== to || m.role !== reply.role) continue;
+      for (const m of membersByCase.get(complaintId) ?? []) {
+        if (m.userId === reply.userId || sideOf(m.team) !== to || m.role !== reply.role) continue;
         const s = skipped.get(m.userId) ?? { name: m.name, role: m.role, flows: new Map() };
         s.flows.set(flow, (s.flows.get(flow) ?? 0) + 1);
         skipped.set(m.userId, s);

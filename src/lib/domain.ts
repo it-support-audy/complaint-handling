@@ -1,3 +1,5 @@
+import { dtf, nf } from "./intl";
+
 export const SOURCES = ["pr", "gr", "ots", "email", "sosmed", "survey"] as const;
 export const CATEGORIES = ["clinical", "ops"] as const;
 export const SEVERITIES = ["mild", "hard", "special"] as const;
@@ -120,11 +122,11 @@ export const VOUCHER_TYPES = ["discount", "control", "scaling"] as const;
 export type VoucherType = (typeof VOUCHER_TYPES)[number];
 
 /** Today's date in Jakarta, YYYY-MM-DD. */
-export const jakartaDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(d);
+export const jakartaDay = (d = new Date()) => dtf("en-CA", { timeZone: "Asia/Jakarta" }).format(d);
 
 /** Day of the week in Jakarta, 0 = Monday … 6 = Sunday. */
 export function jakartaWeekday(d = new Date()) {
-  const wd = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", weekday: "short" }).format(d);
+  const wd = dtf("en-US", { timeZone: "Asia/Jakarta", weekday: "short" }).format(d);
   return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(wd);
 }
 
@@ -146,4 +148,4 @@ export function awayReason(u: AwayInput, now = new Date()): "leave" | "dayoff" |
   return null;
 }
 
-export const rupiah = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
+export const rupiah = (n: number) => `Rp ${nf("id-ID").format(n)}`;

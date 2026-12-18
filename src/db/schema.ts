@@ -213,6 +213,7 @@ export const complaints = pgTable(
     index("complaints_status_idx").on(t.status),
     index("complaints_branch_idx").on(t.branchId),
     index("complaints_created_idx").on(t.createdAt),
+    index("complaints_patient_idx").on(t.patientId),
   ],
 );
 
