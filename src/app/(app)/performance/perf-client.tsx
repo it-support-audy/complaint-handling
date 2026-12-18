@@ -2,11 +2,22 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import { ErrorNote, Field, btnCls, cn, inputCls } from "@/components/ui";
+import { SearchSelect } from "@/components/search-select";
+import { ErrorNote, Field, Modal, btnCls, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { copyText } from "@/lib/clipboard";
 import { SOP_KINDS } from "@/lib/raport";
-import { addSopAction, deleteSopAction, importSopAction, saveSamplesAction, savePerfNoteAction, verifyTaxonomyAction } from "@/server/actions/reports";
+import type { TaxNode } from "@/lib/taxonomy";
+import {
+  addSopAction,
+  deleteSopAction,
+  editVerificationAction,
+  importSopAction,
+  saveSamplesAction,
+  savePerfNoteAction,
+  verifyTaxonomyAction,
+  type VerifyEditInput,
+} from "@/server/actions/reports";
 
 export function NoteInput({ userId, month, value }: { userId: string; month: string; value: string }) {
   const { t } = useI18n();
@@ -330,5 +341,102 @@ export function SopDelete({ id }: { id: string }) {
     >
       {t("common.delete")}
     </button>
+  );
+}
+
+type VerifyValues = { unitId: string; domainId: string; categoryId: string; treatmentId: string; subTreatmentId: string; contactedById: string };
+
+/** "Ubah" in the verification queue: fix the taxonomy and who responded, without opening the case. */
+export function EditVerification({
+  complaintId,
+  value,
+  nodes,
+  units,
+  people,
+}: {
+  complaintId: string;
+  value: VerifyValues;
+  nodes: TaxNode[];
+  units: { id: string; name: string }[];
+  people: { id: string; name: string; hint?: string }[];
+}) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState<VerifyValues>(value);
+  const [err, setErr] = useState("");
+  const sorted = [...nodes].filter((n) => n.active || Object.values(value).includes(n.id)).sort((a, b) => a.position - b.position);
+  const kids = (parentId: string | null) => (parentId === "" ? [] : sorted.filter((n) => n.parentId === parentId));
+  const domains = kids(null);
+  const categories = kids(f.domainId);
+  const treatments = kids(f.categoryId);
+  const subs = kids(f.treatmentId);
+  const missing = !f.unitId || !f.domainId || !f.categoryId || (treatments.length > 0 && !f.treatmentId) || (subs.length > 0 && !f.subTreatmentId);
+  const pick = (key: "domainId" | "categoryId" | "treatmentId" | "subTreatmentId", label: string, options: TaxNode[], reset: Partial<VerifyValues>) => (
+    <Field label={label} required={options.length > 0}>
+      <select className={inputCls} value={f[key]} disabled={options.length === 0} onChange={(e) => setF((cur) => ({ ...cur, ...reset, [key]: e.target.value }))}>
+        <option value="">{t("common.pick")}</option>
+        {options.map((n) => (
+          <option key={n.id} value={n.id}>
+            {n.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+  const save = () =>
+    start(async () => {
+      const res = await editVerificationAction(complaintId, f satisfies VerifyEditInput);
+      if (!res.ok) return setErr(t(res.error));
+      setOpen(false);
+      router.refresh();
+    });
+  return (
+    <>
+      <button type="button" className={btnCls("ghost", "sm")} onClick={() => (setF(value), setErr(""), setOpen(true))}>
+        {t("perf.change")}
+      </button>
+      {open ? (
+        // The button sits in a right-aligned, no-wrap table cell; the dialog must not inherit that.
+        <div className="text-left whitespace-normal">
+        <Modal title={t("perf.editTitle")} sub={t("perf.editSub")} onClose={() => setOpen(false)}>
+          <div className="flex flex-col gap-3">
+            <Field label={t("case.unit")} required>
+              <select className={inputCls} value={f.unitId} onChange={(e) => setF({ ...f, unitId: e.target.value })}>
+                <option value="">{t("common.pick")}</option>
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {pick("domainId", t("case.domain"), domains, { categoryId: "", treatmentId: "", subTreatmentId: "" })}
+            {pick("categoryId", t("case.fCat"), categories, { treatmentId: "", subTreatmentId: "" })}
+            {pick("treatmentId", t("case.treatment"), treatments, { subTreatmentId: "" })}
+            {pick("subTreatmentId", t("case.subTreatment"), subs, {})}
+            <Field label={t("perf.responder")}>
+              <SearchSelect
+                label={t("perf.responder")}
+                value={f.contactedById}
+                onChange={(v) => setF({ ...f, contactedById: v })}
+                options={people.map((p) => ({ value: p.id, label: p.name, hint: p.hint }))}
+              />
+            </Field>
+            {err ? <ErrorNote>{err}</ErrorNote> : null}
+            <div className="flex justify-end gap-2">
+              <button type="button" className={btnCls("ghost")} onClick={() => setOpen(false)}>
+                {t("common.cancel")}
+              </button>
+              <button type="button" className={btnCls("primary")} disabled={busy || missing} onClick={save}>
+                {t("common.save")}
+              </button>
+            </div>
+          </div>
+        </Modal>
+        </div>
+      ) : null}
+    </>
   );
 }

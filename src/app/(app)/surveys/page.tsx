@@ -2,16 +2,18 @@ import Link from "next/link";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
+import { PeriodSlicer } from "@/components/period-slicer";
 import { HeaderTools } from "@/components/header-tools";
 import { Card, Kpi, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
-import { monthLabel, pickMonth, recentMonths } from "@/lib/period";
+import { monthKey, monthLabel } from "@/lib/period";
+import { parseSlicer, slicerQuery } from "@/lib/slicer";
 import { can } from "@/lib/rbac";
 import { LUXURY_ONLY, SURVEY_LOW, SURVEY_MIN_AVG, SURVEY_UNITS, avgScore, fmtScore, isAppreciation, isInput, minScore, needsReview } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
-import { SHEET_STALE_MS, getSheetSetting } from "@/server/survey-sheet";
+import { SHEET_STALE_MS, listSheetSettings } from "@/server/survey-sheet";
 import { mostMentioned, surveyRows } from "@/server/surveys";
 import { BatchList, ResponseTable, SheetConnect, SurveyImport } from "./survey-client";
 
@@ -21,12 +23,15 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const user = await requirePermission("survey");
   const { t, locale } = await getI18n();
   const sp = await searchParams;
-  const month = pickMonth(sp.month);
   const perms = user.role.permissions;
   const canManage = can(perms, "survey", "E");
   const { branches, users, surveyBatches } = schema;
   const allowed = await branchesForUser(user);
   const allowedIds = allowed.map((b) => b.id);
+  const sl = parseSlicer(sp, allowedIds);
+  // A single month is still needed for the CSV import target: the last month picked.
+  const month = sl.keys[sl.keys.length - 1] ?? monthKey();
+  const thisYear = Number(monthKey().slice(0, 4));
   const meta = allowedIds.length
     ? await db
         .select({ id: branches.id, name: branches.name, tier: branches.tier, picName: users.name, picId: branches.picUserId })
@@ -37,24 +42,29 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     : [];
   const pics = [...new Map(meta.filter((m) => m.picId).map((m) => [m.picId!, m.picName ?? ""])).entries()];
   const pic = pics.some(([id]) => id === sp.pic) ? sp.pic : undefined;
-  const scopeIds = meta.filter((m) => !pic || m.picId === pic).map((m) => m.id);
-  const branchId = scopeIds.includes(sp.branch ?? "") ? sp.branch : undefined;
-  const [rows, mentions, batches, sheet] = await Promise.all([
-    surveyRows(month, scopeIds),
-    mostMentioned(month, scopeIds),
+  const scopeIds = meta.filter((m) => (!pic || m.picId === pic) && sl.branchIds.includes(m.id)).map((m) => m.id);
+  // Branch whose answers are open below the recap ("d" = detail).
+  const branchId = scopeIds.includes(sp.d ?? "") ? sp.d : undefined;
+  const pickedBranches = sl.branchIds.length === allowedIds.length ? undefined : sl.branchIds;
+  const [rows, mentions, batches, sheets] = await Promise.all([
+    surveyRows(sl.keys, scopeIds),
+    mostMentioned(sl.keys, scopeIds),
     canManage
       ? db
           .select({ id: surveyBatches.id, fileName: surveyBatches.fileName, rowCount: surveyBatches.rowCount, importedAt: surveyBatches.importedAt, by: users.name })
           .from(surveyBatches)
           .innerJoin(users, eq(users.id, surveyBatches.importedById))
-          .where(and(eq(surveyBatches.month, month)))
+          .where(and(inArray(surveyBatches.month, sl.keys)))
           .orderBy(desc(surveyBatches.importedAt))
       : Promise.resolve([]),
-    getSheetSetting(),
+    listSheetSettings(),
   ]);
   // eslint-disable-next-line react-hooks/purity -- compared once per request
   const now = Date.now();
-  const sheetStale = Boolean(sheet && (!sheet.syncedAt || now - new Date(sheet.syncedAt).getTime() > SHEET_STALE_MS));
+  const sheetStale = sheets.some((s) => !s.syncedAt || now - new Date(s.syncedAt).getTime() > SHEET_STALE_MS);
+  const branchName = new Map(allowed.map((b) => [b.id, b.name]));
+  // Branch sheets of other branches are not shown to someone who only sees some branches.
+  const visibleSheets = sheets.filter((s) => !s.branchId || allowedIds.includes(s.branchId));
   const shown = branchId ? rows.filter((r) => r.branchId === branchId) : rows;
   const kpis = [
     { label: t("survey.k1"), value: shown.length },
@@ -77,22 +87,18 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
       return { ...m, units, luxury, total: all.length ? all.reduce((a, b) => a + b, 0) / all.length : null, n: list.length };
     })
     .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
-  const q = (extra: Record<string, string | undefined>) =>
-    "/surveys?" + new URLSearchParams(Object.entries({ month, pic, ...extra }).filter((e): e is [string, string] => Boolean(e[1]))).toString();
+  const q = (extra: Record<string, string | undefined>) => "/surveys?" + slicerQuery(sl, pickedBranches, { pic, ...extra });
   const current = branchId ? meta.find((m) => m.id === branchId) : undefined;
 
   return (
     <>
       <PageHeader title={t("survey.title")} sub={t("survey.sub")}>
+        <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={allowed.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches ?? []} />
+        {pics.length > 1 ? (
         <AutoForm action="/surveys" className="flex flex-wrap items-center gap-2.5">
-          <select name="month" defaultValue={month} aria-label={t("survey.fMonth")} className={selectCls}>
-            {recentMonths(12).map((m) => (
-              <option key={m} value={m}>
-                {monthLabel(m, locale)}
-              </option>
-            ))}
-          </select>
-          {pics.length > 1 ? (
+          <input type="hidden" name="y" value={sl.year} />
+          <input type="hidden" name="m" value={sl.allMonths ? "all" : sl.months.join(",")} />
+          {pickedBranches ? <input type="hidden" name="b" value={pickedBranches.join(",")} /> : null}
             <select name="pic" defaultValue={pic ?? ""} aria-label={t("survey.fPic")} className={selectCls}>
               <option value="">{t("survey.allPic")}</option>
               {pics.map(([id, name]) => (
@@ -101,20 +107,10 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                 </option>
               ))}
             </select>
-          ) : null}
-          <select name="branch" defaultValue={branchId ?? ""} aria-label={t("common.branch")} className={selectCls}>
-            <option value="">{t("dash.allBranches")}</option>
-            {meta
-              .filter((m) => scopeIds.includes(m.id))
-              .map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-          </select>
         </AutoForm>
+        ) : null}
         {can(perms, "survey", "X") ? (
-          <a href={`/api/export/surveys?month=${month}${branchId ? `&branch=${branchId}` : ""}`} className={btnCls("outline")}>
+          <a href={`/api/export/surveys?${slicerQuery(sl, branchId ? [branchId] : pickedBranches, { pic })}`} className={btnCls("outline")}>
             {t("common.exportAll")}
           </a>
         ) : null}
@@ -127,7 +123,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
         ))}
       </div>
 
-      {can(perms, "survey", "C") || sheet ? (
+      {can(perms, "survey", "C") || visibleSheets.length ? (
         <Card className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="m-0 text-base font-extrabold">{t("survey.sheetTitle")}</h2>
@@ -135,10 +131,15 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           </div>
           <SheetConnect
             canManage={can(perms, "survey", "C")}
-            url={sheet?.url ?? ""}
             stale={sheetStale}
-            error={sheet?.lastError ?? ""}
-            status={sheet?.syncedAt ? t("survey.sheetStatus", { at: fmtDate(new Date(sheet.syncedAt), locale, true), n: sheet.lastAdded }) : t("survey.sheetNever")}
+            branches={allowed.map((b) => ({ id: b.id, name: b.name }))}
+            sheets={visibleSheets.map((s) => ({
+              branchId: s.branchId ?? null,
+              name: s.branchId ? (branchName.get(s.branchId) ?? "—") : t("survey.sheetShared"),
+              url: s.url,
+              error: s.lastError ?? "",
+              status: s.syncedAt ? t("survey.sheetStatus", { at: fmtDate(new Date(s.syncedAt), locale, true), n: s.lastAdded }) : t("survey.sheetNever"),
+            }))}
           />
           {can(perms, "survey", "C") ? (
             <details className="border-t border-line pt-3">
@@ -185,7 +186,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                 {recap.map((r) => (
                   <tr key={r.id} className={cn("border-b border-[#EEF4F5]", r.id === branchId && "bg-brand-soft")}>
                     <td className="px-2 py-2 font-bold">
-                      <Link href={q({ branch: r.id })} className="inline-flex min-h-11 items-center text-brand-dark hover:underline sm:min-h-0">
+                      <Link href={q({ d: r.id })} className="inline-flex min-h-11 items-center text-brand-dark hover:underline sm:min-h-0">
                         {r.name}
                       </Link>
                     </td>

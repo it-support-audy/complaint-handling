@@ -5,12 +5,13 @@ import { templateDoc, type RichNode } from "@/lib/rich";
 import { RichEditor } from "./rich-editor";
 
 /** The chronology editor of "Log a complaint": the full editor plus the SOAP template button. */
-export function ChronologyEditor({ onChange }: { onChange: (doc: RichNode) => void }) {
+export function ChronologyEditor({ onChange, initial }: { onChange: (doc: RichNode) => void; initial?: RichNode | null }) {
   const { t } = useI18n();
   return (
     <RichEditor
       label={t("log.chrono")}
       onChange={onChange}
+      initial={initial}
       toolbarExtra={(editor) => (
         <button
           type="button"

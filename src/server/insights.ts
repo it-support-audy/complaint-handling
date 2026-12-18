@@ -7,9 +7,12 @@ import { visibleComplaints, type CurrentUser } from "./session";
 const { compensations, complaints, patients, branches, users } = schema;
 
 /** Refund and voucher requests raised in the month on cases the user may see. */
-export async function compensationRows(user: CurrentUser, month: string, branchIds: string[]) {
+/** Refund / voucher requests of one month, or of a [first, last] month range. */
+export async function compensationRows(user: CurrentUser, month: string | [string, string], branchIds: string[]) {
   if (!branchIds.length) return [];
-  const [from, to] = monthRange(month);
+  const [a, b] = typeof month === "string" ? [month, month] : month;
+  const from = monthRange(a)[0];
+  const to = monthRange(b)[1];
   const handler = alias(users, "handler");
   return db
     .select({

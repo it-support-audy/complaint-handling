@@ -1,0 +1,1 @@
+CREATE INDEX "complaints_patient_idx" ON "complaints" USING btree ("patient_id");

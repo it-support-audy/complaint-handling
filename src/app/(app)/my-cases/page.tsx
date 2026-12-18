@@ -74,8 +74,12 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
   const mySkipped = [...(frt.skipped.get(user.id)?.flows.values() ?? [])].reduce((a, n) => a + n, 0);
   const dur = (ms: number | null) => (ms === null ? "—" : fmtDuration(ms, t));
   const called = new Set(calledRows.map((r) => r.id));
-  const tabRows = { all: team, mine, called: team.filter((r) => called.has(r.id)) };
-  const tabLink = (k: string, extra: Record<string, string> = {}) => `/my-cases?${new URLSearchParams({ tab, ...extra, ...(k ? { tab: k } : {}) })}`;
+  // Search by patient name (or case code) in the team list.
+  const needle = (sp.q ?? "").trim().toLowerCase().slice(0, 80);
+  const match = (r: ComplaintRow) => !needle || r.patientName.toLowerCase().includes(needle) || (r.code ?? "").toLowerCase().includes(needle);
+  const tabRows = { all: team.filter(match), mine: mine.filter(match), called: team.filter((r) => called.has(r.id) && match(r)) };
+  const tabLink = (k: string, extra: Record<string, string> = {}) =>
+    `/my-cases?${new URLSearchParams({ tab, ...(needle ? { q: sp.q!.trim() } : {}), ...extra, ...(k ? { tab: k } : {}) })}`;
 
   const stages = list(dict, "enums.stage");
   const activeDue = (r: ComplaintRow) => r.resolveDueAt;
@@ -260,7 +264,26 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
             </Link>
           ))}
         </div>
-        {byBranch.size === 0 ? <p className="m-0 text-sm text-muted">{t("mine.teamEmpty")}</p> : null}
+        <form action="/my-cases" className="flex flex-wrap items-center gap-2" role="search">
+          <input type="hidden" name="tab" value={tab} />
+          <input
+            type="search"
+            name="q"
+            defaultValue={sp.q ?? ""}
+            placeholder={t("mine.searchPh")}
+            aria-label={t("mine.searchPh")}
+            className="h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-white px-4 text-base sm:max-w-80 sm:text-sm"
+          />
+          <button type="submit" className={btnCls("outline", "sm")}>
+            {t("common.search")}
+          </button>
+          {needle ? (
+            <Link href={`/my-cases?tab=${tab}`} scroll={false} className={btnCls("ghost", "sm")}>
+              {t("history.reset")}
+            </Link>
+          ) : null}
+        </form>
+        {byBranch.size === 0 ? <p className="m-0 text-sm text-muted">{needle ? t("mine.searchEmpty") : t("mine.teamEmpty")}</p> : null}
         {[...byBranch].map(([branch, rows]) => (
           <div key={branch} className="flex flex-col gap-1">
             <span className="px-2 text-[11px] max-sm:text-xs font-extrabold tracking-wide text-muted uppercase">

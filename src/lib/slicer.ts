@@ -47,3 +47,15 @@ export function slicerQuery(s: Pick<Slicer, "year" | "months">, branchIds: strin
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "" && v !== 0) params.push([k, String(v)]);
   return new URLSearchParams(params).toString();
 }
+
+/**
+ * Slicer for pages whose default is "all time" (Dashboard): without `y` (or the old `month`)
+ * there is no date filter. Branches work as in parseSlicer.
+ */
+export function parseOptionalSlicer(sp: Record<string, string | undefined>, allowedBranchIds: string[]) {
+  const timed = Boolean(sp.y) || Boolean(sp.month && MONTH_RE.test(sp.month));
+  const sl = parseSlicer(sp, allowedBranchIds);
+  const pickedBranches = sl.branchIds.length === allowedBranchIds.length ? undefined : sl.branchIds;
+  if (!timed) return { sl: null, branchIds: sl.branchIds, pickedBranches, range: null, keys: null };
+  return { sl, branchIds: sl.branchIds, pickedBranches, range: slicerRange(sl.keys), keys: new Set(sl.keys) };
+}

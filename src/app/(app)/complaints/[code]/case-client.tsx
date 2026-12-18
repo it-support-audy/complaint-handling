@@ -10,7 +10,7 @@ import { RichText } from "@/components/rich-text";
 import { docIsEmpty, type RichNode } from "@/lib/rich";
 import { Avatar, Button, Card, ErrorNote, Field, Modal, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { CLASSIFICATIONS, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, SOURCES, rupiah, specialistOf, type Priority, type Severity, type Source } from "@/lib/domain";
+import { CLASSIFICATIONS, FORM_SOURCES, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, rupiah, specialistOf, type Priority, type Severity, type Source } from "@/lib/domain";
 import { type TaxNode } from "@/lib/taxonomy";
 import { SearchSelect } from "@/components/search-select";
 import { draftRootCauseAction } from "@/server/actions/ai";
@@ -90,16 +90,13 @@ export function MembersBar({ code, members, ownerId, people, canEdit, meId }: { 
           <Modal title={t("case.handover")} onClose={() => setHandover(null)}>
             <div className="flex flex-col gap-3.5">
               <Field label={t("case.handoverTo")} required>
-                <select className={inputCls} value={handover.userId} onChange={(e) => setHandover({ ...handover, userId: e.target.value })}>
-                  <option value="">{t("common.pick")}</option>
-                  {people
-                    .filter((p) => p.id !== ownerId)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} · {p.roleName}
-                      </option>
-                    ))}
-                </select>
+                <SearchSelect
+                  label={t("case.handoverTo")}
+                  value={handover.userId}
+                  onChange={(v) => setHandover({ ...handover, userId: v })}
+                  placeholder={t("case.handoverPh")}
+                  options={people.filter((p) => p.id !== ownerId).map((p) => ({ value: p.id, label: `${p.name} · ${p.roleName}` }))}
+                />
               </Field>
               <Field label={t("case.handoverNote")}>
                 <textarea className={cn(inputCls, "!h-24 py-2")} value={handover.note} maxLength={1000} onChange={(e) => setHandover({ ...handover, note: e.target.value })} />
@@ -476,7 +473,7 @@ export function CompleteCase({
     classification: SEVERITY_LABEL[initial.severity] as CompleteInput["classification"],
     priority: initial.priority,
     treatmentDate: initial.treatmentDate,
-    paymentMethod: "card",
+    paymentMethod: "non_insurance",
     patientType: "old",
     patientResponse: "pos",
     unitId: "",
@@ -565,7 +562,7 @@ export function CompleteCase({
             <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               <Field label={t("case.fSource")} required>
                 <select className={inputCls} value={f.source} onChange={(e) => set("source", e.target.value as Source)}>
-                  {SOURCES.map((s) => (
+                  {(FORM_SOURCES.includes(initial.source as (typeof FORM_SOURCES)[number]) ? FORM_SOURCES : [...FORM_SOURCES, initial.source]).map((s) => (
                     <option key={s} value={s}>
                       {t(`enums.source.${s}`)}
                     </option>
@@ -591,7 +588,7 @@ export function CompleteCase({
                 </select>
               </Field>
               <Field label={t("case.treatDate")} required>
-                <input type="date" className={inputCls} value={f.treatmentDate} onChange={(e) => set("treatmentDate", e.target.value)} />
+                <input type="date" className={inputCls} min="2000-01-01" max={todayWib()} value={f.treatmentDate} onChange={(e) => set("treatmentDate", e.target.value)} />
               </Field>
               <Field label={t("case.fPay")} required>
                 <select className={inputCls} value={f.paymentMethod} onChange={(e) => set("paymentMethod", e.target.value as CompleteInput["paymentMethod"])}>
@@ -703,7 +700,7 @@ export function CompleteCase({
                 </select>
               </Field>
               <Field label={t("case.fSolDate")} required>
-                <input type="date" className={inputCls} value={f.solutionDate} onChange={(e) => set("solutionDate", e.target.value)} />
+                <input type="date" className={inputCls} min="2000-01-01" max={todayWib()} value={f.solutionDate} onChange={(e) => set("solutionDate", e.target.value)} />
               </Field>
             </div>
             <Field label={t("case.fSolution")} hint={t("case.fromThread")} required>

@@ -8,11 +8,15 @@ import { withVisibility, type CurrentUser } from "./session";
 
 const { complaints, complaintMembers, complaintPosts, patients, branches, users, areas } = schema;
 
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
 export type ComplaintFilter = {
   /** The menu the list is shown on; decides how much the user sees. */
   mod: DataViewModule;
   status?: "open" | "closed";
   branchId?: string;
+  /** Several branches (the period slicer); ignored when branchId is set. */
+  branchIds?: string[];
   from?: Date;
   to?: Date;
   /** Only cases the user is a member of. */
@@ -25,7 +29,7 @@ export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
   const owner = alias(users, "owner");
   const conds: (SQL | undefined)[] = [
     f.status ? eq(complaints.status, f.status) : undefined,
-    f.branchId ? eq(complaints.branchId, f.branchId) : undefined,
+    f.branchId ? eq(complaints.branchId, f.branchId) : f.branchIds ? inArray(complaints.branchId, f.branchIds.length ? f.branchIds : [NIL_UUID]) : undefined,
     f.from ? gte(complaints.createdAt, f.from) : undefined,
     f.to ? lt(complaints.createdAt, f.to) : undefined,
     f.mine

@@ -44,3 +44,28 @@ export function monthsBetween(a: string, b: string) {
 }
 
 export const pickMonth = (v: string | undefined | null, fallback = monthKey()) => (v && MONTH_RE.test(v) ? v : fallback);
+
+export const INSIGHT_PERIODS = ["month", "3m", "year", "all", "custom"] as const;
+export type InsightPeriod = (typeof INSIGHT_PERIODS)[number];
+/** Months an Insight view covers: one month, the last 3 months, this year, all time (5 years) or a custom month range. */
+export type InsightWindow = { per: InsightPeriod; from: string; to: string; keys: string[] };
+
+export function insightWindow(sp: { per?: string | null; month?: string | null; from?: string | null; to?: string | null }): InsightWindow {
+  const now = monthKey();
+  const per = INSIGHT_PERIODS.find((p) => p === sp.per) ?? "month";
+  let from = now;
+  let to = now;
+  if (per === "month") from = to = pickMonth(sp.month);
+  else if (per === "3m") from = shiftMonth(now, -2);
+  else if (per === "year") from = `${now.slice(0, 4)}-01`;
+  else if (per === "all") from = shiftMonth(now, -59);
+  else {
+    const a = pickMonth(sp.from, now);
+    const b = pickMonth(sp.to, now);
+    [from, to] = a <= b ? [a, b] : [b, a];
+    if (to > now) to = now;
+    if (from > to) from = to;
+  }
+  const keys = monthsBetween(from, to);
+  return { per, from: keys[0], to: keys[keys.length - 1], keys };
+}

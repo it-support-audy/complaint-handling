@@ -11,7 +11,6 @@ import {
   ackReviewAction,
   appreciateReviewAction,
   importReviewsAction,
-  raiseReviewAction,
   replyReviewAction,
   unidReviewAction,
 } from "@/server/actions/reviews";
@@ -119,9 +118,9 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
             </button>
           ) : null}
           {!item.complaintCode && item.rating <= 3 && canRaise ? (
-            <button type="button" className={btnCls("danger", "sm")} disabled={busy} onClick={() => run(() => raiseReviewAction(item.id))}>
+            <Link href={`/complaints/new?from=review:${item.id}`} className={btnCls("danger", "sm")}>
               {t("survey.raise")}
-            </button>
+            </Link>
           ) : null}
           {!item.complaintCode && item.status !== "apr" && item.rating >= 4 && item.text ? (
             <button type="button" className={btnCls("ghost", "sm")} disabled={busy} onClick={() => run(() => appreciateReviewAction(item.id))}>
@@ -171,7 +170,10 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
           <textarea className={cn(inputCls, "!h-24 py-2")} placeholder={t("reviews.replyPh")} value={draft} onChange={(e) => setDraft(e.target.value)} />
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted">{t("reviews.publicNote")}</span>
-            <button type="button" className={btnCls("primary", "sm") + " ml-auto"} disabled={busy || !draft.trim()} onClick={() => run(() => replyReviewAction(item.id, draft))}>
+            <button type="button" className={btnCls("ghost", "sm") + " ml-auto"} disabled={busy} onClick={() => (setOpen(null), setDraft(""))}>
+              {t("common.cancel")}
+            </button>
+            <button type="button" className={btnCls("primary", "sm")} disabled={busy || !draft.trim()} onClick={() => run(() => replyReviewAction(item.id, draft))}>
               {t("reviews.saveReply")}
             </button>
           </div>

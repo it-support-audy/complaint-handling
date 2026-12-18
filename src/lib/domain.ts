@@ -1,6 +1,8 @@
 import { dtf, nf } from "./intl";
 
-export const SOURCES = ["pr", "gr", "ots", "email", "sosmed", "survey"] as const;
+export const SOURCES = ["pr", "gr", "ots", "email", "sosmed", "survey", "other"] as const;
+/** Channels offered in "Log a complaint"; e-mail and survey link stay only for older cases. */
+export const FORM_SOURCES = ["pr", "gr", "ots", "sosmed", "other"] as const;
 export const CATEGORIES = ["clinical", "ops"] as const;
 export const SEVERITIES = ["mild", "hard", "special"] as const;
 export const PRIORITIES = ["critical", "high", "medium", "low"] as const;
@@ -41,12 +43,17 @@ export const STAGE_CLOSED = 3;
 export const ROOT_CAUSE_CATEGORIES = ["people", "process", "system", "communication", "environment", "clinical"] as const;
 
 export const CLASSIFICATIONS = ["Mild", "Hard", "Special Case", "Unobjective", "Unidentified"] as const;
-export const PAYMENT_METHODS = ["card", "cash", "transfer", "insurance", "instalment", "other"] as const;
+/** Payment method asked when completing a case. Older cases may still hold card / cash / transfer / instalment / other. */
+export const PAYMENT_METHODS = ["insurance", "non_insurance"] as const;
+export const LEGACY_PAYMENT_METHODS = ["card", "cash", "transfer", "instalment", "other"] as const;
 export const SOLUTION_TYPES = ["retreatment", "apology", "compensation", "other"] as const;
 
 export function addDays(d: Date, n: number) {
   return new Date(d.getTime() + n * 86_400_000);
 }
+
+/** Days to give the patient a solution (handling score "solution speed"). */
+export const SOLUTION_DAYS: Record<Severity, number> = { mild: 1, hard: 3, special: 7 };
 
 export function slaDue(severity: Severity, from: Date) {
   return { resolveDueAt: addDays(from, SLA_DAYS[severity]) };
@@ -62,22 +69,30 @@ export function slaState(due: Date, doneAt: Date | null | undefined, now = new D
   return left <= 86_400_000 ? "warn" : "ok";
 }
 
-export type Scores = { completeness: number; resolved: number; feedback: number; total: number };
+export type Scores = { solution: number; feedback: number; completeness: number; resolved: number; total: number };
 
-/** Handling score: completeness 30 · resolved on time 60 · patient feedback 10. */
+/** Maximum of each part of the handling score. */
+export const SCORE_MAX = { solution: 40, feedback: 10, completeness: 30, resolved: 20 } as const;
+
+/**
+ * Handling score (100): solution speed 40 · patient feedback 10 · completeness of chronology &
+ * resolution 30 · resolved / patient back on time 20.
+ */
 export function handlingScore(i: {
   hasIc: boolean;
   hasIo: boolean;
   hasChronology: boolean;
   hasSolution: boolean;
+  solutionOnTime: boolean;
   resolvedOnTime: boolean;
   positiveResponse: boolean;
 }): Scores {
   const both = i.hasChronology && i.hasSolution;
   const completeness = both && i.hasIc && i.hasIo ? 30 : both ? 20 : 10;
-  const resolved = i.resolvedOnTime ? 60 : 0;
+  const solution = i.solutionOnTime ? 40 : 0;
+  const resolved = i.resolvedOnTime ? 20 : 0;
   const feedback = i.positiveResponse ? 10 : 0;
-  return { completeness, resolved, feedback, total: completeness + resolved + feedback };
+  return { solution, feedback, completeness, resolved, total: solution + feedback + completeness + resolved };
 }
 
 export function initials(name: string) {

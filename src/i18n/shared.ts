@@ -7,7 +7,7 @@ export const LOCALE_COOKIE = "lang";
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
-/** t("log.sevNote", { a: 1, b: 7 }) — dotted lookup with {var} substitution. */
+/** t("score.total", { n: 90 }) — dotted lookup with {var} substitution. */
 export function makeT(dict: Dict): T {
   return (key, vars) => {
     let cur: unknown = dict;

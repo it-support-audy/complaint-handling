@@ -1,30 +1,36 @@
-import { AutoForm } from "@/components/auto-form";
+import { PeriodSlicer } from "@/components/period-slicer";
 import { HeaderTools } from "@/components/header-tools";
 import { Card, Kpi, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { list } from "@/i18n/shared";
-import { monthLabel, pickMonth, recentMonths, shiftMonth, monthKey } from "@/lib/period";
+import { monthLabel, shiftMonth, monthKey } from "@/lib/period";
+import { parseSlicer, slicerQuery } from "@/lib/slicer";
 import { can } from "@/lib/rbac";
 import { branchesForUser } from "@/server/queries";
-import { hasRaport, raportRows, spvBoards } from "@/server/raport";
+import { hasRaport, raportPeriod, spvBoards } from "@/server/raport";
 import { requirePermission } from "@/server/session";
 import { NotifyButton, PositiveImport, PositiveInput } from "./raport-client";
 
-const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-sm";
 const PT_CLS: Record<number, string> = { 40: "bg-ok-soft text-ok", 30: "bg-mild-soft text-mild", 20: "bg-warn-soft text-warn", 0: "bg-special-soft text-special" };
 
 export default async function RaportPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("raport");
   const { t, locale, dict } = await getI18n();
   const sp = await searchParams;
-  const month = pickMonth(sp.month, shiftMonth(monthKey(), -1));
   const perms = user.role.permissions;
-  const canEdit = can(perms, "raport", "E");
   const branchList = await branchesForUser(user);
-  const branchId = branchList.some((b) => b.id === sp.branch) ? sp.branch : undefined;
-  const ids = branchId ? [branchId] : branchList.map((b) => b.id);
-  const [all, spv] = await Promise.all([raportRows(month, ids), spvBoards(month, ids)]);
-  const rows = branchId ? all : all.filter(hasRaport);
+  const allIds = branchList.map((b) => b.id);
+  // Year → months → branches; the default is last month.
+  const sl = parseSlicer(sp, allIds, shiftMonth(monthKey(), -1));
+  const ids = sl.branchIds;
+  const pickedBranches = ids.length === allIds.length ? undefined : ids;
+  const month = sl.keys[sl.keys.length - 1];
+  // Typing / importing positive respondents and sending the raport work on one month.
+  const single = sl.keys.length === 1;
+  const canEdit = can(perms, "raport", "E") && single;
+  const thisYear = Number(monthKey().slice(0, 4));
+  const [all, spv] = await Promise.all([raportPeriod(sl.keys, ids), spvBoards(sl.keys, ids)]);
+  const rows = pickedBranches ? all : all.filter(hasRaport);
   const dec = (n: number, d = 2) => (locale === "id" ? n.toFixed(d).replace(".", ",") : n.toFixed(d));
   const avgPsi = rows.length ? rows.reduce((a, r) => a + r.psi, 0) / rows.length : 0;
   const kpis = [
@@ -41,25 +47,9 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <PageHeader title="Raport Clinic" sub={t("raport.sub")}>
-        <AutoForm action="/raport" className="flex flex-wrap items-center gap-2.5">
-          <select name="month" defaultValue={month} aria-label={t("survey.fMonth")} className={selectCls}>
-            {recentMonths(12).map((m) => (
-              <option key={m} value={m}>
-                {monthLabel(m, locale)}
-              </option>
-            ))}
-          </select>
-          <select name="branch" defaultValue={branchId ?? ""} aria-label={t("common.branch")} className={selectCls}>
-            <option value="">{t("dash.allBranches")}</option>
-            {branchList.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </AutoForm>
+        <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={branchList.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches ?? []} />
         {can(perms, "raport", "X") ? (
-          <a href={`/api/export/raport?month=${month}${branchId ? `&branch=${branchId}` : ""}`} className={btnCls("outline")}>
+          <a href={`/api/export/raport?${slicerQuery(sl, pickedBranches)}`} className={btnCls("outline")}>
             {t("common.exportAll")}
           </a>
         ) : null}
@@ -76,7 +66,7 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
         <div className="flex flex-wrap items-start gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <h2 className="m-0 text-base font-extrabold">{t("raport.tblTitle")}</h2>
-            <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : t("raport.tblHintRo")}</span>
+            <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : single ? t("raport.tblHintRo") : t("raport.multiHint", { n: sl.keys.length })}</span>
           </div>
           {canEdit ? <PositiveImport month={month} monthText={monthLabel(month, locale)} branches={branchList.filter((b) => ids.includes(b.id)).map((b) => b.name)} /> : null}
           {canEdit ? <NotifyButton month={month} summaries={rows.map((r) => ({ branchId: r.id, text: `PSI ${dec(r.psi)} · ${r.points} ${t("raport.pts")}` }))} /> : null}

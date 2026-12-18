@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "./index";
 import { DEFAULT_ROLES } from "../lib/rbac";
 import { createComplaintRecord } from "../server/complaint-service";
-import { jakartaDay, type Category, type Priority, type Severity, type Source } from "../lib/domain";
+import { SOLUTION_DAYS, addDays, handlingScore, jakartaDay, type Category, type Priority, type Severity, type Source } from "../lib/domain";
 import { monthKey, shiftMonth } from "../lib/period";
 import { SURVEY_UNITS } from "../lib/survey";
 
@@ -279,10 +279,19 @@ async function seedPhase2(u: Record<string, string>, ids: Record<string, string>
     const [c] = await db.select().from(complaints).where(eq(complaints.id, id));
     const closedAt = new Date(Math.min(now - 3_600_000, c.createdAt.getTime() + 2 * 86_400_000));
     await db.update(complaints).set({ status: "closed", stage: 3, closedAt }).where(eq(complaints.id, id));
+    const sc = handlingScore({
+      hasIc: true,
+      hasIo: true,
+      hasChronology: true,
+      hasSolution: true,
+      solutionOnTime: new Date(`${jakartaDay(closedAt)}T00:00:00+07:00`).getTime() <= addDays(c.createdAt, SOLUTION_DAYS[c.severity]).getTime(),
+      resolvedOnTime: closedAt.getTime() <= c.resolveDueAt.getTime(),
+      positiveResponse: !summary.startsWith("Tagihan"),
+    });
     await db.insert(completions).values({
       complaintId: id,
       classification: c.severity === "special" ? "Special Case" : c.severity === "hard" ? "Hard" : "Mild",
-      paymentMethod: "card",
+      paymentMethod: "non_insurance",
       patientType: "old",
       patientResponse: summary.startsWith("Tagihan") ? "neg" : "pos",
       unitId: unit?.id,
@@ -292,16 +301,19 @@ async function seedPhase2(u: Record<string, string>, ids: Record<string, string>
       domainId: domain?.id,
       categoryId: cat?.id,
       treatmentId: treat?.id,
+      hasInformedConsent: true,
+      hasInformedOption: true,
       chronologyText: `Kronologi\n${summary}.\nSubjective: pasien mengeluh.\nObjective: dicek tim cabang.\nAssessment: ${root}`,
       solutionType: "apology",
       solutionDate: jakartaDay(closedAt),
       solutionText: "Pasien dihubungi, diberi penjelasan dan tindak lanjut sudah disepakati.",
       rootCauseCategory: cause,
       rootCause: root,
-      scoreCompleteness: 30,
-      scoreResolved: 60,
-      scoreFeedback: summary.startsWith("Tagihan") ? 0 : 10,
-      scoreTotal: summary.startsWith("Tagihan") ? 90 : 100,
+      scoreCompleteness: sc.completeness,
+      scoreSolution: sc.solution,
+      scoreResolved: sc.resolved,
+      scoreFeedback: sc.feedback,
+      scoreTotal: sc.total,
       completedById: u[by],
       completedAt: closedAt,
     });

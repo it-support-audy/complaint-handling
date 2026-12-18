@@ -1,4 +1,4 @@
-import { and, avg, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, avg, count, eq, gte, inArray, lt, sql, type AnyColumn } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { monthRange } from "@/lib/period";
 import { LINK_TARGET, psiOf, psiPoints } from "@/lib/raport";
@@ -60,15 +60,59 @@ export async function raportRows(month: string, branchIds: string[]) {
     .sort((a, b) => b.psi - a.psi);
 }
 
+/**
+ * Raport of several months: each month is computed as usual, then per branch the months that have
+ * a raport are averaged (PSI, its parts, link score, handling) and counts are added up.
+ */
+export async function raportPeriod(keys: string[], branchIds: string[]): Promise<RaportRow[]> {
+  if (keys.length <= 1) return raportRows(keys[0], branchIds);
+  const perMonth = await Promise.all(keys.map((k) => raportRows(k, branchIds)));
+  const byBranch = new Map<string, RaportRow[]>();
+  for (const list of perMonth) for (const r of list) byBranch.set(r.id, [...(byBranch.get(r.id) ?? []), r]);
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  return [...byBranch.values()]
+    .map((all) => {
+      const months = all.filter(hasRaport);
+      const use = months.length ? months : all;
+      const psi = mean(use.map((r) => r.psi)) ?? 0;
+      return {
+        ...use[0],
+        link: mean(use.map((r) => r.link).filter((v): v is number => v !== null)),
+        answers: all.reduce((a, r) => a + r.answers, 0),
+        positive: use.reduce((a, r) => a + r.positive, 0),
+        respondents: use.reduce((a, r) => a + r.respondents, 0),
+        typed: all.some((r) => r.typed),
+        handling: mean(use.map((r) => r.handling).filter((v): v is number => v !== null)),
+        la: mean(use.map((r) => r.la)) ?? 0,
+        pa: mean(use.map((r) => r.pa)) ?? 0,
+        linkS: mean(use.map((r) => r.linkS)) ?? 0,
+        posS: mean(use.map((r) => r.posS)) ?? 0,
+        handS: mean(use.map((r) => r.handS)) ?? 0,
+        psi,
+        points: psiPoints(psi),
+        complaints: all.reduce((a, r) => a + r.complaints, 0),
+      };
+    })
+    .sort((a, b) => b.psi - a.psi);
+}
+
+/** Created in one of the months (Jakarta time); used with a from/to range so indexes still help. */
+const inMonths = (col: AnyColumn, keys: string[]) => sql`to_char(${col} at time zone 'Asia/Jakarta', 'YYYY-MM') in (${sql.join(
+  keys.map((k) => sql`${k}`),
+  sql`, `,
+)})`;
+
 /** Branches with no survey answers and no imported numbers have nothing to report. */
 export const hasRaport = (r: RaportRow) => r.answers > 0 || r.typed;
 
 export type RaportRow = Awaited<ReturnType<typeof raportRows>>[number];
 
 /** Branch supervisors ranked three ways for the month. */
-export async function spvBoards(month: string, branchIds: string[]) {
+export async function spvBoards(month: string | string[], branchIds: string[]) {
   if (!branchIds.length) return [];
-  const [from, to] = monthRange(month);
+  const keys = typeof month === "string" ? [month] : month;
+  const from = monthRange(keys[0])[0];
+  const to = monthRange(keys[keys.length - 1])[1];
   const spvs = await db
     .select({ userId: users.id, name: users.name, branchId: branches.id, branch: branches.name })
     .from(branches)
@@ -80,16 +124,16 @@ export async function spvBoards(month: string, branchIds: string[]) {
     db
       .select({ branchId: complaints.branchId, closedAt: complaints.closedAt, due: complaints.resolveDueAt })
       .from(complaints)
-      .where(and(inArray(complaints.branchId, branchIds), gte(complaints.createdAt, from), lt(complaints.createdAt, to))),
+      .where(and(inArray(complaints.branchId, branchIds), gte(complaints.createdAt, from), lt(complaints.createdAt, to), inMonths(complaints.createdAt, keys))),
     db
       .select({ id: complaints.createdById, n: count() })
       .from(complaints)
-      .where(and(inArray(complaints.createdById, ids), eq(complaints.source, "ots"), gte(complaints.createdAt, from), lt(complaints.createdAt, to)))
+      .where(and(inArray(complaints.createdById, ids), eq(complaints.source, "ots"), gte(complaints.createdAt, from), lt(complaints.createdAt, to), inMonths(complaints.createdAt, keys)))
       .groupBy(complaints.createdById),
     db
       .select({ id: stageLog.byUserId, n: sql<number>`count(distinct ${stageLog.complaintId})::int` })
       .from(stageLog)
-      .where(and(inArray(stageLog.byUserId, ids), eq(stageLog.stage, 2), gte(stageLog.createdAt, from), lt(stageLog.createdAt, to)))
+      .where(and(inArray(stageLog.byUserId, ids), eq(stageLog.stage, 2), gte(stageLog.createdAt, from), lt(stageLog.createdAt, to), inMonths(stageLog.createdAt, keys)))
       .groupBy(stageLog.byUserId),
   ]);
   const now = new Date();

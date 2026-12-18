@@ -158,18 +158,3 @@ export async function unidReviewAction(id: string, unidentified: boolean, status
   });
 }
 
-export async function raiseReviewAction(id: string): Promise<ActionResult<{ code: string }>> {
-  return guarded(async () => {
-    const me = await actionUser("reviews", "E");
-    await actionUser("log", "C");
-    const r = await ownReview(me, id);
-    if (!r) return fail("common.forbidden");
-    if (r.complaintId) return fail("survey.errRaised");
-    if (r.rating > 3) return fail("survey.errNotLow");
-    const code = await raise(me, r);
-    await audit(me, "raise", "review", r.id, { code });
-    touch();
-    revalidatePath("/", "layout");
-    return { ok: true, code };
-  });
-}
