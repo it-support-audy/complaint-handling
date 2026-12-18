@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
-import { pickMonth } from "@/lib/period";
+import { parseSlicer } from "@/lib/slicer";
 import { can } from "@/lib/rbac";
 import { SURVEY_UNITS } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
@@ -10,18 +10,19 @@ import { getCurrentUser } from "@/server/session";
 import { surveyRows } from "@/server/surveys";
 import { xlsxResponse } from "@/server/xlsx";
 
-/** Survey answers of one month. Contacts and tags only for users who manage surveys. */
+/** Survey answers of the page's year / months / branches. Contacts and tags only for users who manage surveys. */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "survey", "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
   const sp = request.nextUrl.searchParams;
-  const month = pickMonth(sp.get("month"));
   const allowed = (await branchesForUser(user)).map((b) => b.id);
-  const ids = allowed.includes(sp.get("branch") ?? "") ? [sp.get("branch")!] : allowed;
+  const sl = parseSlicer(Object.fromEntries(sp.entries()), allowed);
+  const ids = sl.branchIds;
+  const month = sl.keys.length === 1 ? sl.keys[0] : `${sl.keys[0]}_${sl.keys[sl.keys.length - 1]}`;
   const full = can(user.role.permissions, "survey", "E");
   const [rows, names] = await Promise.all([
-    surveyRows(month, ids),
+    surveyRows(sl.keys, ids),
     ids.length ? db.select({ id: schema.branches.id, name: schema.branches.name }).from(schema.branches).where(inArray(schema.branches.id, ids)) : [],
   ]);
   const nameOf = new Map(names.map((b) => [b.id, b.name]));

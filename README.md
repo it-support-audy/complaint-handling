@@ -39,9 +39,17 @@ Untuk mengulang dari nol: hentikan server, hapus folder `.pglite`, lalu jalankan
 2. Di project Vercel: Storage → Create Database → Neon (region Singapore). Vercel mengisi `DATABASE_URL` secara otomatis.
 3. Tambahkan environment variable `AUTH_SECRET` (hasil `npx auth secret`).
 4. Deploy. Script `vercel-build` menjalankan migrasi database lalu build.
-5. Opsional: `ANTHROPIC_API_KEY` (ringkasan AI), `CRON_SECRET` (pengingat SLA, isi string acak panjang), dan `LOGIN_IP_HEADER=cf-connecting-ip` bila di belakang Cloudflare. Lihat `.env.example`.
+5. Opsional: `ANTHROPIC_API_KEY` (ringkasan AI), `CRON_SECRET` (pengingat SLA, isi string acak panjang), `LOGIN_IP_HEADER=cf-connecting-ip` bila di belakang Cloudflare, dan `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `APP_URL` untuk email ke anggota kasus. Lihat `.env.example`.
 6. Isi data awal sekali saja dari komputer lokal: salin `DATABASE_URL` Neon ke `.env.local`, isi `SEED_ADMIN_EMAIL` dan `SEED_PASSWORD`, lalu `npm run db:seed`. Setelah itu hapus lagi `DATABASE_URL` dari `.env.local` agar lokal kembali memakai PGlite.
 7. Cloudflare: arahkan domain ke Vercel dengan proxy aktif dan SSL mode Full (strict).
+
+### Email lewat Amazon SES
+
+1. Di konsol Amazon SES (pilih satu region, mis. `ap-southeast-1`), verifikasi **domain** pengirim (Verified identities › Create identity › Domain) dan aktifkan Easy DKIM; tambahkan record DNS yang diberikan (CNAME DKIM). Tambahkan juga SPF/DMARC domain bila belum ada.
+2. Ajukan **production access** (Account dashboard › Request production access). Selama masih di sandbox, SES hanya mau mengirim ke alamat yang juga sudah diverifikasi dan maksimal 1 email/detik.
+3. Buat **SMTP credentials** (SMTP settings › Create SMTP credentials). Ini berbeda dari access key IAM; simpan username dan password-nya.
+4. Isi environment variable di Vercel: `SMTP_HOST=email-smtp.<region>.amazonaws.com`, `SMTP_PORT=587`, `SMTP_USER` dan `SMTP_PASS` dari langkah 3, `SMTP_FROM="Patient Complaint Hub <noreply@domain-anda>"` (alamat di domain yang diverifikasi), dan `APP_URL` (alamat publik aplikasi). Redeploy.
+5. Uji: catat komplain dan tambahkan satu orang; bila email tidak sampai, lihat log fungsi di Vercel (`[mail] ... failed`).
 
 ## Hak akses
 
@@ -86,7 +94,9 @@ drizzle/              berkas migrasi SQL
 ## Aturan bisnis
 
 - SLA (solusi / penyelesaian): Mild 1 / 7 hari, Hard 3 / 30 hari, Special Case 7 / 365 hari.
-- Skor handling (maks. 100): kelengkapan 30, solusi tepat waktu 40, selesai tepat waktu 20, respon pasien positif 10.
+- Skor handling (maks. 100): kecepatan solusi 40 (tanggal solusi ≤ tanggal lapor + Mild 1 / Hard 3 / Special 7 hari), feedback pasien positif 10, kelengkapan 30, selesai tepat waktu 20. Hanya Head of Patrel yang bisa mengubah skor kasus yang sudah ditutup (wajib alasan, tercatat di kasus dan audit log).
+- Kanal komplain di form: Patient Relation, Google Review, On The Spot, Media Sosial, Others. Kanal lama (email, survei) tetap tampil di data lama.
+- Pasien bisa dicatat "belum teridentifikasi / anonim"; kasusnya diberi tanda dan bisa dilengkapi lewat **Identifikasi pasien** di Detail kasus. **Ubah info kasus** (nama/telepon/No. MR pasien, cabang, tanggal perawatan, kanal, kategori, prioritas, klasifikasi) tercatat di percakapan dan audit log; batas selesai dihitung ulang bila klasifikasi berubah.
 - Nomor kasus: `CMP-<2 digit tahun>-<urut per tahun>`.
 - Progress: Diterima → Direspons → Investigasi → Solusi dikirim → Ditutup. Hanya tim Patrel yang bisa memajukan progress (tidak bisa mundur), lewat kotak percakapan, sampai "Solusi dikirim", dan wajib memilih siapa yang menghubungi pasien. "Ditutup" hanya lewat Selesaikan kasus.
 - Call out: undangan dengan pesan. Orang yang dipanggil tampil "dipanggil" dan baru menjadi anggota kasus setelah menekan **Gabung kasus**.
@@ -97,17 +107,18 @@ drizzle/              berkas migrasi SQL
 - Lampiran: JPG/PNG/WEBP/PDF maks. 4 MB per file, 5 file per post, disimpan di database (tabel `attachments`) dan hanya bisa diunduh oleh yang boleh melihat kasusnya.
 - +1 pada post (boost), bisa ditarik kembali.
 - Peringatan tidak di kantor: pengguna dengan tanggal cuti (diisi di Pengguna) dan tim Patrel di hari Sabtu/Minggu (WIB) ditandai saat menugaskan dan di detail kasus.
-- Catat komplain: opsi "Telepon balik hari ini sebelum 17:00" (pengingat di kasus sampai ada respons) dan panduan "Sampaikan sekarang".
+- Catat komplain: opsi "Telepon balik hari ini sebelum 17:00" (pengingat di kasus sampai ada respons). Tanggal perawatan tidak boleh lewat hari ini.
+- Email (opsional, aktif bila `SMTP_HOST` dan `SMTP_FROM` diisi): orang yang ditambahkan ke kasus baru atau dipanggil ke kasus mendapat email berisi kode kasus, cabang, dan tautan ke kasus (`APP_URL`). Email dikirim setelah respons, satu per orang secara berurutan; kegagalan SMTP hanya dicatat di log (per alamat) dan tidak menggagalkan pembuatan kasus.
 - Kompensasi: Refund/deposit (no. invoice diisi manual) atau Voucher (diskon perawatan / kontrol gratis / scaling gratis). Approver menurut total: ≤ Rp 1 jt Area Manager cabang, ≤ Rp 5 jt Head of Patrel, di atasnya Management (CEO). Setelah disetujui diteruskan ke Finance (refund) atau Marketing (voucher), yang menandai selesai. Semua yang terlibat otomatis masuk ke kasus dan mendapat notifikasi.
 
 ## Menu data (Fase 2)
 
 - **Riwayat komplain**: semua kasus dengan filter dokter, spesialis, domain, unit, cabang, dan periode; grafik per bulan, kategori, penangan, dan treatment; export .xlsx / .csv sesuai filter.
-- **Hasil survei**: jawaban Google Form diimport per bulan dari CSV (Google Sheets › File › Download › CSV; kolom dicocokkan dengan judul pertanyaan, pakai template). Rekap per cabang (merah bila rata-rata < 4,80; Appointment dan Pembayaran hanya untuk klinik Luxury), tag apresiasi/masukan, nama yang disebut, dan **Jadikan komplain** untuk skor ≤ 3. Tim cabang hanya melihat skor dan komentar (tanpa kontak pasien).
-- **Google Reviews**: review diimport dari CSV atau dicatat manual (ID yang sama dilewati). Bintang 1–3 dengan ulasan bisa otomatis jadi komplain. Target: setiap review buruk diimbangi 10 review baik di bulan yang sama. Balasan disimpan di aplikasi lalu ditempel manual di Google Maps; acknowledge (RCP + nama yang disebut), apresiasi, dan status Unidentified.
+- **Hasil survei**: jawaban Google Form diimport per bulan dari CSV (Google Sheets › File › Download › CSV; kolom dicocokkan dengan judul pertanyaan, pakai template). Rekap per cabang (merah bila rata-rata < 4,80; Appointment dan Pembayaran hanya untuk klinik Luxury), tag apresiasi/masukan, nama yang disebut, dan **Jadikan komplain** untuk skor ≤ 3 (membuka form Catat komplain yang sudah terisi; jawaban survei ditautkan ke kasus yang dibuat). Google Sheet bisa disambungkan sekali untuk semua cabang (kolom Cabang) atau satu link per cabang. Filter tahun → bulan (bisa banyak) → cabang (bisa banyak). Tim cabang hanya melihat skor dan komentar (tanpa kontak pasien).
+- **Google Reviews**: review diimport dari CSV atau dicatat manual (ID yang sama dilewati). Bintang 1–3 dengan ulasan bisa otomatis jadi komplain; **Jadikan komplain** membuka form Catat komplain yang sudah terisi. Target: setiap review buruk diimbangi 10 review baik di bulan yang sama. Balasan disimpan di aplikasi lalu ditempel manual di Google Maps; acknowledge (RCP + nama yang disebut), apresiasi, dan status Unidentified.
 - **Raport Clinic**: PSI per cabang = skor link survei (35%) + responden positif (45%) + skor handling (20%), lalu poin 40 / 30 / 20 / 0. Target link survei diisi di Cabang; responden positif bisa diketik Patrel. Tombol kirim notifikasi ke SPV/PIC/AM, dan papan peringkat SPV.
-- **Insight**: tren komplain, SLA, isu berulang + root cause, PSI per spesialis, komplain per treatment, apresiasi & masukan, Source of Awareness, NPS, pelanggaran SOP harga, dan daftar refund/voucher (export).
-- **Patrel's Performance**: skor handling per anggota Patrel, catatan SPV, laporan harian siap tempel ke WhatsApp, input jumlah survei per hari, verifikasi taksonomi kasus yang ditutup, dan input / import pelanggaran SOP harga.
+- **Insight**: tren komplain, SLA, isu berulang + root cause, PSI per spesialis, komplain per treatment, apresiasi & masukan, Source of Awareness, NPS, pelanggaran SOP harga (input / import hanya oleh tim Patrel, di Insight), dan daftar refund/voucher (export). Periode: satu bulan, 3 bulan terakhir, tahun ini, semua waktu, atau rentang bulan.
+- **Patrel's Performance**: skor handling per anggota Patrel, catatan SPV, laporan harian siap tempel ke WhatsApp, input jumlah survei per hari, verifikasi taksonomi kasus yang ditutup (tombol **Ubah** untuk memperbaiki unit, taksonomi, dan siapa yang merespons tanpa membuka kasus), dan daftar pelanggaran SOP harga.
 - **Basis pengetahuan**: SOP, template balasan, script telepon, kebijakan, dan file; artikel bisa disematkan ke papan pengumuman.
 - **Profil**: ganti kata sandi sendiri (kata sandi lama yang salah ikut dihitung di pembatasan login), hari libur mingguan dan cuti per pengguna (dipakai untuk peringatan tidak di kantor) serta kontak darurat yang ditampilkan di peringatan.
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, like, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { parseCsv, parseDateCell } from "@/lib/csv";
 import { monthKey } from "@/lib/period";
@@ -14,6 +14,8 @@ export const SHEET_STALE_MS = 10 * 60_000;
 const MAX_BYTES = 8_000_000;
 
 export type SheetSetting = {
+  /** Set for a branch's own sheet: every row belongs to that branch (no branch column needed). */
+  branchId?: string | null;
   url: string;
   csvUrl: string;
   /** The user recorded as importer of synced rows (who connected the sheet). */
@@ -23,14 +25,24 @@ export type SheetSetting = {
   lastError: string | null;
 };
 
-export async function getSheetSetting(): Promise<SheetSetting | null> {
-  const [row] = await db.select().from(appSettings).where(eq(appSettings.key, SHEET_KEY));
-  return (row?.value as SheetSetting | undefined) ?? null;
+/** One setting per connection: the shared sheet (branch column) and one per branch with its own sheet. */
+const keyOf = (branchId?: string | null) => (branchId ? `${SHEET_KEY}:${branchId}` : SHEET_KEY);
+
+/** Every connected sheet: the shared one first, then the branch sheets. */
+export async function listSheetSettings(): Promise<SheetSetting[]> {
+  const rows = await db
+    .select()
+    .from(appSettings)
+    .where(or(eq(appSettings.key, SHEET_KEY), like(appSettings.key, `${SHEET_KEY}:%`)));
+  return rows
+    .map((r) => ({ ...(r.value as SheetSetting), branchId: r.key === SHEET_KEY ? null : r.key.slice(SHEET_KEY.length + 1) }))
+    .sort((a, b) => (a.branchId ? 1 : 0) - (b.branchId ? 1 : 0));
 }
 
-export async function saveSheetSetting(v: SheetSetting | null) {
-  if (!v) await db.delete(appSettings).where(eq(appSettings.key, SHEET_KEY));
-  else await db.insert(appSettings).values({ key: SHEET_KEY, value: v }).onConflictDoUpdate({ target: appSettings.key, set: { value: v } });
+export async function saveSheetSetting(v: SheetSetting | null, branchId?: string | null) {
+  const key = keyOf(v ? v.branchId : branchId);
+  if (!v) await db.delete(appSettings).where(eq(appSettings.key, key));
+  else await db.insert(appSettings).values({ key, value: v }).onConflictDoUpdate({ target: appSettings.key, set: { value: v } });
 }
 
 /**
@@ -98,11 +110,12 @@ type Insert = typeof surveyResponses.$inferInsert;
 
 /**
  * Reads survey answers out of CSV rows (header row first). Rows are matched to branches by name or
- * code; rows without a known branch or without any 1–5 score are skipped.
+ * code; rows without a known branch or without any 1–5 score are skipped. With `fixedBranchId`
+ * (a branch's own sheet) every row belongs to that branch and no branch column is needed.
  */
-export async function parseSurveyRows(rows: string[][], month: string | null) {
+export async function parseSurveyRows(rows: string[][], month: string | null, fixedBranchId?: string | null) {
   const col = matchColumns(rows[0] ?? []);
-  if (col.branch < 0) return { ok: false as const, error: "survey.errBranchCol" };
+  if (col.branch < 0 && !fixedBranchId) return { ok: false as const, error: "survey.errBranchCol" };
   const all = await db.select({ id: branches.id, code: branches.code, name: branches.name }).from(branches);
   const byKey = new Map<string, string>();
   for (const b of all) {
@@ -115,8 +128,8 @@ export async function parseSurveyRows(rows: string[][], month: string | null) {
   const values: (Omit<Insert, "batchId"> & { month: string })[] = [];
   for (const r of rows.slice(1, 20_001)) {
     if (r.every((c) => !c.trim())) continue;
-    const branchName = cell(r, "branch");
-    const branchId = byKey.get(branchName.toLowerCase());
+    const branchName = fixedBranchId ? fixedBranchId : cell(r, "branch");
+    const branchId = fixedBranchId ?? byKey.get(branchName.toLowerCase());
     if (!branchId) {
       if (branchName) unknown.add(branchName);
       skipped++;
@@ -158,11 +171,17 @@ export async function parseSurveyRows(rows: string[][], month: string | null) {
 
 /** Adds the sheet rows that are not in the database yet. Tags and aspects already set are kept. */
 export async function syncSurveySheet(setting: SheetSetting) {
+  let batchName = SHEET_BATCH;
+  if (setting.branchId) {
+    const [b] = await db.select({ name: branches.name }).from(branches).where(eq(branches.id, setting.branchId));
+    if (!b) return { ok: false as const, error: "common.forbidden" };
+    batchName = `${SHEET_BATCH} · ${b.name}`;
+  }
   const got = await fetchSheetCsv(setting.csvUrl);
   if (!got.ok) return { ok: false as const, error: got.error };
   const rows = parseCsv(got.text);
   if (rows.length < 2) return { ok: true as const, added: 0, skipped: 0, unknown: [] as string[] };
-  const parsed = await parseSurveyRows(rows, null);
+  const parsed = await parseSurveyRows(rows, null, setting.branchId);
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
   const keys = parsed.values.map((v) => v.sourceKey!);
   const have = new Set<string>();
@@ -183,8 +202,8 @@ export async function syncSurveySheet(setting: SheetSetting) {
       let [batch] = await tx
         .select({ id: surveyBatches.id })
         .from(surveyBatches)
-        .where(and(eq(surveyBatches.month, month), eq(surveyBatches.fileName, SHEET_BATCH)));
-      if (!batch) [batch] = await tx.insert(surveyBatches).values({ month, fileName: SHEET_BATCH, rowCount: 0, importedById: setting.byUserId }).returning({ id: surveyBatches.id });
+        .where(and(eq(surveyBatches.month, month), eq(surveyBatches.fileName, batchName)));
+      if (!batch) [batch] = await tx.insert(surveyBatches).values({ month, fileName: batchName, rowCount: 0, importedById: setting.byUserId }).returning({ id: surveyBatches.id });
       let n = 0;
       for (let i = 0; i < list.length; i += 500) {
         const ins = await tx

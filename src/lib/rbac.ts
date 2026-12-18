@@ -86,3 +86,6 @@ export const COMP_HANDLER_ROLE = { refund: "fin", voucher: "mkt" } as const;
 export function approverFor(total: number): keyof typeof COMP_APPROVER_ROLE {
   return total <= 1_000_000 ? "area" : total <= 5_000_000 ? "patrel" : "ceo";
 }
+
+/** Only this role may correct a handling score by hand. */
+export const SCORE_EDITOR_ROLE = "head";

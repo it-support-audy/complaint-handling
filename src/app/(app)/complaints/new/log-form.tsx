@@ -9,9 +9,10 @@ import { SearchSelect } from "@/components/search-select";
 import { ChronologyEditor } from "@/components/chronology-editor";
 import { Avatar, Button, Card, ErrorNote, Field, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { fmtDate, list } from "@/i18n/shared";
-import { CATEGORIES, PRIORITIES, SEVERITIES, SLA_DAYS, SOURCES, slaDue, type Category, type Priority, type Severity, type Source } from "@/lib/domain";
-import type { RichNode } from "@/lib/rich";
+import { fmtDate } from "@/i18n/shared";
+import { CATEGORIES, FORM_SOURCES, PRIORITIES, SEVERITIES, SLA_DAYS, jakartaDay, slaDue, type Category, type Priority, type Severity, type Source } from "@/lib/domain";
+import { textToDoc, type RichNode } from "@/lib/rich";
+import type { LogDraft } from "@/server/raise-draft";
 import { FileAttach, type Attachment } from "@/components/file-attach";
 import { autoMembersAction, createComplaintAction, mergeIntoCaseAction, patientOpenCasesAction, searchPatientsAction } from "@/server/actions/complaints";
 
@@ -34,34 +35,39 @@ export function LogForm({
   meId,
   canOpenCase,
   urgent,
+  draft,
 }: {
   branches: { id: string; name: string }[];
   people: Person[];
   meId: string;
   canOpenCase: boolean;
   urgent: string;
+  /** Pre-filled from a survey answer / Google review ("Raise as complaint"). */
+  draft?: LogDraft | null;
 }) {
-  const { t, locale, dict } = useI18n();
+  const { t, locale } = useI18n();
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
 
-  const [source, setSource] = useState<Source>("pr");
-  const [category, setCategory] = useState<Category>("clinical");
-  const [severity, setSeverity] = useState<Severity>("mild");
-  const [priority, setPriority] = useState<Priority>("high");
-  const [summary, setSummary] = useState("");
-  const [doc, setDoc] = useState<RichNode | null>(null);
-  const [branchId, setBranchId] = useState(branches.length === 1 ? branches[0].id : "");
+  const [source, setSource] = useState<Source>(draft?.source ?? "pr");
+  const [category, setCategory] = useState<Category>(draft?.category ?? "clinical");
+  const [severity, setSeverity] = useState<Severity>(draft?.severity ?? "mild");
+  const [priority, setPriority] = useState<Priority>(draft?.priority ?? "high");
+  const [summary, setSummary] = useState(draft?.summary ?? "");
+  const [initialDoc] = useState(() => (draft?.chronologyText ? textToDoc(draft.chronologyText) : null));
+  const [doc, setDoc] = useState<RichNode | null>(initialDoc);
+  const [branchId, setBranchId] = useState(draft?.branchId ?? (branches.length === 1 ? branches[0].id : ""));
   const [treatmentDate, setTreatmentDate] = useState("");
+  const [today] = useState(() => jakartaDay());
 
-  const [mode, setMode] = useState<"existing" | "new">("existing");
+  const [mode, setMode] = useState<"existing" | "new" | "unidentified">(draft?.patient.mode ?? "existing");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Patient[] | null>(null);
   const [patient, setPatient] = useState<Patient | null>(null);
   const [dups, setDups] = useState<{ code: string | null; branchName: string; createdAt: Date; canMerge: boolean }[]>([]);
   const [mr, setMr] = useState("");
-  const [newPt, setNewPt] = useState({ name: "", phone: "", mrNumber: "" });
+  const [newPt, setNewPt] = useState({ name: draft?.patient.name ?? "", phone: draft?.patient.phone ?? "", mrNumber: "" });
 
   const [autoMembers, setAutoMembers] = useState<{ id: string; name: string; away: "leave" | "dayoff" | null }[]>([]);
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -140,11 +146,33 @@ export function LogForm({
   const awayCount = (branchId ? autoMembers.filter((m) => m.away).length : 0) + extra.filter((id) => personById.get(id)?.away).length;
 
   const submit = () => {
-    const patientInput = mode === "existing" ? (patient ? { mode: "existing" as const, id: patient.id, mrNumber: mr } : null) : { mode: "new" as const, ...newPt };
+    const patientInput =
+      mode === "existing"
+        ? patient
+          ? { mode: "existing" as const, id: patient.id, mrNumber: mr }
+          : null
+        : mode === "unidentified"
+          ? { mode: "unidentified" as const, name: newPt.name, phone: newPt.phone }
+          : { mode: "new" as const, ...newPt };
     if (!patientInput || !branchId || summary.trim().length < 3 || (mode === "new" && newPt.name.trim().length < 2)) return setError(t("log.errRequired"));
+    if (treatmentDate && (treatmentDate < "2000-01-01" || treatmentDate > today)) return setError(t("log.errDate"));
     setError("");
     start(async () => {
-      const res = await createComplaintAction({ source, category, severity, priority, summary, chronology: doc, branchId, treatmentDate, patient: patientInput, extraMemberIds: extra, attachmentIds: files.map((x) => x.id), callback });
+      const res = await createComplaintAction({
+        source,
+        category,
+        severity,
+        priority,
+        summary,
+        chronology: doc,
+        branchId,
+        treatmentDate,
+        patient: patientInput,
+        extraMemberIds: extra,
+        attachmentIds: files.map((x) => x.id),
+        callback,
+        origin: draft?.origin ?? null,
+      });
       if (!res.ok) return setError(t(res.error));
       goAfter(res);
     });
@@ -153,8 +181,14 @@ export function LogForm({
   return (
     <div className="grid items-start gap-4 xl:grid-cols-[1fr_320px]">
       <Card className="flex flex-col gap-5">
+        {draft ? (
+          <div className="flex flex-col gap-0.5 rounded-xl bg-brand-soft p-3 text-[13px] text-brand-dark">
+            <strong>{draft.label}</strong>
+            <span>{t("log.fromHint")}</span>
+          </div>
+        ) : null}
         <Group label={t("log.cameIn")}>
-          <Choice label={t("log.cameIn")} value={source} onChange={setSource} options={SOURCES.map((s) => ({ value: s, label: t(`enums.source.${s}`) }))} />
+          <Choice label={t("log.cameIn")} value={source} onChange={setSource} options={FORM_SOURCES.map((s) => ({ value: s, label: t(`enums.source.${s}`) }))} />
         </Group>
 
         <Group label={t("log.patient")}>
@@ -168,6 +202,7 @@ export function LogForm({
             options={[
               { value: "existing", label: t("log.regPt") },
               { value: "new", label: t("log.newPt") },
+              { value: "unidentified", label: t("log.unidPt") },
             ]}
           />
           {mode === "existing" ? (
@@ -214,6 +249,16 @@ export function LogForm({
                 ) : null}
               </div>
             )
+          ) : mode === "unidentified" ? (
+            <div className="mt-1 grid gap-3 sm:grid-cols-2">
+              <Field label={t("log.unidName")}>
+                <input className={inputCls} value={newPt.name} maxLength={120} placeholder={t("log.unidNamePh")} onChange={(e) => setNewPt({ ...newPt, name: e.target.value })} />
+              </Field>
+              <Field label={t("log.newPhone")}>
+                <input className={inputCls} value={newPt.phone} inputMode="tel" onChange={(e) => setNewPt({ ...newPt, phone: e.target.value })} />
+              </Field>
+              <span className="text-xs text-muted sm:col-span-2">{t("log.unidHint")}</span>
+            </div>
           ) : (
             <div className="mt-1 grid gap-3 sm:grid-cols-3">
               <Field label={t("log.newName")} required>
@@ -233,15 +278,16 @@ export function LogForm({
             <SearchSelect label={t("log.branch")} value={branchId} onChange={setBranchId} placeholder={t("log.branchPh")} options={branches.map((b) => ({ value: b.id, label: b.name }))} />
           </Field>
           <Field label={t("log.treatDate")} hint={t("log.treatHint")}>
-            <input className={inputCls} type="date" value={treatmentDate} onChange={(e) => setTreatmentDate(e.target.value)} />
+            <input className={inputCls} type="date" min="2000-01-01" max={today} value={treatmentDate} onChange={(e) => setTreatmentDate(e.target.value)} />
           </Field>
         </div>
 
-        <Group label={t("log.category")} hint={t("log.catHint")}>
-          <Choice label={t("log.category")} value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c, label: t(`enums.category.${c}`), desc: t(`enums.categoryDesc.${c}`) }))} />
+        {/* One line under each choice explains the picked option (no repeated text in the buttons). */}
+        <Group label={t("log.category")} hint={t(`enums.categoryDesc.${category}`)}>
+          <Choice label={t("log.category")} value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c, label: t(`enums.category.${c}`) }))} />
         </Group>
-        <Group label={t("log.severity")} hint={t("log.sevNote", { n: doneDays })}>
-          <Choice label={t("log.severity")} value={severity} onChange={setSeverity} options={SEVERITIES.map((s) => ({ value: s, label: t(`enums.severity.${s}`), desc: t(`enums.severityDesc.${s}`, { n: SLA_DAYS[s] }) }))} />
+        <Group label={t("log.severity")} hint={t(`enums.severityDesc.${severity}`, { n: doneDays })}>
+          <Choice label={t("log.severity")} value={severity} onChange={setSeverity} options={SEVERITIES.map((s) => ({ value: s, label: t(`enums.severity.${s}`) }))} />
         </Group>
         <Group label={t("log.priority")} hint={t(`enums.priorityNote.${priority}`)}>
           <Choice label={t("log.priority")} value={priority} onChange={setPriority} options={PRIORITIES.map((p) => ({ value: p, label: t(`enums.priority.${p}`) }))} />
@@ -252,7 +298,7 @@ export function LogForm({
         </Field>
 
         <Group label={t("log.chrono")} hint={t("log.chronoHint")}>
-          <ChronologyEditor onChange={setDoc} />
+          <ChronologyEditor onChange={setDoc} initial={initialDoc} />
           <FileAttach value={files} onChange={setFiles} className="mt-2" />
         </Group>
 
@@ -339,15 +385,6 @@ export function LogForm({
               </span>
             </div>
           ))}
-        </Card>
-        <Card className="flex flex-col gap-2 !bg-[#EEF7F8]">
-          <h2 className="m-0 text-base font-extrabold">{t("log.sayTitle")}</h2>
-          <span className="text-xs text-muted">{t("log.saySub")}</span>
-          <ol className="m-0 flex flex-col gap-1.5 pl-5 text-[13px]">
-            {list(dict, "log.say").map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ol>
         </Card>
         {dups.length ? (
           <Card className="flex flex-col gap-2 !bg-warn-soft">

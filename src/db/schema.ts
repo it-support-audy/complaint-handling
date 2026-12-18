@@ -20,7 +20,7 @@ import { relations } from "drizzle-orm";
 
 export const scopeEnum = pgEnum("data_scope", ["own", "branch", "area", "all"]);
 export const teamEnum = pgEnum("team", ["patrel", "branch", "management"]);
-export const sourceEnum = pgEnum("complaint_source", ["pr", "gr", "ots", "email", "sosmed", "survey"]);
+export const sourceEnum = pgEnum("complaint_source", ["pr", "gr", "ots", "email", "sosmed", "survey", "other"]);
 export const categoryEnum = pgEnum("complaint_category", ["clinical", "ops"]);
 export const severityEnum = pgEnum("complaint_severity", ["mild", "hard", "special"]);
 export const priorityEnum = pgEnum("complaint_priority", ["critical", "high", "medium", "low"]);
@@ -169,6 +169,8 @@ export const patients = pgTable(
     name: text("name").notNull(),
     phone: text("phone"),
     mrNumber: text("mr_number"),
+    /** Not identified yet (anonymous reviewer / survey respondent); cleared via "Identify patient". */
+    unidentified: boolean("unidentified").notNull().default(false),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("patients_name_idx").on(t.name)],
@@ -304,9 +306,14 @@ export const completions = pgTable("complaint_completions", {
   verifiedById: uuid("verified_by_id").references(() => users.id),
   verifiedAt: ts("verified_at"),
   scoreCompleteness: smallint("score_completeness").notNull(),
+  /** Speed of giving the solution to the patient (40). */
+  scoreSolution: smallint("score_solution").notNull().default(0),
   scoreResolved: smallint("score_resolved").notNull(),
   scoreFeedback: smallint("score_feedback").notNull(),
   scoreTotal: smallint("score_total").notNull(),
+  /** Set when Head of Patrel changed the score by hand. */
+  scoreEditedById: uuid("score_edited_by_id").references(() => users.id),
+  scoreEditedAt: ts("score_edited_at"),
   completedById: uuid("completed_by_id")
     .notNull()
     .references(() => users.id),

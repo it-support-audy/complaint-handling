@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { parseCsv, headerKey } from "@/lib/csv";
@@ -10,8 +10,9 @@ import { SOP_KINDS } from "@/lib/raport";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
 import { actionUser } from "@/server/session";
+import { validTaxonomyChain } from "@/server/taxonomy-chain";
 
-const { raportInputs, perfNotes, surveySamples, completions, sopViolations, notifications, branches, users } = schema;
+const { raportInputs, perfNotes, surveySamples, completions, sopViolations, notifications, branches, users, stageLog, taxonomyUnits } = schema;
 const uuid = z.uuid();
 const month = z.string().regex(MONTH_RE);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -142,6 +143,54 @@ export async function verifyTaxonomyAction(complaintId: string): Promise<ActionR
   });
 }
 
+const optUuid = z.union([uuid, z.literal(""), z.null()]).transform((v) => v || null);
+const verifyEditInput = z.object({
+  unitId: uuid,
+  domainId: uuid,
+  categoryId: uuid,
+  treatmentId: optUuid,
+  subTreatmentId: optUuid,
+  /** Who responded to the patient (stage "Direspons"); null keeps it as is. */
+  contactedById: optUuid,
+});
+export type VerifyEditInput = z.input<typeof verifyEditInput>;
+
+/** Fix the taxonomy and "who responded" of a closed case while verifying it (Patrel's Performance). */
+export async function editVerificationAction(complaintId: string, input: VerifyEditInput): Promise<ActionResult> {
+  return guarded(async () => {
+    const me = await actionUser("perf", "E");
+    const id = uuid.parse(complaintId);
+    const v = verifyEditInput.parse(input);
+    const [done] = await db.select().from(completions).where(eq(completions.complaintId, id));
+    if (!done) return fail("common.forbidden");
+    if (!(await validTaxonomyChain(v))) return fail("case.errComplete");
+    const [unit] = await db.select().from(taxonomyUnits).where(eq(taxonomyUnits.id, v.unitId));
+    if (!unit || (/dokter gigi/i.test(unit.name) && !done.doctorName)) return fail("case.errComplete");
+    let contact: { id: string } | undefined;
+    if (v.contactedById) {
+      [contact] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, v.contactedById), eq(users.active, true), ne(users.team, "management")));
+      if (!contact) return fail("common.failed");
+    }
+    await db.transaction(async (tx) => {
+      await tx
+        .update(completions)
+        .set({ unitId: v.unitId, domainId: v.domainId, categoryId: v.categoryId, treatmentId: v.treatmentId, subTreatmentId: v.subTreatmentId })
+        .where(eq(completions.complaintId, id));
+      if (contact) await tx.update(stageLog).set({ contactedById: contact.id }).where(and(eq(stageLog.complaintId, id), eq(stageLog.stage, 1)));
+    });
+    await audit(me, "taxonomy.edit", "complaint", id, {
+      from: { unitId: done.unitId, domainId: done.domainId, categoryId: done.categoryId, treatmentId: done.treatmentId, subTreatmentId: done.subTreatmentId },
+      to: v,
+    });
+    revalidatePath("/performance");
+    revalidatePath("/insights");
+    return { ok: true };
+  });
+}
+
 const sopInput = z.object({
   month: month,
   branchId: uuid,
@@ -153,6 +202,8 @@ const sopInput = z.object({
 export async function addSopAction(input: z.input<typeof sopInput>): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("perf", "E");
+    // Pricing SOP data is entered only by the Patrel team (from Insight).
+    if (me.team !== "patrel") return fail("common.forbidden");
     const v = sopInput.parse(input);
     await db.insert(sopViolations).values({ ...v, createdById: me.id });
     revalidatePath("/performance");
@@ -164,6 +215,8 @@ export async function addSopAction(input: z.input<typeof sopInput>): Promise<Act
 export async function deleteSopAction(id: string): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("perf", "E");
+    // Pricing SOP data is entered only by the Patrel team (from Insight).
+    if (me.team !== "patrel") return fail("common.forbidden");
     await db.delete(sopViolations).where(eq(sopViolations.id, uuid.parse(id)));
     await audit(me, "delete", "sop_violation", id);
     revalidatePath("/performance");
@@ -176,6 +229,8 @@ export async function deleteSopAction(id: string): Promise<ActionResult> {
 export async function importSopAction(text: string): Promise<ActionResult<{ imported: number; skipped: number }>> {
   return guarded(async () => {
     const me = await actionUser("perf", "E");
+    // Pricing SOP data is entered only by the Patrel team (from Insight).
+    if (me.team !== "patrel") return fail("common.forbidden");
     if (text.length > 1_000_000) return fail("survey.errFile");
     const rows = parseCsv(text);
     if (rows.length < 2) return fail("survey.errEmpty");

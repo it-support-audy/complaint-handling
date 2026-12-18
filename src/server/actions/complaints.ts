@@ -2,6 +2,9 @@
 
 import { onLeaveIds } from "@/server/away";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { mailCaseMembers } from "@/server/mailer";
+import { validTaxonomyChain } from "@/server/taxonomy-chain";
 import { and, desc, eq, ilike, inArray, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
@@ -14,17 +17,22 @@ import {
   SEVERITIES,
   SOLUTION_TYPES,
   SOURCES,
+  SCORE_MAX,
+  SLA_DAYS,
+  SOLUTION_DAYS,
   STAGE_CLOSED,
+  addDays,
   handlingScore,
+  jakartaDay,
   type Severity, awayReason } from "@/lib/domain";
-import { can, type Action } from "@/lib/rbac";
+import { SCORE_EDITOR_ROLE, can, type Action } from "@/lib/rbac";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
 import { autoJoinUserIds, createComplaintRecord } from "@/server/complaint-service";
 import { branchesForUser } from "@/server/queries";
 import { getCurrentUser, withVisibility, type CurrentUser } from "@/server/session";
 
-const { postBoosts, complaints, complaintMembers, complaintPosts, stageLog, completions, notifications, patients, branches, users, roles, taxonomyNodes, taxonomyUnits, auditLog } =
+const { postBoosts, complaints, complaintMembers, complaintPosts, stageLog, completions, notifications, patients, branches, users, roles, taxonomyUnits, auditLog, surveyResponses, googleReviews } =
   schema;
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -32,6 +40,8 @@ const fail = (error: string): { ok: false; error: string } => ({ ok: false, erro
 
 const uuid = z.string().uuid();
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+/** A real calendar day with a 4-digit year, from 2000 up to today (no typo years like 202666). */
+const pastDate = dateStr.refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && d >= "2000-01-01" && d <= jakartaDay(), "date");
 
 async function userWith(mod: "log" | "case", action: Action): Promise<CurrentUser | null> {
   const user = await getCurrentUser();
@@ -161,7 +171,7 @@ const newComplaintSchema = z.object({
   summary: z.string().trim().min(3).max(200),
   chronology: z.unknown(),
   branchId: uuid,
-  treatmentDate: z.union([dateStr, z.literal("")]),
+  treatmentDate: z.union([pastDate, z.literal("")]),
   patient: z.union([
     z.object({ mode: z.literal("existing"), id: uuid, mrNumber: z.string().trim().max(40).optional() }),
     z.object({
@@ -170,7 +180,15 @@ const newComplaintSchema = z.object({
       phone: z.string().trim().max(40),
       mrNumber: z.string().trim().max(40),
     }),
+    /** Not identified yet (anonymous reviewer / survey respondent): a placeholder name, identified later in the case. */
+    z.object({
+      mode: z.literal("unidentified"),
+      name: z.string().trim().max(120),
+      phone: z.string().trim().max(40),
+    }),
   ]),
+  /** The survey answer or Google review this complaint is raised from ("Raise as complaint"). */
+  origin: z.object({ kind: z.enum(["survey", "review"]), id: uuid }).nullable().optional(),
   extraMemberIds: z.array(uuid).max(30),
   attachmentIds: z.array(uuid).max(5).optional().default([]),
   /** "Call back today before 17:00" was promised to the patient. */
@@ -205,7 +223,11 @@ export async function createComplaintAction(input: z.input<typeof newComplaintSc
   const extraIds = v.extraMemberIds.filter((id) => extra.some((u) => u.id === id));
 
   const doc = sanitizeDoc(v.chronology);
-  const { id, code } = await createComplaintRecord({
+  // A survey answer / review can only be raised once; checked before the case is made.
+  const origin = v.origin ? await raisableOrigin(user, v.origin) : null;
+  if (v.origin && !origin) return fail("survey.errRaised");
+
+  const { id, code, notified } = await createComplaintRecord({
     source: v.source,
     category: v.category,
     severity: v.severity,
@@ -218,16 +240,50 @@ export async function createComplaintAction(input: z.input<typeof newComplaintSc
     patient:
       v.patient.mode === "existing"
         ? { id: v.patient.id }
-        : { name: v.patient.name, phone: v.patient.phone || null, mrNumber: v.patient.mrNumber || null },
+        : v.patient.mode === "unidentified"
+          ? { name: v.patient.name || "Pasien belum teridentifikasi", phone: v.patient.phone || null, mrNumber: null, unidentified: true }
+          : { name: v.patient.name, phone: v.patient.phone || null, mrNumber: v.patient.mrNumber || null },
     extraMemberIds: extraIds,
     createdById: user.id,
   });
+  if (origin) await linkOrigin(user, origin, id, code);
+  after(() => mailCaseMembers(id, notified, user.name, "new"));
   await linkAttachments(db, user.id, v.attachmentIds, { complaintId: id });
   // Images pasted into the chronology belong to the case too (not listed as separate files).
   await linkAttachments(db, user.id, docImageIds(doc), { complaintId: id }, 30);
   if (v.callback) await db.update(complaints).set({ callbackDueAt: callbackDeadline() }).where(eq(complaints.id, id));
   touch(code);
   return { ok: true, code, canOpen: can(user.role.permissions, "case", "V") };
+}
+
+type Origin = { kind: "survey" | "review"; id: string };
+
+/** The survey answer / review exists in the user's branches, was not raised yet, and the user may raise it. */
+async function raisableOrigin(user: CurrentUser, o: Origin): Promise<Origin | null> {
+  const perms = user.role.permissions;
+  const allowed = (await branchesForUser(user)).map((b) => b.id);
+  if (!allowed.length) return null;
+  if (o.kind === "survey") {
+    if (!can(perms, "survey", "E")) return null;
+    const [r] = await db
+      .select({ id: surveyResponses.id })
+      .from(surveyResponses)
+      .where(and(eq(surveyResponses.id, o.id), inArray(surveyResponses.branchId, allowed), isNull(surveyResponses.complaintId)));
+    return r ? o : null;
+  }
+  if (!can(perms, "reviews", "E")) return null;
+  const [r] = await db
+    .select({ id: googleReviews.id })
+    .from(googleReviews)
+    .where(and(eq(googleReviews.id, o.id), inArray(googleReviews.branchId, allowed), isNull(googleReviews.complaintId)));
+  return r ? o : null;
+}
+
+async function linkOrigin(user: CurrentUser, o: Origin, complaintId: string, code: string) {
+  if (o.kind === "survey") await db.update(surveyResponses).set({ complaintId }).where(and(eq(surveyResponses.id, o.id), isNull(surveyResponses.complaintId)));
+  else await db.update(googleReviews).set({ complaintId }).where(and(eq(googleReviews.id, o.id), isNull(googleReviews.complaintId)));
+  await db.insert(auditLog).values({ userId: user.id, action: "raise", entity: o.kind, entityId: o.id, detail: { code } });
+  revalidatePath(o.kind === "survey" ? "/surveys" : "/reviews");
 }
 
 /* ---------------- conversation ---------------- */
@@ -393,6 +449,7 @@ export async function callOutAction(code: string, userIds: string[], note: strin
     .from(users)
     .where(and(inArray(users.id, ids.data), eq(users.active, true), ne(users.id, user.id)));
   const names: string[] = [];
+  const newly: string[] = [];
   await db.transaction(async (tx) => {
     for (const target of targets) {
       const added = await tx
@@ -402,6 +459,7 @@ export async function callOutAction(code: string, userIds: string[], note: strin
         .returning({ userId: complaintMembers.userId });
       names.push(target.name);
       if (added.length) {
+        newly.push(target.id);
         await tx.insert(notifications).values({ userId: target.id, complaintId: c.id, kind: "callout", actorId: user.id, note: text });
         await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `called:${target.name}` });
       } else {
@@ -411,6 +469,7 @@ export async function callOutAction(code: string, userIds: string[], note: strin
       }
     }
   });
+  if (newly.length) after(() => mailCaseMembers(c.id, newly, user.name, "added"));
   touch(c.code);
   return { ok: true, names };
 }
@@ -486,7 +545,7 @@ const completeSchema = z.object({
   source: z.enum(SOURCES),
   classification: z.enum(CLASSIFICATIONS),
   priority: z.enum(PRIORITIES),
-  treatmentDate: dateStr,
+  treatmentDate: pastDate,
   paymentMethod: z.enum(PAYMENT_METHODS),
   patientType: z.enum(["old", "new"]),
   patientResponse: z.enum(["pos", "neg"]),
@@ -502,7 +561,7 @@ const completeSchema = z.object({
   hasIo: z.boolean(),
   chronologyText: z.string().trim().min(1).max(10_000),
   solutionType: z.enum(SOLUTION_TYPES),
-  solutionDate: dateStr,
+  solutionDate: pastDate,
   solutionText: z.string().trim().min(1).max(10_000),
   rootCauseCategory: z.enum(ROOT_CAUSE_CATEGORIES),
   rootCause: z.string().trim().max(5000),
@@ -520,30 +579,7 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
   const c = await visibleCase(user, code);
   if (!c || c.status !== "open") return fail("common.forbidden");
 
-  // The taxonomy picks must form one chain: domain › category › treatment › sub-treatment.
-  const ids = [v.domainId, v.categoryId, v.treatmentId, v.subTreatmentId].filter((x): x is string => Boolean(x));
-  const nodes = await db.select().from(taxonomyNodes).where(inArray(taxonomyNodes.id, ids));
-  const node = (id: string | null) => nodes.find((n) => n.id === id);
-  const domain = node(v.domainId);
-  const category = node(v.categoryId);
-  const treatment = node(v.treatmentId);
-  const sub = node(v.subTreatmentId);
-  if (!domain || domain.level !== 1 || !category || category.parentId !== domain.id) return fail("case.errComplete");
-  const [hasTreatments] = await db
-    .select({ id: taxonomyNodes.id })
-    .from(taxonomyNodes)
-    .where(and(eq(taxonomyNodes.parentId, category.id), eq(taxonomyNodes.active, true)))
-    .limit(1);
-  if (hasTreatments ? !treatment || treatment.parentId !== category.id : Boolean(v.treatmentId)) return fail("case.errComplete");
-  // Sub-treatment is required as soon as the chosen treatment has sub-items.
-  const [hasSubs] = treatment
-    ? await db
-        .select({ id: taxonomyNodes.id })
-        .from(taxonomyNodes)
-        .where(and(eq(taxonomyNodes.parentId, treatment.id), eq(taxonomyNodes.active, true)))
-        .limit(1)
-    : [];
-  if (hasSubs ? !sub || sub.parentId !== treatment!.id : Boolean(v.subTreatmentId)) return fail("case.errComplete");
+  if (!(await validTaxonomyChain(v))) return fail("case.errComplete");
   const [unit] = await db.select().from(taxonomyUnits).where(eq(taxonomyUnits.id, v.unitId));
   if (!unit) return fail("case.errComplete");
   const isDoctor = /dokter gigi/i.test(unit.name);
@@ -555,6 +591,8 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
     hasIo: v.hasIo,
     hasChronology: true,
     hasSolution: true,
+    // Solution speed: the solution date (start of that day, Jakarta) within the solution target.
+    solutionOnTime: new Date(`${v.solutionDate}T00:00:00+07:00`).getTime() <= addDays(c.createdAt, SOLUTION_DAYS[c.severity]).getTime(),
     resolvedOnTime: now.getTime() <= c.resolveDueAt.getTime(),
     positiveResponse: v.patientResponse === "pos",
   });
@@ -584,6 +622,7 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
       rootCauseCategory: v.rootCauseCategory,
       rootCause: v.rootCause || null,
       scoreCompleteness: scores.completeness,
+      scoreSolution: scores.solution,
       scoreResolved: scores.resolved,
       scoreFeedback: scores.feedback,
       scoreTotal: scores.total,
@@ -631,4 +670,136 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
   });
   touch(c.code);
   return { ok: true, score: scores.total };
+}
+
+/* ---------------- edit case info / identify patient / score ---------------- */
+
+const caseInfoSchema = z.object({
+  source: z.enum(SOURCES),
+  category: z.enum(CATEGORIES),
+  priority: z.enum(PRIORITIES),
+  severity: z.enum(SEVERITIES),
+  branchId: uuid,
+  treatmentDate: z.union([pastDate, z.literal("")]),
+  patient: z.object({
+    name: z.string().trim().min(2).max(120),
+    phone: z.string().trim().max(40),
+    mrNumber: z.string().trim().max(40),
+    /** Ticked when the patient behind an anonymous review / survey answer is now known. */
+    identified: z.boolean(),
+  }),
+});
+export type CaseInfoInput = z.input<typeof caseInfoSchema>;
+
+/**
+ * Corrects the case header: channel, category, priority, classification (the resolution deadline
+ * follows it), branch, treatment date and the patient's name / phone / MR number.
+ */
+export async function updateCaseInfoAction(code: string, input: CaseInfoInput): Promise<Result> {
+  const user = await userWith("case", "E");
+  if (!user) return fail("common.forbidden");
+  const parsed = caseInfoSchema.safeParse(input);
+  if (!parsed.success) return fail("log.errRequired");
+  const v = parsed.data;
+  const c = await visibleCase(user, code);
+  if (!c) return fail("common.forbidden");
+  if (c.status !== "open" && user.team !== "patrel") return fail("common.forbidden");
+  if (v.branchId !== c.branchId && !(await branchesForUser(user, true)).some((b) => b.id === v.branchId)) return fail("common.forbidden");
+  const [p] = await db.select().from(patients).where(eq(patients.id, c.patientId));
+  if (!p) return fail("common.failed");
+
+  const changed: Record<string, [unknown, unknown]> = {};
+  const diff = (key: string, before: unknown, after: unknown) => {
+    if ((before ?? "") !== (after ?? "")) changed[key] = [before ?? null, after ?? null];
+  };
+  diff("source", c.source, v.source);
+  diff("category", c.category, v.category);
+  diff("priority", c.priority, v.priority);
+  diff("severity", c.severity, v.severity);
+  diff("branchId", c.branchId, v.branchId);
+  diff("treatmentDate", c.treatmentDate, v.treatmentDate || null);
+  diff("patientName", p.name, v.patient.name);
+  diff("patientPhone", p.phone, v.patient.phone || null);
+  diff("patientMr", p.mrNumber, v.patient.mrNumber || null);
+  const identify = p.unidentified && v.patient.identified;
+  if (identify) changed.identified = [false, true];
+  if (!Object.keys(changed).length) return { ok: true };
+
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    await tx
+      .update(patients)
+      .set({ name: v.patient.name, phone: v.patient.phone || null, mrNumber: v.patient.mrNumber || null, ...(identify ? { unidentified: false } : {}) })
+      .where(eq(patients.id, p.id));
+    await tx
+      .update(complaints)
+      .set({
+        source: v.source,
+        category: v.category,
+        priority: v.priority,
+        severity: v.severity,
+        branchId: v.branchId,
+        treatmentDate: v.treatmentDate || null,
+        // A new classification moves the resolution deadline (counted from when the case was logged).
+        ...(v.severity !== c.severity ? { resolveDueAt: addDays(c.createdAt, SLA_DAYS[v.severity]) } : {}),
+        updatedAt: now,
+      })
+      .where(eq(complaints.id, c.id));
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `${identify ? "identified" : "edited"}:${user.name}`, createdAt: now });
+    await tx.insert(auditLog).values({ userId: user.id, action: identify ? "identify" : "edit", entity: "complaint", entityId: c.code, detail: changed });
+  });
+  touch(c.code);
+  return { ok: true };
+}
+
+const scoreSchema = z.object({
+  solution: z.number().int().min(0).max(SCORE_MAX.solution),
+  feedback: z.number().int().min(0).max(SCORE_MAX.feedback),
+  completeness: z.number().int().min(0).max(SCORE_MAX.completeness),
+  resolved: z.number().int().min(0).max(SCORE_MAX.resolved),
+  note: z.string().trim().min(3).max(500),
+});
+export type ScoreInput = z.input<typeof scoreSchema>;
+
+/** Head of Patrel may correct the handling score of a closed case by hand (with a reason). */
+export async function editScoreAction(code: string, input: ScoreInput): Promise<Result<{ total: number }>> {
+  const user = await getCurrentUser();
+  if (!user || user.role.key !== SCORE_EDITOR_ROLE) return fail("common.forbidden");
+  const parsed = scoreSchema.safeParse(input);
+  if (!parsed.success) return fail("case.errScore");
+  const v = parsed.data;
+  const c = await visibleCase(user, code);
+  if (!c || c.status !== "closed") return fail("common.forbidden");
+  const [k] = await db.select().from(completions).where(eq(completions.complaintId, c.id));
+  if (!k) return fail("common.forbidden");
+  const total = v.solution + v.feedback + v.completeness + v.resolved;
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    await tx
+      .update(completions)
+      .set({
+        scoreSolution: v.solution,
+        scoreFeedback: v.feedback,
+        scoreCompleteness: v.completeness,
+        scoreResolved: v.resolved,
+        scoreTotal: total,
+        scoreEditedById: user.id,
+        scoreEditedAt: now,
+      })
+      .where(eq(completions.complaintId, c.id));
+    await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `score:${k.scoreTotal}|${total}|${v.note}`, createdAt: now });
+    await tx.insert(auditLog).values({
+      userId: user.id,
+      action: "score.edit",
+      entity: "complaint",
+      entityId: c.code,
+      detail: {
+        before: { solution: k.scoreSolution, feedback: k.scoreFeedback, completeness: k.scoreCompleteness, resolved: k.scoreResolved, total: k.scoreTotal },
+        after: { ...v, total },
+      },
+    });
+  });
+  touch(c.code);
+  revalidatePath("/performance");
+  return { ok: true, total };
 }

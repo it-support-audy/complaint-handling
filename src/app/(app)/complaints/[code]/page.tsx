@@ -9,14 +9,15 @@ import { Card, PRIORITY_TONE, Pill, SLA_TONE } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/domain";
-import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, can } from "@/lib/rbac";
+import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, SCORE_EDITOR_ROLE, can } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
 import { docImageIds, type RichNode } from "@/lib/rich";
-import { activeUsers } from "@/server/queries";
+import { activeUsers, branchesForUser } from "@/server/queries";
 import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
 import { CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
 import { CompensationCard, type CompItem } from "./compensation";
+import { EditCaseInfo, EditScore, type CaseInfo } from "./case-info";
 import { AiSummaryCard, type AiSummaryData } from "./ai-summary";
 import { aiEnabled } from "@/server/ai-summary";
 
@@ -116,6 +117,19 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   const open = c.status === "open";
   const canEdit = open && can(perms, "case", "E");
   const canClose = open && can(perms, "case", "A");
+  // Header corrections: anyone who may edit the case while it is open; Patrel also after closing.
+  const canEditInfo = can(perms, "case", "E") && (open || user.team === "patrel");
+  const infoBranches = canEditInfo ? (await branchesForUser(user, true)).map((b) => ({ id: b.id, name: b.name })) : [];
+  if (canEditInfo && !infoBranches.some((b) => b.id === c.branchId)) infoBranches.push({ id: c.branch.id, name: c.branch.name });
+  const caseInfo: CaseInfo = {
+    source: c.source,
+    category: c.category,
+    priority: c.priority,
+    severity: c.severity,
+    branchId: c.branchId,
+    treatmentDate: c.treatmentDate ?? "",
+    patient: { name: c.patient.name, phone: c.patient.phone ?? "", mrNumber: c.patient.mrNumber ?? "", unidentified: c.patient.unidentified },
+  };
   const stages = list(dict, "enums.stage");
   const now = new Date();
   const myInvite = c.members.find((m) => m.userId === user.id && m.pending);
@@ -206,6 +220,12 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     if (key === "left") return t("case.left", { name: arg });
     if (key === "handover") return t("case.handedOver", { name: arg });
     if (key === "closed") return t("case.closedPost", { score: arg });
+    if (key === "edited") return t("caseInfo.editedPost", { name: arg });
+    if (key === "identified") return t("caseInfo.identifiedPost", { name: arg });
+    if (key === "score") {
+      const [from, to, ...note] = arg.split("|");
+      return t("score.post", { from, to, note: note.join("|") });
+    }
     if (key === "comp") {
       const [state, type, total] = arg.split("|");
       return t(`comp.post.${state}`, { type: t(`comp.type.${type}`), total: rupiah(Number(total)) });
@@ -315,6 +335,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
             <Pill tone={open ? "brand" : "ok"}>{open ? stages[c.stage] : t("enums.closed")}</Pill>
           </div>
           <span className="text-sm text-soft">
+            {c.patient.unidentified ? <Pill tone="warn" className="mr-1.5">{t("caseInfo.unidPill")}</Pill> : null}
             <strong>{c.patient.name}</strong>
             {c.patient.mrNumber ? ` · ${t("log.mr")} ${c.patient.mrNumber}` : ""}
             {c.patient.phone ? ` · ${c.patient.phone}` : ""} · {c.branch.name}
@@ -322,9 +343,20 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          {canEditInfo ? <EditCaseInfo code={c.code!} info={caseInfo} branches={infoBranches} /> : null}
           <HeaderTools />
         </div>
       </div>
+
+      {c.patient.unidentified ? (
+        <Card className="flex flex-wrap items-center gap-3 !bg-warn-soft !py-3">
+          <span className="flex min-w-[220px] flex-1 flex-col">
+            <strong className="text-sm text-warn">{t("caseInfo.unidTitle")}</strong>
+            <span className="text-[13px] text-soft">{t("caseInfo.unidText")}</span>
+          </span>
+          {canEditInfo ? <EditCaseInfo code={c.code!} info={caseInfo} branches={infoBranches} identify /> : null}
+        </Card>
+      ) : null}
 
       {c.completion ? (
         <Card className="flex flex-wrap items-center gap-4 !bg-ok-soft">
@@ -335,12 +367,22 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
             </span>
             <span className="text-[13px] text-soft">
               {t("case.scoreParts", {
+                s: c.completion.scoreSolution,
+                c: c.completion.scoreFeedback,
                 a: c.completion.scoreCompleteness,
                 b: c.completion.scoreResolved,
-                c: c.completion.scoreFeedback,
               })}
+              {c.completion.scoreEditedAt ? ` · ${t("score.edited", { date: fmtDate(c.completion.scoreEditedAt, locale, true) })}` : ""}
             </span>
           </span>
+          {user.role.key === SCORE_EDITOR_ROLE ? (
+            <span className="ml-auto">
+              <EditScore
+                code={c.code!}
+                score={{ solution: c.completion.scoreSolution, feedback: c.completion.scoreFeedback, completeness: c.completion.scoreCompleteness, resolved: c.completion.scoreResolved }}
+              />
+            </span>
+          ) : null}
         </Card>
       ) : null}
 

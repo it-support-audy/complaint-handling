@@ -1,9 +1,10 @@
 import type { NextRequest } from "next/server";
 import { getI18n } from "@/i18n/server";
-import { monthKey, pickMonth, shiftMonth } from "@/lib/period";
+import { monthKey, shiftMonth } from "@/lib/period";
+import { parseSlicer } from "@/lib/slicer";
 import { can } from "@/lib/rbac";
 import { branchesForUser } from "@/server/queries";
-import { raportRows } from "@/server/raport";
+import { raportPeriod } from "@/server/raport";
 import { getCurrentUser } from "@/server/session";
 import { xlsxResponse } from "@/server/xlsx";
 
@@ -12,10 +13,10 @@ export async function GET(request: NextRequest) {
   if (!user || !can(user.role.permissions, "raport", "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
   const sp = request.nextUrl.searchParams;
-  const month = pickMonth(sp.get("month"), shiftMonth(monthKey(), -1));
   const allowed = (await branchesForUser(user)).map((b) => b.id);
-  const ids = allowed.includes(sp.get("branch") ?? "") ? [sp.get("branch")!] : allowed;
-  const rows = await raportRows(month, ids);
+  const sl = parseSlicer(Object.fromEntries(sp.entries()), allowed, shiftMonth(monthKey(), -1));
+  const month = sl.keys.length === 1 ? sl.keys[0] : `${sl.keys[0]}_${sl.keys[sl.keys.length - 1]}`;
+  const rows = await raportPeriod(sl.keys, sl.branchIds);
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return xlsxResponse(
     `raport-clinic-${month}.xlsx`,

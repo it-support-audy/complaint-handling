@@ -4,13 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition } from "react";
 import { ErrorNote, Field, Pill, btnCls, cn, inputCls } from "@/components/ui";
+import { SearchSelect } from "@/components/search-select";
 import { useI18n } from "@/i18n/client";
 import { ASPECT_NAMES, SURVEY_TAGS, aspectColors } from "@/lib/survey";
 import {
   connectSurveySheetAction,
   deleteSurveyBatchAction,
   importSurveyAction,
-  raiseSurveyAction,
   syncSurveySheetAction,
   tagSurveyAction,
 } from "@/server/actions/surveys";
@@ -193,12 +193,6 @@ function ResponseEditor({ item, canRaise, onDone }: { item: ResponseItem; canRai
         onDone();
       }
     });
-  const raise = () =>
-    start(async () => {
-      const res = await raiseSurveyAction(item.id);
-      if (!res.ok) return setErr(t(res.error));
-      router.push(`/complaints/${res.code}`);
-    });
   return (
     <div className="flex flex-col gap-3">
       {item.name || item.phone ? (
@@ -256,9 +250,10 @@ function ResponseEditor({ item, canRaise, onDone }: { item: ResponseItem; canRai
               <Pill tone="special">{item.complaintCode}</Pill>
             </Link>
           ) : item.low && canRaise ? (
-            <button type="button" className={btnCls("danger", "sm")} disabled={busy} onClick={raise}>
+            // Goes through "Log a complaint" (pre-filled) so the case is checked before it is made.
+            <Link href={`/complaints/new?from=survey:${item.id}`} className={btnCls("danger", "sm")}>
               {t("survey.raise")}
-            </button>
+            </Link>
           ) : null}
         </span>
       </div>
@@ -267,70 +262,103 @@ function ResponseEditor({ item, canRaise, onDone }: { item: ResponseItem; canRai
   );
 }
 
-/** Google Sheets connection of the survey form: link, status, "sync now", and an automatic sync when stale. */
+export type SheetItem = { branchId: string | null; name: string; url: string; status: string; error: string };
+
+/**
+ * Google Sheets connections of the survey form: one shared sheet (rows matched by the branch
+ * column) and/or one sheet per branch (every row lands in that branch). Status, "sync now", and an
+ * automatic sync when a connection is stale.
+ */
 export function SheetConnect({
   canManage,
-  url,
-  status,
-  error,
+  sheets,
+  branches,
   stale,
 }: {
   canManage: boolean;
-  url: string;
-  status: string;
-  error: string;
+  sheets: SheetItem[];
+  branches: { id: string; name: string }[];
   stale: boolean;
 }) {
   const { t } = useI18n();
   const router = useRouter();
   const [busy, start] = useTransition();
-  const [v, setV] = useState(url);
+  const [branchId, setBranchId] = useState("");
+  const [v, setV] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const ran = useRef(false);
   useEffect(() => {
-    if (!url || !stale || ran.current) return;
+    if (!sheets.length || !stale || ran.current) return;
     ran.current = true;
     void syncSurveySheetAction(false).then((res) => {
       if (res.ok && res.added) router.refresh();
     });
-  }, [url, stale, router]);
+  }, [sheets.length, stale, router]);
   const sync = () =>
     start(async () => {
       const res = await syncSurveySheetAction(true);
       setMsg(res.ok ? { ok: true, text: t("survey.sheetAdded", { n: res.added }) } : { ok: false, text: t(res.error) });
       router.refresh();
     });
-  const connect = () =>
+  const connect = (url: string, branch: string | null) =>
     start(async () => {
-      const res = await connectSurveySheetAction(v);
-      setMsg(res.ok ? { ok: true, text: v.trim() ? t("survey.sheetAdded", { n: res.added }) : t("survey.sheetOff") } : { ok: false, text: t(res.error) });
-      if (res.ok) router.refresh();
+      const res = await connectSurveySheetAction(url, branch);
+      setMsg(res.ok ? { ok: true, text: url.trim() ? t("survey.sheetAdded", { n: res.added }) : t("survey.sheetOff") } : { ok: false, text: t(res.error) });
+      if (res.ok) {
+        setV("");
+        router.refresh();
+      }
     });
   return (
     <div className="flex flex-col gap-2.5">
-      {url ? (
-        <div className="flex flex-wrap items-center gap-2 text-[13px]">
-          <Pill tone={error ? "breach" : "ok"}>{error ? t("survey.sheetError") : t("survey.sheetOn")}</Pill>
-          <span className="text-muted">{status}</span>
-          <button type="button" className={btnCls("outline", "sm") + " ml-auto"} disabled={busy} onClick={sync}>
-            {busy ? t("common.loading") : t("survey.sheetSync")}
-          </button>
+      {sheets.length ? (
+        <div className="flex flex-col divide-y divide-line rounded-xl border border-line">
+          {sheets.map((s) => (
+            <div key={s.branchId ?? "shared"} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-[13px]">
+              <span className="font-bold">{s.name}</span>
+              <Pill tone={s.error ? "breach" : "ok"}>{s.error ? t("survey.sheetError") : t("survey.sheetOn")}</Pill>
+              <span className="text-muted">{s.status}</span>
+              {s.error ? <span className="w-full text-xs font-semibold text-special">{t(s.error)}</span> : null}
+              {canManage ? (
+                <button type="button" className={btnCls("ghost", "sm") + " ml-auto"} disabled={busy} onClick={() => connect("", s.branchId)}>
+                  {t("survey.sheetDisconnect")}
+                </button>
+              ) : null}
+            </div>
+          ))}
         </div>
       ) : null}
-      {error ? <ErrorNote>{t(error)}</ErrorNote> : null}
+      {sheets.length ? (
+        <button type="button" className={btnCls("outline", "sm") + " self-start"} disabled={busy} onClick={sync}>
+          {busy ? t("common.loading") : t("survey.sheetSync")}
+        </button>
+      ) : null}
       {canManage ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="url"
-            className={inputCls + " min-w-0 flex-1"}
-            placeholder="https://docs.google.com/spreadsheets/d/…"
-            aria-label={t("survey.sheetUrl")}
-            value={v}
-            onChange={(e) => (setV(e.target.value), setMsg(null))}
-          />
-          <button type="button" className={btnCls("primary", "sm")} disabled={busy || v.trim() === url} onClick={connect}>
-            {url && !v.trim() ? t("survey.sheetDisconnect") : t("survey.sheetConnect")}
-          </button>
+        <div className="flex flex-col gap-2 rounded-xl bg-canvas p-3">
+          <span className="text-[13px] font-bold">{t("survey.sheetAdd")}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchSelect
+              className="w-64"
+              label={t("common.branch")}
+              value={branchId}
+              onChange={setBranchId}
+              allowEmpty
+              emptyLabel={t("survey.sheetShared")}
+              options={branches.map((b) => ({ value: b.id, label: b.name }))}
+            />
+            <input
+              type="url"
+              className={inputCls + " min-w-0 flex-1"}
+              placeholder="https://docs.google.com/spreadsheets/d/…"
+              aria-label={t("survey.sheetUrl")}
+              value={v}
+              onChange={(e) => (setV(e.target.value), setMsg(null))}
+            />
+            <button type="button" className={btnCls("primary", "sm")} disabled={busy || !v.trim()} onClick={() => connect(v, branchId || null)}>
+              {t("survey.sheetConnect")}
+            </button>
+          </div>
+          <span className="text-xs text-muted">{t("survey.sheetBranchHint")}</span>
         </div>
       ) : null}
       {msg ? msg.ok ? <span className="text-[13px] font-semibold text-ok">{msg.text}</span> : <ErrorNote>{msg.text}</ErrorNote> : null}

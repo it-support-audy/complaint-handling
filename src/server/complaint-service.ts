@@ -15,7 +15,7 @@ export type NewComplaintInput = {
   chronologyText: string;
   branchId: string;
   treatmentDate: string | null;
-  patient: { id: string } | { name: string; phone: string | null; mrNumber: string | null };
+  patient: { id: string } | { name: string; phone: string | null; mrNumber: string | null; unidentified?: boolean };
   extraMemberIds: string[];
   createdById: string;
   /** Only the seed overrides this, to spread demo cases over time. */
@@ -133,6 +133,7 @@ export async function createComplaintRecord(input: NewComplaintInput) {
         })),
       );
     }
-    return { id: row.id, code };
+    /** notified: members told about the new case (everyone but the creator), e.g. for e-mail. */
+    return { id: row.id, code, notified: notify };
   });
 }

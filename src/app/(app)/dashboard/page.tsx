@@ -2,13 +2,16 @@ import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
+import { PeriodSlicer } from "@/components/period-slicer";
 import { HeaderTools } from "@/components/header-tools";
 import { Avatar, Card, PageHeader, Pill, SLA_TONE, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, list } from "@/i18n/shared";
 import { parseLayout } from "@/lib/dash";
 import { SEVERITIES, SOURCES, STAGE_CLOSED, type Severity } from "@/lib/domain";
+import { monthKey } from "@/lib/period";
 import { can } from "@/lib/rbac";
+import { parseOptionalSlicer, slicerQuery } from "@/lib/slicer";
 import { DashCards } from "./dash-cards";
 import { branchesForUser, fetchComplaints, slaInfo } from "@/server/queries";
 import { requirePermission } from "@/server/session";
@@ -22,40 +25,31 @@ const STUCK: { severity: Severity; bar: string }[] = [
 
 const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-base sm:text-sm";
 
-function monthOptions(locale: string) {
-  const now = new Date();
-  return Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
-    return {
-      value: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
-      label: new Intl.DateTimeFormat(locale === "id" ? "id-ID" : "en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(d),
-    };
-  });
-}
-
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("dash");
   const { t, locale, dict } = await getI18n();
   const sp = await searchParams;
   const status = sp.status === "closed" || sp.status === "all" ? sp.status : "open";
-  const month = /^\d{4}-\d{2}$/.test(sp.month ?? "") ? sp.month! : "all";
   const branchList = await branchesForUser(user);
-  const branchId = branchList.some((b) => b.id === sp.branch) ? sp.branch : undefined;
-
-  let from: Date | undefined, to: Date | undefined;
-  if (month !== "all") {
-    const [y, m] = month.split("-").map(Number);
-    from = new Date(`${y}-${String(m).padStart(2, "0")}-01T00:00:00+07:00`);
-    to = new Date(m === 12 ? `${y + 1}-01-01T00:00:00+07:00` : `${y}-${String(m + 1).padStart(2, "0")}-01T00:00:00+07:00`);
-  }
+  // Year → months → branches; no year = all time (open cases of any month).
+  const per = parseOptionalSlicer(sp, branchList.map((b) => b.id));
+  const thisYear = Number(monthKey().slice(0, 4));
   const [rows, [me]] = await Promise.all([
-    fetchComplaints(user, { mod: "dash", status: status === "all" ? undefined : status, branchId, from, to }),
+    fetchComplaints(user, {
+      mod: "dash",
+      status: status === "all" ? undefined : status,
+      branchIds: per.pickedBranches,
+      from: per.range?.[0],
+      to: per.range?.[1],
+    }).then((list) => (per.keys ? list.filter((r) => per.keys.has(monthKey(r.createdAt))) : list)),
     db.select({ dashLayout: schema.users.dashLayout }).from(schema.users).where(eq(schema.users.id, user.id)),
   ]);
   const cards = me?.dashLayout ? parseLayout(me.dashLayout) : parseLayout(null);
   const canOpen = can(user.role.permissions, "case", "V");
   const ch = SOURCES.find((s) => s === sp.ch);
-  const query = new URLSearchParams(Object.entries({ branch: branchId, month, status }).filter((e): e is [string, string] => Boolean(e[1])));
+  const query = per.sl
+    ? slicerQuery(per.sl, per.pickedBranches, { status })
+    : new URLSearchParams([...(per.pickedBranches ? [["b", per.pickedBranches.join(",")]] : []), ["status", status]]).toString();
   const now = new Date();
   const open = rows.filter((r) => r.status === "open");
   const pastSla = open.filter((r) => r.resolveDueAt < now).length;
@@ -79,23 +73,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader title={t("dash.title")} sub={t("dash.sub")}>
+        <PeriodSlicer
+          year={per.sl?.year ?? null}
+          months={per.sl?.months ?? []}
+          years={[thisYear, thisYear - 1, thisYear - 2]}
+          branches={branchList.map((b) => ({ id: b.id, name: b.name }))}
+          branchIds={per.pickedBranches ?? []}
+          allTimeLabel={t("dash.allTime")}
+        />
         <AutoForm action="/dashboard" className="flex flex-wrap items-center gap-2.5">
-          <select name="branch" defaultValue={branchId ?? ""} aria-label={t("common.branch")} className={selectCls}>
-            <option value="">{t("dash.allBranches")}</option>
-            {branchList.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <select name="month" defaultValue={month} aria-label="Month" className={selectCls}>
-            <option value="all">{t("dash.allTime")}</option>
-            {monthOptions(locale).map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+          {per.sl ? <input type="hidden" name="y" value={per.sl.year} /> : null}
+          {per.sl ? <input type="hidden" name="m" value={per.sl.allMonths ? "all" : per.sl.months.join(",")} /> : null}
+          {per.pickedBranches ? <input type="hidden" name="b" value={per.pickedBranches.join(",")} /> : null}
           <select name="status" defaultValue={status} aria-label={t("common.status")} className={selectCls}>
             <option value="open">{t("enums.ongoing")}</option>
             <option value="closed">{t("enums.closed")}</option>

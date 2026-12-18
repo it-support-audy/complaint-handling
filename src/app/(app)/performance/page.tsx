@@ -12,7 +12,7 @@ import { SOP_KINDS } from "@/lib/raport";
 import { can } from "@/lib/rbac";
 import { avg as avgMs, frtStats } from "@/server/frt";
 import { requirePermission } from "@/server/session";
-import { DailyReport, NoteInput, SampleTable, SopForm, SopDelete, VerifyButton } from "./perf-client";
+import { DailyReport, EditVerification, NoteInput, SampleTable, SopDelete, VerifyButton } from "./perf-client";
 
 const PERIODS = ["day", "month", "quarter"] as const;
 
@@ -35,19 +35,20 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const rangeEnd = new Date(dayStart(rTo).getTime() + 86_400_000);
   const frtView = sp.frt === "person" ? "person" : "role";
 
-  const { users, completions, complaints, branches, patients, surveySamples, surveyResponses, perfNotes, taxonomyNodes, taxonomyUnits, sopViolations } = schema;
+  const { users, completions, complaints, branches, patients, surveySamples, surveyResponses, perfNotes, taxonomyNodes, taxonomyUnits, sopViolations, stageLog } = schema;
   const team = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.team, "patrel"), eq(users.active, true))).orderBy(asc(users.name));
   const teamIds = team.map((u) => u.id);
   const creator = alias(users, "creator");
   const dom = alias(taxonomyNodes, "dom");
   const cat = alias(taxonomyNodes, "cat");
   const yearStart = `${month.slice(0, 4)}-01`;
-  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, sop, doctors, branchList, accSamples, surveyCount, frtCases] = await Promise.all([
+  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, sop, accSamples, surveyCount, frtCases] = await Promise.all([
     teamIds.length
       ? db
           .select({
             id: completions.completedById,
             n: count(),
+            sol: avg(completions.scoreSolution),
             comp: avg(completions.scoreCompleteness),
             done: avg(completions.scoreResolved),
             fb: avg(completions.scoreFeedback),
@@ -93,7 +94,23 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       .orderBy(asc(complaints.createdAt))
       .limit(200),
     db
-      .select({ id: complaints.id, code: complaints.code, summary: complaints.summary, branch: branches.name, unit: taxonomyUnits.name, dom: dom.label, cat: cat.label, at: completions.completedAt })
+      .select({
+        id: complaints.id,
+        code: complaints.code,
+        summary: complaints.summary,
+        branch: branches.name,
+        unit: taxonomyUnits.name,
+        dom: dom.label,
+        cat: cat.label,
+        at: completions.completedAt,
+        unitId: completions.unitId,
+        domainId: completions.domainId,
+        categoryId: completions.categoryId,
+        treatmentId: completions.treatmentId,
+        subTreatmentId: completions.subTreatmentId,
+        // Who responded to the patient (stage "Direspons").
+        contactedById: sql<string | null>`(select ${stageLog.contactedById} from ${stageLog} where ${stageLog.complaintId} = ${complaints.id} and ${stageLog.stage} = 1 order by ${stageLog.createdAt} limit 1)`,
+      })
       .from(completions)
       .innerJoin(complaints, eq(complaints.id, completions.complaintId))
       .innerJoin(branches, eq(branches.id, complaints.branchId))
@@ -109,12 +126,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       .innerJoin(branches, eq(branches.id, sopViolations.branchId))
       .where(gte(sopViolations.month, shiftMonth(month, -11)))
       .orderBy(desc(sopViolations.month), desc(sopViolations.createdAt)),
-    db
-      .selectDistinct({ name: completions.doctorName })
-      .from(completions)
-      .where(sql`${completions.doctorName} is not null and ${completions.doctorName} <> ''`)
-      .orderBy(asc(completions.doctorName)),
-    db.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.active, true)).orderBy(asc(branches.name)),
     teamIds.length
       ? db
           .select({ id: surveySamples.userId, sent: sum(surveySamples.sent) })
@@ -134,7 +145,23 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       .where(gte(complaints.createdAt, new Date(dayStart(today).getTime() - 30 * 86_400_000)))
       .limit(3000),
   ]);
-  const frt = await frtStats(frtCases.map((c) => c.id));
+  const [frt, taxNodes, taxUnits, responders] = await Promise.all([
+    frtStats(frtCases.map((c) => c.id)),
+    canEdit && queue.length
+      ? db
+          .select({ id: taxonomyNodes.id, parentId: taxonomyNodes.parentId, level: taxonomyNodes.level, label: taxonomyNodes.label, position: taxonomyNodes.position, active: taxonomyNodes.active })
+          .from(taxonomyNodes)
+      : [],
+    canEdit && queue.length ? db.select({ id: taxonomyUnits.id, name: taxonomyUnits.name }).from(taxonomyUnits).orderBy(asc(taxonomyUnits.position)) : [],
+    canEdit && queue.length
+      ? db
+          .select({ id: users.id, name: users.name, hint: schema.roles.name })
+          .from(users)
+          .innerJoin(schema.roles, eq(schema.roles.id, users.roleId))
+          .where(and(eq(users.active, true), sql`${users.team} <> 'management'`))
+          .orderBy(asc(users.name))
+      : [],
+  ]);
   const dur = (ms: number | null) => (ms === null ? "—" : fmtDuration(ms, t));
   type FrtRow = { key: string; name: string; role: string; flow: string; counted: number; skipped: number | null; avg: number | null };
   const frtRows: FrtRow[] = [];
@@ -170,6 +197,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       ...m,
       cases: s?.n ?? 0,
       survey: smp && Number(smp.sent) ? fmtN(Number(smp.sent)) : "—",
+      sol: n(s?.sol),
       comp: n(s?.comp),
       done: n(s?.done),
       fb: n(s?.fb),
@@ -204,7 +232,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <table className="w-full min-w-[980px] border-collapse text-[13px]">
             <thead>
               <tr className="border-b border-line text-left text-xs text-muted">
-                {["cName", "cCases", "cSurvey", "cComp", "cDone", "cFb", "cScore", "cNote"].map((k) => (
+                {["cName", "cCases", "cSurvey", "cSol", "cFb", "cComp", "cDone", "cScore", "cNote"].map((k) => (
                   <th key={k} className={cn("px-2 py-2 font-bold", k !== "cName" && k !== "cNote" && "text-center")}>
                     {t(`perf.${k}`)}
                   </th>
@@ -222,9 +250,10 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   </td>
                   <td className="px-2 py-2 text-center">{r.cases}</td>
                   <td className="px-2 py-2 text-center">{r.survey}</td>
+                  <td className="px-2 py-2 text-center">{r0(r.sol)}</td>
+                  <td className="px-2 py-2 text-center">{r0(r.fb)}</td>
                   <td className="px-2 py-2 text-center">{r0(r.comp)}</td>
                   <td className="px-2 py-2 text-center">{r0(r.done)}</td>
-                  <td className="px-2 py-2 text-center">{r0(r.fb)}</td>
                   <td className={cn("px-2 py-2 text-center text-base font-extrabold", r.total !== null && r.total < 80 && "text-special")}>{r0(r.total)}</td>
                   <td className="min-w-56 px-2 py-2">{canEdit ? <NoteInput userId={r.id} month={month} value={r.note} /> : r.note || "—"}</td>
                 </tr>
@@ -366,9 +395,27 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                     <td className="px-2 py-2">{[q.unit, q.dom, q.cat].filter(Boolean).join(" › ") || "—"}</td>
                     <td className="px-2 py-2 text-right whitespace-nowrap">
                       <Link href={`/complaints/${q.code}`} className={btnCls("ghost", "sm")}>
-                        {t("perf.change")}
+                        {t("perf.openCase")}
                       </Link>{" "}
-                      {canEdit ? <VerifyButton complaintId={q.id} /> : null}
+                      {canEdit ? (
+                        <>
+                          <EditVerification
+                            complaintId={q.id}
+                            value={{
+                              unitId: q.unitId ?? "",
+                              domainId: q.domainId ?? "",
+                              categoryId: q.categoryId ?? "",
+                              treatmentId: q.treatmentId ?? "",
+                              subTreatmentId: q.subTreatmentId ?? "",
+                              contactedById: q.contactedById ?? "",
+                            }}
+                            nodes={taxNodes}
+                            units={taxUnits}
+                            people={responders}
+                          />{" "}
+                          <VerifyButton complaintId={q.id} />
+                        </>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -385,7 +432,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <h2 className="m-0 text-base font-extrabold">{t("perf.sopTitle")}</h2>
           <span className="text-[13px] text-muted">{t("perf.sopHint")}</span>
         </div>
-        {canEdit ? <SopForm month={month} branches={branchList} doctors={doctors.map((d) => d.name ?? "").filter(Boolean)} /> : null}
         {sop.length ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-[13px]">
@@ -414,7 +460,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                           {c >= 2 ? t("perf.repeat", { n: c }) : t("perf.first")}
                         </span>
                       </td>
-                      <td className="px-2 py-2 text-right">{canEdit ? <SopDelete id={s.id} /> : null}</td>
+                      <td className="px-2 py-2 text-right">{canEdit && user.team === "patrel" ? <SopDelete id={s.id} /> : null}</td>
                     </tr>
                   );
                 })}

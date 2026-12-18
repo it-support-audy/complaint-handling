@@ -4,15 +4,13 @@ import { revalidatePath } from "next/cache";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { getI18n } from "@/i18n/server";
 import { parseCsv } from "@/lib/csv";
-import { MONTH_RE, monthKey } from "@/lib/period";
-import { ASPECT_NAMES, SURVEY_LOW, SURVEY_TAGS, minScore } from "@/lib/survey";
-import { createComplaintRecord } from "@/server/complaint-service";
+import { MONTH_RE } from "@/lib/period";
+import { ASPECT_NAMES, SURVEY_TAGS } from "@/lib/survey";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
 import { actionUser } from "@/server/session";
-import { SHEET_STALE_MS, getSheetSetting, parseSurveyRows, saveSheetSetting, sheetCsvUrl, syncSurveySheet, type SheetSetting } from "@/server/survey-sheet";
+import { SHEET_STALE_MS, listSheetSettings, parseSurveyRows, saveSheetSetting, sheetCsvUrl, syncSurveySheet, type SheetSetting } from "@/server/survey-sheet";
 
 const { surveyBatches, surveyResponses } = schema;
 const MAX_CSV = 3_000_000;
@@ -47,43 +45,55 @@ export async function importSurveyAction(
   });
 }
 
-/** Connects (or, with an empty link, disconnects) the Google Sheet the survey form writes to, and syncs it once. */
-export async function connectSurveySheetAction(url: string): Promise<ActionResult<{ added: number }>> {
+/**
+ * Connects (or, with an empty link, disconnects) a Google Sheet of the survey form and syncs it once.
+ * Without a branch it is the shared sheet (rows matched by the branch column); with a branch it is
+ * that branch's own sheet and every row lands in that branch, so nothing can be misplaced.
+ */
+export async function connectSurveySheetAction(url: string, branchId: string | null = null): Promise<ActionResult<{ added: number }>> {
   return guarded(async () => {
     const me = await actionUser("survey", "C");
     const raw = z.string().trim().max(1000).parse(url);
+    const branch = branchId ? z.uuid().parse(branchId) : null;
+    if (branch && !(await branchesForUser(me)).some((b) => b.id === branch)) return fail("common.forbidden");
     if (!raw) {
-      await saveSheetSetting(null);
-      await audit(me, "delete", "survey_sheet", null);
+      await saveSheetSetting(null, branch);
+      await audit(me, "delete", "survey_sheet", branch);
       revalidatePath("/surveys");
       return { ok: true, added: 0 };
     }
     const csvUrl = sheetCsvUrl(raw);
     if (!csvUrl) return fail("survey.sheetErrUrl");
-    const setting: SheetSetting = { url: raw, csvUrl, byUserId: me.id, syncedAt: null, lastAdded: 0, lastError: null };
+    const setting: SheetSetting = { branchId: branch, url: raw, csvUrl, byUserId: me.id, syncedAt: null, lastAdded: 0, lastError: null };
     const res = await syncSurveySheet(setting);
     if (!res.ok) return fail(res.error);
     await saveSheetSetting({ ...setting, syncedAt: new Date().toISOString(), lastAdded: res.added });
-    await audit(me, "connect", "survey_sheet", null, { added: res.added });
+    await audit(me, "connect", "survey_sheet", branch, { added: res.added });
     revalidatePath("/surveys");
     return { ok: true, added: res.added };
   });
 }
 
-/** Pulls new rows from the connected sheet; without `force` only when the last sync is stale. */
+/** Pulls new rows from every connected sheet; without `force` only the ones whose last sync is stale. */
 export async function syncSurveySheetAction(force: boolean): Promise<ActionResult<{ added: number; ran: boolean }>> {
   return guarded(async () => {
     await actionUser("survey", "V");
-    const setting = await getSheetSetting();
-    if (!setting) return { ok: true, added: 0, ran: false };
-    if (!force && setting.syncedAt && Date.now() - new Date(setting.syncedAt).getTime() < SHEET_STALE_MS) return { ok: true, added: 0, ran: false };
+    const due = (await listSheetSettings()).filter((s) => force || !s.syncedAt || Date.now() - new Date(s.syncedAt).getTime() >= SHEET_STALE_MS);
+    if (!due.length) return { ok: true, added: 0, ran: false };
     // Mark first so that several open pages do not all sync at once.
-    await saveSheetSetting({ ...setting, syncedAt: new Date().toISOString() });
-    const res = await syncSurveySheet(setting);
-    await saveSheetSetting({ ...setting, syncedAt: new Date().toISOString(), lastAdded: res.ok ? res.added : 0, lastError: res.ok ? null : res.error });
-    if (!res.ok) return fail(res.error);
-    if (res.added) revalidatePath("/surveys");
-    return { ok: true, added: res.added, ran: true };
+    await Promise.all(due.map((s) => saveSheetSetting({ ...s, syncedAt: new Date().toISOString() })));
+    const results = await Promise.all(
+      due.map(async (s) => {
+        const res = await syncSurveySheet(s);
+        await saveSheetSetting({ ...s, syncedAt: new Date().toISOString(), lastAdded: res.ok ? res.added : 0, lastError: res.ok ? null : res.error });
+        return res;
+      }),
+    );
+    const added = results.reduce((n, r) => n + (r.ok ? r.added : 0), 0);
+    if (added) revalidatePath("/surveys");
+    const failed = results.find((r) => !r.ok);
+    if (failed && !failed.ok) return fail(failed.error);
+    return { ok: true, added, ran: true };
   });
 }
 
@@ -127,47 +137,3 @@ export async function tagSurveyAction(id: string, tag: string, mentioned: string
   });
 }
 
-/** "Rise as complaint": opens a case for a low-score response. */
-export async function raiseSurveyAction(id: string): Promise<ActionResult<{ code: string }>> {
-  return guarded(async () => {
-    const me = await actionUser("survey", "E");
-    await actionUser("log", "C");
-    const r = await ownResponse(me, id);
-    if (!r) return fail("common.forbidden");
-    if (r.complaintId) return fail("survey.errRaised");
-    const low = minScore(r.scores);
-    if (low === null || low > SURVEY_LOW) return fail("survey.errNotLow");
-    const lowUnits = Object.entries(r.scores)
-      .filter(([, n]) => n <= SURVEY_LOW)
-      .map(([u]) => u);
-    const clinical = lowUnits.some((u) => u === "dentist" || u === "nurse" || u === "result");
-    const { t } = await getI18n();
-    const unitText = lowUnits.map((u) => `${t(`survey.unit.${u}`)} ${r.scores[u]}`).join(", ");
-    const text = [
-      `${t("survey.title")} ${monthKey(r.submittedAt)} · ${t("survey.k2")}: ${unitText}`,
-      r.doctorName ? `${t("history.thDoctor")}: ${r.doctorName}` : "",
-      r.comment ? `${t("survey.comment")}: ${r.comment}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const { id: complaintId, code } = await createComplaintRecord({
-      source: "survey",
-      category: clinical ? "clinical" : "ops",
-      severity: "mild",
-      priority: "medium",
-      summary: (r.comment?.split("\n")[0] || `${t("survey.k2")}: ${unitText}`).slice(0, 140),
-      chronology: null,
-      chronologyText: text,
-      branchId: r.branchId,
-      treatmentDate: null,
-      patient: { name: r.respondentName || "Responden survei", phone: r.respondentPhone, mrNumber: null },
-      extraMemberIds: [],
-      createdById: me.id,
-    });
-    await db.update(surveyResponses).set({ complaintId }).where(eq(surveyResponses.id, r.id));
-    await audit(me, "raise", "survey", r.id, { code });
-    revalidatePath("/surveys");
-    revalidatePath("/", "layout");
-    return { ok: true, code };
-  });
-}
