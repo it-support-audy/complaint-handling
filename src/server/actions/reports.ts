@@ -5,6 +5,7 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { parseCsv, headerKey } from "@/lib/csv";
+import { specialistOf } from "@/lib/domain";
 import { MONTH_RE } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
@@ -12,7 +13,7 @@ import { branchesForUser } from "@/server/queries";
 import { actionUser } from "@/server/session";
 import { validTaxonomyChain } from "@/server/taxonomy-chain";
 
-const { raportInputs, perfNotes, surveySamples, completions, sopViolations, notifications, branches, users, stageLog, taxonomyUnits } = schema;
+const { raportInputs, perfNotes, surveySamples, completions, sopViolations, notifications, branches, users, stageLog, taxonomyUnits, compensations } = schema;
 const uuid = z.uuid();
 const month = z.string().regex(MONTH_RE);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -146,6 +147,9 @@ export async function verifyTaxonomyAction(complaintId: string): Promise<ActionR
 const optUuid = z.union([uuid, z.literal(""), z.null()]).transform((v) => v || null);
 const verifyEditInput = z.object({
   unitId: uuid,
+  /** Required for the dentist unit, ignored for the others. */
+  doctorName: z.string().trim().max(120),
+  transactionValue: z.number().int().min(0).max(2_000_000_000).nullable(),
   domainId: uuid,
   categoryId: uuid,
   treatmentId: optUuid,
@@ -155,7 +159,7 @@ const verifyEditInput = z.object({
 });
 export type VerifyEditInput = z.input<typeof verifyEditInput>;
 
-/** Fix the taxonomy and "who responded" of a closed case while verifying it (Patrel's Performance). */
+/** Fix the unit, doctor, transaction value, taxonomy and "who responded" of a closed case while verifying it (Patrel's Performance). */
 export async function editVerificationAction(complaintId: string, input: VerifyEditInput): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("perfTax", "E");
@@ -165,7 +169,14 @@ export async function editVerificationAction(complaintId: string, input: VerifyE
     if (!done) return fail("common.forbidden");
     if (!(await validTaxonomyChain(v))) return fail("case.errComplete");
     const [unit] = await db.select().from(taxonomyUnits).where(eq(taxonomyUnits.id, v.unitId));
-    if (!unit || (/dokter gigi/i.test(unit.name) && !done.doctorName)) return fail("case.errComplete");
+    const isDoctor = /dokter gigi/i.test(unit?.name ?? "");
+    if (!unit || (isDoctor && !v.doctorName)) return fail("case.errComplete");
+    const doctorName = isDoctor ? v.doctorName : null;
+    const specialist = specialistOf(doctorName ?? "") || null;
+    // With compensation requests the transaction value follows them, as in the closing form.
+    const comps = await db.select({ total: compensations.total }).from(compensations).where(and(eq(compensations.complaintId, id), ne(compensations.status, "rejected")));
+    const compTotal = comps.reduce((a, x) => a + x.total, 0);
+    const transactionValue = compTotal > 0 ? compTotal : v.transactionValue;
     let contact: { id: string } | undefined;
     if (v.contactedById) {
       [contact] = await db
@@ -177,13 +188,13 @@ export async function editVerificationAction(complaintId: string, input: VerifyE
     await db.transaction(async (tx) => {
       await tx
         .update(completions)
-        .set({ unitId: v.unitId, domainId: v.domainId, categoryId: v.categoryId, treatmentId: v.treatmentId, subTreatmentId: v.subTreatmentId })
+        .set({ unitId: v.unitId, doctorName, specialist, transactionValue, domainId: v.domainId, categoryId: v.categoryId, treatmentId: v.treatmentId, subTreatmentId: v.subTreatmentId })
         .where(eq(completions.complaintId, id));
       if (contact) await tx.update(stageLog).set({ contactedById: contact.id }).where(and(eq(stageLog.complaintId, id), eq(stageLog.stage, 1)));
     });
     await audit(me, "taxonomy.edit", "complaint", id, {
-      from: { unitId: done.unitId, domainId: done.domainId, categoryId: done.categoryId, treatmentId: done.treatmentId, subTreatmentId: done.subTreatmentId },
-      to: v,
+      from: { unitId: done.unitId, doctorName: done.doctorName, transactionValue: done.transactionValue, domainId: done.domainId, categoryId: done.categoryId, treatmentId: done.treatmentId, subTreatmentId: done.subTreatmentId },
+      to: { ...v, doctorName, transactionValue },
     });
     revalidatePath("/performance");
     revalidatePath("/insights");

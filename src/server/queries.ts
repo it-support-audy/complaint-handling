@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
 import { slaState, type SlaState } from "@/lib/domain";
@@ -132,4 +132,22 @@ export async function activeUsers() {
     .innerJoin(schema.roles, eq(schema.roles.id, users.roleId))
     .where(eq(users.active, true))
     .orderBy(asc(users.name));
+}
+
+/** Doctor names seen in closed cases and survey answers, for the doctor picker. */
+export async function doctorNames(): Promise<string[]> {
+  const { completions, surveyResponses } = schema;
+  const [a, b] = await Promise.all([
+    db
+      .selectDistinct({ name: completions.doctorName })
+      .from(completions)
+      .where(and(isNotNull(completions.doctorName), sql`${completions.doctorName} <> ''`))
+      .limit(300),
+    db
+      .selectDistinct({ name: surveyResponses.doctorName })
+      .from(surveyResponses)
+      .where(and(isNotNull(surveyResponses.doctorName), sql`${surveyResponses.doctorName} <> ''`))
+      .limit(300),
+  ]);
+  return [...new Set([...a, ...b].map((d) => d.name!.trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
 }

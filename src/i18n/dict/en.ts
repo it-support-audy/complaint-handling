@@ -2,6 +2,8 @@ import type { Dict } from "./id";
 
 const en: Dict = {
   common: {
+    fieldRequired: "Required",
+    fillMarked: "{n} required field(s) still empty. Fill in the ones marked red.",
     noCards: "Your role has no access to any card on this page yet. Ask an admin.",
     saving: "Saving…",
     showAll: "Show all ({n})",
@@ -1100,7 +1102,7 @@ const en: Dict = {
   },
   perf: {
     responder: "Responded to the patient",
-    editSub: "Fix the unit, domain, category, treatment and who responded to the patient. Changes are written to the audit log.",
+    editSub: "Same fields as the form that closes a case, plus who responded to the patient. Changes are written to the audit log.",
     editTitle: "Edit taxonomy & responder",
     openCase: "Open case",
     cSol: "Solution speed",

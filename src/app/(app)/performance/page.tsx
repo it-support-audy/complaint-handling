@@ -6,10 +6,11 @@ import { HeaderTools } from "@/components/header-tools";
 import { Avatar, Card, NoCards, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration } from "@/i18n/shared";
-import { jakartaDay } from "@/lib/domain";
+import { jakartaDay, specialistOf } from "@/lib/domain";
 import { DAY_RE, dayStart, monthKey, shiftMonth } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { avg as avgMs, frtStats } from "@/server/frt";
+import { doctorNames } from "@/server/queries";
 import { requirePermission } from "@/server/session";
 import { DailyReport, EditVerification, NoteInput, SampleTable, VerifyButton } from "./perf-client";
 
@@ -37,7 +38,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const rangeEnd = new Date(dayStart(rTo).getTime() + 86_400_000);
   const frtView = sp.frt === "person" ? "person" : "role";
 
-  const { users, completions, complaints, branches, patients, surveySamples, surveyResponses, perfNotes, taxonomyNodes, taxonomyUnits, stageLog } = schema;
+  const { users, completions, complaints, branches, patients, surveySamples, surveyResponses, perfNotes, taxonomyNodes, taxonomyUnits, stageLog, compensations } = schema;
   const team = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.team, "patrel"), eq(users.active, true))).orderBy(asc(users.name));
   const teamIds = team.map((u) => u.id);
   const creator = alias(users, "creator");
@@ -108,6 +109,9 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             cat: cat.label,
             at: completions.completedAt,
             unitId: completions.unitId,
+            doctorName: completions.doctorName,
+            transactionValue: completions.transactionValue,
+            compTotal: sql<number>`(select coalesce(sum(${compensations.total}), 0) from ${compensations} where ${compensations.complaintId} = ${complaints.id} and ${compensations.status} <> 'rejected')`.mapWith(Number),
             domainId: completions.domainId,
             categoryId: completions.categoryId,
             treatmentId: completions.treatmentId,
@@ -148,7 +152,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           .limit(3000)
       : [],
   ]);
-  const [frt, taxNodes, taxUnits, responders] = await Promise.all([
+  const [frt, taxNodes, taxUnits, responders, doctors] = await Promise.all([
     frtStats(frtCases.map((c) => c.id)),
     edit.tax && queue.length
       ? db
@@ -164,6 +168,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           .where(and(eq(users.active, true), sql`${users.team} <> 'management'`))
           .orderBy(asc(users.name))
       : [],
+    edit.tax && queue.length ? doctorNames() : [],
   ]);
   const dur = (ms: number | null) => (ms === null ? "—" : fmtDuration(ms, t));
   type FrtRow = { key: string; name: string; role: string; flow: string; counted: number; skipped: number | null; avg: number | null };
@@ -413,6 +418,9 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                               complaintId={q.id}
                               value={{
                                 unitId: q.unitId ?? "",
+                                doctorName: q.doctorName ?? "",
+                                specialist: specialistOf(q.doctorName ?? ""),
+                                transactionValue: q.transactionValue,
                                 domainId: q.domainId ?? "",
                                 categoryId: q.categoryId ?? "",
                                 treatmentId: q.treatmentId ?? "",
@@ -422,6 +430,8 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                               nodes={taxNodes}
                               units={taxUnits}
                               people={responders}
+                              doctors={doctors}
+                              compTotal={q.compTotal}
                             />{" "}
                             <VerifyButton complaintId={q.id} />
                           </>

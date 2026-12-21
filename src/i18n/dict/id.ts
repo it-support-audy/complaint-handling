@@ -1,5 +1,7 @@
 const id = {
   common: {
+    fieldRequired: "Wajib diisi",
+    fillMarked: "Masih ada {n} isian wajib yang kosong. Lengkapi yang ditandai merah.",
     noCards: "Role Anda belum diberi akses ke kartu mana pun di halaman ini. Hubungi admin.",
     saving: "Menyimpan…",
     showAll: "Tampilkan semua ({n})",
@@ -1098,7 +1100,7 @@ const id = {
   },
   perf: {
     responder: "Yang merespons pasien",
-    editSub: "Perbaiki unit, domain, kategori, treatment, dan siapa yang merespons pasien. Perubahan dicatat di audit log.",
+    editSub: "Isiannya sama dengan form Selesaikan kasus, ditambah siapa yang merespons pasien. Perubahan dicatat di audit log.",
     editTitle: "Ubah taksonomi & penanggap",
     openCase: "Buka kasus",
     cSol: "Kecepatan solusi",

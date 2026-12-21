@@ -162,3 +162,17 @@ body {
   height: 0;
   pointer-events: none;
 }
+
+/* A required field left empty: red border with a glow. */
+.field-invalid :is(input, select, textarea),
+.field-invalid :is(input, select, textarea):focus {
+  border-color: #d92d20;
+  outline: none;
+  box-shadow: 0 0 0 4px rgb(217 45 32 / 0.2);
+}
+.field-invalid [role="radiogroup"] {
+  padding: 8px;
+  border: 1px solid #d92d20;
+  border-radius: 16px;
+  box-shadow: 0 0 0 4px rgb(217 45 32 / 0.2);
+}

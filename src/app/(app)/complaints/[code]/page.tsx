@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
 import { RichText } from "@/components/rich-text";
@@ -12,7 +12,7 @@ import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/doma
 import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, SCORE_EDITOR_ROLE, can, type ModuleKey } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
 import { docImageIds, type RichNode } from "@/lib/rich";
-import { activeUsers, branchesForUser } from "@/server/queries";
+import { doctorNames, activeUsers, branchesForUser } from "@/server/queries";
 import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
 import { CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
@@ -21,7 +21,7 @@ import { EditCaseInfo, EditScore, type CaseInfo } from "./case-info";
 import { AiSummaryCard, type AiSummaryData } from "./ai-summary";
 import { aiEnabled } from "@/server/ai-summary";
 
-const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, completions, compensations, caseSummaries } = schema;
+const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, compensations, caseSummaries } = schema;
 
 /** What was filled in when the case was completed: taxonomy, chronology and solution, at a glance. */
 async function CompletionSummary({ k }: { k: typeof schema.completions.$inferSelect }) {
@@ -252,20 +252,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   });
 
   const [doctors, people, units, nodes, leave, urgent, summaryRow] = await Promise.all([
-    canClose
-      ? Promise.all([
-          db
-            .selectDistinct({ name: completions.doctorName })
-            .from(completions)
-            .where(and(isNotNull(completions.doctorName), sql`${completions.doctorName} <> ''`))
-            .limit(300),
-          db
-            .selectDistinct({ name: schema.surveyResponses.doctorName })
-            .from(schema.surveyResponses)
-            .where(and(isNotNull(schema.surveyResponses.doctorName), sql`${schema.surveyResponses.doctorName} <> ''`))
-            .limit(300),
-        ]).then(([a, b]) => [...new Set([...a, ...b].map((d) => d.name!.trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y)).map((name) => ({ name })))
-      : Promise.resolve([]),
+    canClose ? doctorNames() : Promise.resolve([]),
     canMembers ? activeUsers() : Promise.resolve([]),
     canClose ? db.select().from(taxonomyUnits).where(eq(taxonomyUnits.active, true)).orderBy(asc(taxonomyUnits.position)) : Promise.resolve([]),
     canClose ? db.select().from(taxonomyNodes).where(eq(taxonomyNodes.active, true)).orderBy(asc(taxonomyNodes.level), asc(taxonomyNodes.position)) : Promise.resolve([]),
@@ -461,7 +448,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
           {canClose ? (
             <CompleteCase
               code={c.code!}
-              doctors={doctors.map((d) => d.name!).filter(Boolean)}
+              doctors={doctors}
               units={units.map((u) => ({ id: u.id, name: u.name }))}
               nodes={nodes.map((n) => ({ id: n.id, parentId: n.parentId, level: n.level, label: n.label, position: n.position, active: n.active }))}
               initial={{

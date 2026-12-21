@@ -36,14 +36,30 @@ export function Card({ className, ...props }: ComponentProps<"section">) {
 export const inputCls =
   "h-11 w-full rounded-[10px] border border-line-strong bg-white px-3 text-base text-ink placeholder:text-muted disabled:border-dashed disabled:bg-chip disabled:text-muted sm:text-sm";
 
-export function Field({ label, hint, required, children, className }: { label: string; hint?: string; required?: boolean; children: ReactNode; className?: string }) {
+export function Field({
+  label,
+  hint,
+  required,
+  error,
+  children,
+  className,
+}: {
+  label: string;
+  hint?: string;
+  required?: boolean;
+  /** Marks the field red with this message (e.g. a required field left empty). */
+  error?: string;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <label className={cn("flex flex-col gap-1.5 text-xs font-bold text-soft", className)}>
+    <label className={cn("flex flex-col gap-1.5 text-xs font-bold text-soft", error && "field-invalid", className)}>
       <span>
         {label}
         {required ? " *" : ""}
       </span>
       {children}
+      {error ? <FieldError>{error}</FieldError> : null}
       {hint ? <span className="text-xs font-normal text-muted">{hint}</span> : null}
     </label>
   );
@@ -174,6 +190,11 @@ export function Modal({ title, sub, onClose, children, wide }: { title: string; 
       </div>
     </div>
   );
+}
+
+/** Message under a field marked with `field-invalid`. */
+export function FieldError({ children }: { children: ReactNode }) {
+  return <span className="text-xs font-bold text-[#c62828]">{children}</span>;
 }
 
 export function ErrorNote({ children }: { children: ReactNode }) {

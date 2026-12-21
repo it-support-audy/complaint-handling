@@ -8,11 +8,12 @@ import { AttachmentList, FileAttach, type Attachment } from "@/components/file-a
 import { RichEditor, type RichEditorHandle } from "@/components/rich-editor";
 import { RichText } from "@/components/rich-text";
 import { docIsEmpty, type RichNode } from "@/lib/rich";
-import { Avatar, Button, Card, ErrorNote, Field, Modal, Pill, cn, inputCls } from "@/components/ui";
+import { Avatar, Button, Card, ErrorNote, Field, FieldError, Modal, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { CLASSIFICATIONS, FORM_SOURCES, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, rupiah, specialistOf, type Priority, type Severity, type Source } from "@/lib/domain";
+import { CLASSIFICATIONS, FORM_SOURCES, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, type Priority, type Severity, type Source } from "@/lib/domain";
 import { type TaxNode } from "@/lib/taxonomy";
 import { SearchSelect } from "@/components/search-select";
+import { TaxonomyFields, focusFirstInvalid, missingTaxonomy, type TaxonomyValue } from "@/components/taxonomy-fields";
 import { draftRootCauseAction } from "@/server/actions/ai";
 import {
   addPostAction,
@@ -498,10 +499,11 @@ export function CompleteCase({
   const [rootEditing, setRootEditing] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState("");
-  const numbered = useMemo(() => [...nodes].sort((a, b) => a.position - b.position), [nodes]);
-  const kids = (parentId: string | null | undefined) =>
-    parentId === undefined ? [] : parentId === null ? numbered.filter((n) => n.parentId === null) : parentId === "" ? [] : numbered.filter((n) => n.parentId === parentId);
-  const labelOf = (id: unknown) => numbered.find((n) => n.id === id)?.label ?? "";
+  // Red marks appear after the first submit attempt and disappear as the fields are filled.
+  const [tried, setTried] = useState(false);
+  const form = useRef<HTMLDivElement>(null);
+  const tax = f as TaxonomyValue;
+  const labelOf = (id: unknown) => nodes.find((n) => n.id === id)?.label ?? "";
   const draftRoot = () => {
     setAiError("");
     setAiBusy(true);
@@ -519,16 +521,21 @@ export function CompleteCase({
       setRootEditing(false);
     });
   };
-  const domains = kids(null);
-  const categories = kids(f.domainId as string);
-  const treatments = kids(f.categoryId as string);
-  const subs = kids(f.treatmentId as string);
-  const isDoctor = /dokter gigi/i.test(units.find((u) => u.id === f.unitId)?.name ?? "");
+  const missing = new Set<string>(missingTaxonomy(tax, units, nodes));
+  if (!f.treatmentDate) missing.add("treatmentDate");
+  if (!f.chronologyText.trim()) missing.add("chronologyText");
+  if (!f.solutionDate) missing.add("solutionDate");
+  if (!f.solutionText.trim()) missing.add("solutionText");
+  if (!f.rootCauseCategory) missing.add("rootCauseCategory");
+  const marked = tried ? missing : new Set<string>();
+  const err = (k: string) => (marked.has(k) ? t("common.fieldRequired") : undefined);
 
   const submit = () => {
-    const missing =
-      !f.treatmentDate || !f.unitId || !f.domainId || !f.categoryId || (treatments.length > 0 && !f.treatmentId) || (subs.length > 0 && !f.subTreatmentId) || !f.rootCauseCategory || (isDoctor && !f.doctorName.trim()) || !f.chronologyText.trim() || !f.solutionText.trim() || !f.solutionDate;
-    if (missing) return setError(t("case.errComplete"));
+    setTried(true);
+    if (missing.size) {
+      setError("");
+      return focusFirstInvalid(form.current);
+    }
     setError("");
     start(async () => {
       const res = await completeCaseAction(code, f);
@@ -538,19 +545,6 @@ export function CompleteCase({
     });
   };
 
-  const taxSelect = (key: "domainId" | "categoryId" | "treatmentId" | "subTreatmentId", label: string, options: typeof numbered, reset: Partial<CompleteInput>) => (
-    <Field label={label} required={options.length > 0}>
-      <select className={inputCls} value={(f[key] as string) ?? ""} disabled={options.length === 0} onChange={(e) => setF((cur) => ({ ...cur, ...reset, [key]: e.target.value }))}>
-        <option value="">{t("common.pick")}</option>
-        {options.map((n) => (
-          <option key={n.id} value={n.id}>
-            {n.label}
-          </option>
-        ))}
-      </select>
-    </Field>
-  );
-
   return (
     <>
       <Button className="w-full" onClick={() => setOpen(true)}>
@@ -558,7 +552,7 @@ export function CompleteCase({
       </Button>
       {open ? (
         <Modal wide title={t("case.formTitle")} sub={t("case.formSub")} onClose={() => setOpen(false)}>
-          <div className="flex flex-col gap-4">
+          <div ref={form} className="flex flex-col gap-4">
             <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               <Field label={t("case.fSource")} required>
                 <select className={inputCls} value={f.source} onChange={(e) => set("source", e.target.value as Source)}>
@@ -587,7 +581,7 @@ export function CompleteCase({
                   ))}
                 </select>
               </Field>
-              <Field label={t("case.treatDate")} required>
+              <Field label={t("case.treatDate")} required error={err("treatmentDate")}>
                 <input type="date" className={inputCls} min="2000-01-01" max={todayWib()} value={f.treatmentDate} onChange={(e) => set("treatmentDate", e.target.value)} />
               </Field>
               <Field label={t("case.fPay")} required>
@@ -611,63 +605,7 @@ export function CompleteCase({
               </div>
             </div>
 
-            <div className="flex flex-col gap-3 rounded-2xl bg-canvas p-4">
-              <span className="text-[13px] font-extrabold">{t("case.taxTitle")}</span>
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <Field label={t("case.unit")} required>
-                  <select className={inputCls} value={f.unitId} onChange={(e) => set("unitId", e.target.value)}>
-                    <option value="">{t("common.pick")}</option>
-                    {units.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label={t("case.fDoctor")} hint={isDoctor ? undefined : t("case.doctorOnly")} required={isDoctor}>
-                  {isDoctor ? (
-                    <SearchSelect
-                      label={t("case.fDoctor")}
-                      value={f.doctorName}
-                      placeholder={t("case.doctorPh")}
-                      allowCustom
-                      options={doctors.map((d) => ({ value: d, label: d, hint: specialistOf(d) }))}
-                      onChange={(v) => setF((cur) => ({ ...cur, doctorName: v, specialist: specialistOf(v) }))}
-                    />
-                  ) : (
-                    <input className={inputCls} disabled value="" placeholder={t("case.doctorPh")} />
-                  )}
-                </Field>
-                <Field label={t("case.fSpecialist")} hint={isDoctor ? (f.doctorName ? t("case.specAuto") : t("case.specPick")) : undefined}>
-                  <div className={cn(inputCls, "flex items-center justify-between bg-canvas text-soft")} aria-readonly="true">
-                    <span className="font-semibold">{isDoctor && f.specialist ? f.specialist : "—"}</span>
-                    <span aria-hidden="true">🔒</span>
-                  </div>
-                </Field>
-                <Field label={t("case.fTrxValue")} hint={initial.compTotal > 0 ? t("case.fTrxAuto") : t("case.fTrxHint")}>
-                  {initial.compTotal > 0 ? (
-                    <div className={cn(inputCls, "flex items-center justify-between bg-canvas font-bold")} aria-readonly="true">
-                      <span>{rupiah(initial.compTotal)}</span>
-                      <span aria-hidden="true">🔒</span>
-                    </div>
-                  ) : (
-                    <input
-                      className={inputCls}
-                      type="number"
-                      min={0}
-                      step={1000}
-                      value={f.transactionValue ?? ""}
-                      onChange={(e) => set("transactionValue", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                    />
-                  )}
-                </Field>
-                {taxSelect("domainId", t("case.domain"), domains, { categoryId: "", treatmentId: "", subTreatmentId: "" })}
-                {taxSelect("categoryId", t("case.fCat"), categories, { treatmentId: "", subTreatmentId: "" })}
-                {taxSelect("treatmentId", t("case.treatment"), treatments, { subTreatmentId: "" })}
-                {taxSelect("subTreatmentId", t("case.subTreatment"), subs, {})}
-              </div>
-              <span className="text-xs text-muted">{t("case.taxHint")}</span>
-            </div>
+            <TaxonomyFields value={tax} onChange={(patch) => setF((cur) => ({ ...cur, ...patch }))} units={units} nodes={nodes} doctors={doctors} compTotal={initial.compTotal} missing={marked} />
 
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-bold text-soft">{t("case.fFiles")}</span>
@@ -686,7 +624,7 @@ export function CompleteCase({
               </div>
             </div>
 
-            <Field label={t("case.fChrono")} hint={t("case.fromThread")} required>
+            <Field label={t("case.fChrono")} hint={t("case.fromThread")} required error={err("chronologyText")}>
               <textarea className={cn(inputCls, "!h-32 py-2")} value={f.chronologyText} onChange={(e) => set("chronologyText", e.target.value)} />
             </Field>
             <div className="grid gap-3.5 sm:grid-cols-2">
@@ -699,16 +637,17 @@ export function CompleteCase({
                   ))}
                 </select>
               </Field>
-              <Field label={t("case.fSolDate")} required>
+              <Field label={t("case.fSolDate")} required error={err("solutionDate")}>
                 <input type="date" className={inputCls} min="2000-01-01" max={todayWib()} value={f.solutionDate} onChange={(e) => set("solutionDate", e.target.value)} />
               </Field>
             </div>
-            <Field label={t("case.fSolution")} hint={t("case.fromThread")} required>
+            <Field label={t("case.fSolution")} hint={t("case.fromThread")} required error={err("solutionText")}>
               <textarea className={cn(inputCls, "!h-28 py-2")} value={f.solutionText} onChange={(e) => set("solutionText", e.target.value)} />
             </Field>
-            <div className="flex flex-col gap-1.5">
+            <div className={cn("flex flex-col gap-1.5", err("rootCauseCategory") && "field-invalid")}>
               <span className="text-xs font-bold text-soft">{t("case.rootCat")} *</span>
               <Choice label={t("case.rootCat")} value={f.rootCauseCategory} onChange={(v) => set("rootCauseCategory", v)} options={ROOT_CAUSE_CATEGORIES.map((v) => ({ value: v, label: t(`enums.rootCause.${v}`) }))} />
+              {err("rootCauseCategory") ? <FieldError>{err("rootCauseCategory")}</FieldError> : null}
             </div>
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -734,7 +673,7 @@ export function CompleteCase({
               {aiError ? <ErrorNote>{aiError}</ErrorNote> : <span className="text-xs text-muted">{t("case.rootCauseHint")}</span>}
             </div>
 
-            <ErrorNote>{error}</ErrorNote>
+            <ErrorNote>{marked.size ? t("common.fillMarked", { n: marked.size }) : error}</ErrorNote>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setOpen(false)}>
                 {t("common.cancel")}
