@@ -92,6 +92,7 @@ Tambahkan domain di **Settings → Domains**, lalu di Cloudflare arahkan DNS ke 
 Setiap pengguna punya satu role. Role menentukan:
 
 - Hak per menu (Lihat / Buat / Ubah / Hapus / Export / Approve). Approve pada Detail kasus berarti boleh menutup kasus. Export = tombol "Export semua (.xlsx)" di Dashboard, Pengguna, dan Cabang.
+- Hak per kartu di dalam menu (baris └). Saat ini ada di Patrel's Performance: Performa tim, Laporan harian & angka survei, Waktu balasan pertama, dan Menunggu verifikasi taksonomi. Kartu hanya berlaku kalau menunya boleh dilihat.
 - Cakupan data komplain: kasus sendiri, cabang, area, atau semua cabang. Pengguna selalu bisa melihat kasus yang ia buat atau ia ikuti.
 - Otomatis masuk ke setiap kasus baru dalam cakupannya (mis. Tim Patrel).
 - "Data yang tampil" per menu (Dashboard, Kasus saya, Detail kasus): semua data dalam cakupan, atau data sendiri saja.

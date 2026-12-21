@@ -102,7 +102,7 @@ export async function notifyRaportAction(m: string, summaries: { branchId: strin
 
 export async function savePerfNoteAction(userId: string, m: string, note: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("perf", "E");
+    const me = await actionUser("perfTeam", "E");
     const v = z.object({ userId: uuid, m: month, note: z.string().trim().max(1000) }).parse({ userId, m, note });
     if (!v.note) await db.delete(perfNotes).where(and(eq(perfNotes.userId, v.userId), eq(perfNotes.month, v.m)));
     else
@@ -118,7 +118,7 @@ export async function savePerfNoteAction(userId: string, m: string, note: string
 /** Daily survey sample per Patrel member (stored in `sent`; the month-to-date total is summed from it). */
 export async function saveSamplesAction(d: string, rows: { userId: string; sample: number }[]): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("perf", "E");
+    const me = await actionUser("perfDaily", "E");
     const dd = day.parse(d);
     const list = z.array(z.object({ userId: uuid, sample: z.number().int().min(0).max(100_000) })).max(200).parse(rows);
     const patrel = new Set((await db.select({ id: users.id }).from(users).where(eq(users.team, "patrel"))).map((u) => u.id));
@@ -136,7 +136,7 @@ export async function saveSamplesAction(d: string, rows: { userId: string; sampl
 
 export async function verifyTaxonomyAction(complaintId: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("perf", "E");
+    const me = await actionUser("perfTax", "E");
     await db.update(completions).set({ verifiedById: me.id, verifiedAt: new Date() }).where(eq(completions.complaintId, uuid.parse(complaintId)));
     revalidatePath("/performance");
     return { ok: true };
@@ -158,7 +158,7 @@ export type VerifyEditInput = z.input<typeof verifyEditInput>;
 /** Fix the taxonomy and "who responded" of a closed case while verifying it (Patrel's Performance). */
 export async function editVerificationAction(complaintId: string, input: VerifyEditInput): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("perf", "E");
+    const me = await actionUser("perfTax", "E");
     const id = uuid.parse(complaintId);
     const v = verifyEditInput.parse(input);
     const [done] = await db.select().from(completions).where(eq(completions.complaintId, id));

@@ -15,6 +15,11 @@ export const MODULES = [
   { key: "raport", group: "data", actions: "VEX" },
   { key: "insights", group: "data", actions: "VX" },
   { key: "perf", group: "data", actions: "VEX" },
+  // Cards inside a menu: `parent` is the menu, and a card needs the menu's View as well.
+  { key: "perfTeam", group: "data", actions: "VE", parent: "perf" },
+  { key: "perfDaily", group: "data", actions: "VE", parent: "perf" },
+  { key: "perfFrt", group: "data", actions: "V", parent: "perf" },
+  { key: "perfTax", group: "data", actions: "VE", parent: "perf" },
   { key: "kb", group: "data", actions: "VCED" },
   { key: "users", group: "master", actions: "VCEDX" },
   { key: "roles", group: "master", actions: "VCED" },
@@ -25,15 +30,26 @@ export const MODULES = [
 export type ModuleKey = (typeof MODULES)[number]["key"];
 export type Permissions = Partial<Record<ModuleKey, string>>;
 
+/** The menu a card belongs to, or null for a menu itself. */
+export const parentOf = (key: string): ModuleKey | null => {
+  const m = MODULES.find((x) => x.key === key);
+  return m && "parent" in m ? m.parent : null;
+};
+
 export function can(perms: Permissions | Record<string, string>, mod: ModuleKey, action: Action) {
-  return ((perms as Record<string, string>)[mod] ?? "").includes(action);
+  const p = perms as Record<string, string>;
+  const parent = parentOf(mod);
+  if (parent && !(p[parent] ?? "").includes("V")) return false;
+  return (p[mod] ?? "").includes(action);
 }
 
-/** Drops unknown modules and actions a module does not offer. */
+/** Drops unknown modules, actions a module does not offer, and cards that cannot be seen. */
 export function sanitizePermissions(input: Record<string, string>): Permissions {
   const out: Permissions = {};
   for (const m of MODULES) {
     const granted = [...(input[m.key] ?? "")].filter((a) => m.actions.includes(a));
+    const parent = parentOf(m.key);
+    if (parent && !(granted.includes("V") && (input[parent] ?? "").includes("V"))) continue;
     if (granted.length) out[m.key] = [...new Set(granted)].join("");
   }
   return out;
@@ -65,14 +81,14 @@ const MASTER_ALL = { users: "VCEDX", roles: "VCED", branches: "VCEDX", tax: "VCE
 
 export const DEFAULT_ROLES: RoleSeed[] = [
   { key: "it", name: "IT Admin", scope: "all", autoJoin: false, isSystem: true, seesAllOpen: true, permissions: { dash: "V", mine: "V", case: "V", ...MASTER_ALL, tax: "V", survey: "V", reviews: "V", history: "V", kb: "VCED" } },
-  { key: "head", name: "Head of Patrel", scope: "all", autoJoin: true, seesAllOpen: true, permissions: { dash: "VX", mine: "V", log: "C", case: "VEA", users: "V", roles: "V", branches: "V", tax: "VCED", survey: "VCEX", reviews: "VCEX", history: "VX", raport: "VEX", insights: "VX", perf: "VEX", kb: "VCED" } },
-  { key: "spvp", name: "SPV Patrel", scope: "all", autoJoin: true, seesAllOpen: true, permissions: { dash: "VX", mine: "V", log: "C", case: "VEA", users: "V", roles: "V", branches: "V", tax: "VCED", survey: "VCEX", reviews: "VCEX", history: "VX", raport: "VEX", insights: "VX", perf: "VEX", kb: "VCED" } },
-  { key: "asman", name: "Asisten Manajer", scope: "all", autoJoin: false, permissions: { dash: "VX", mine: "V", log: "C", case: "VE", branches: "V", survey: "V", reviews: "V", history: "VX", raport: "VEX", insights: "VX", perf: "VEX", kb: "VC" } },
+  { key: "head", name: "Head of Patrel", scope: "all", autoJoin: true, seesAllOpen: true, permissions: { dash: "VX", mine: "V", log: "C", case: "VEA", users: "V", roles: "V", branches: "V", tax: "VCED", survey: "VCEX", reviews: "VCEX", history: "VX", raport: "VEX", insights: "VX", perf: "VEX", perfTeam: "VE", perfDaily: "VE", perfFrt: "V", perfTax: "VE", kb: "VCED" } },
+  { key: "spvp", name: "SPV Patrel", scope: "all", autoJoin: true, seesAllOpen: true, permissions: { dash: "VX", mine: "V", log: "C", case: "VEA", users: "V", roles: "V", branches: "V", tax: "VCED", survey: "VCEX", reviews: "VCEX", history: "VX", raport: "VEX", insights: "VX", perf: "VEX", perfTeam: "VE", perfDaily: "VE", perfFrt: "V", perfTax: "VE", kb: "VCED" } },
+  { key: "asman", name: "Asisten Manajer", scope: "all", autoJoin: false, permissions: { dash: "VX", mine: "V", log: "C", case: "VE", branches: "V", survey: "V", reviews: "V", history: "VX", raport: "VEX", insights: "VX", perf: "VEX", perfTeam: "VE", perfDaily: "VE", perfFrt: "V", perfTax: "VE", kb: "VC" } },
   { key: "patrel", name: "Patrel", scope: "all", autoJoin: true, permissions: { dash: "V", mine: "V", log: "C", case: "VEA", branches: "V", tax: "VCED", survey: "VCE", reviews: "VCE", history: "VX", raport: "V", insights: "V", kb: "VCE" } },
   { key: "pic", name: "PIC Patrel", scope: "branch", autoJoin: true, permissions: { dash: "V", mine: "V", log: "C", case: "VEA", branches: "V", tax: "V", survey: "VE", reviews: "VE", history: "V", raport: "V", kb: "V" } },
   { key: "spv", name: "SPV", scope: "branch", autoJoin: false, permissions: { dash: "V", mine: "V", log: "C", case: "VE", branches: "V", survey: "V", reviews: "VE", history: "V", raport: "V", kb: "V" } },
   { key: "am", name: "Area Manager", scope: "area", autoJoin: false, permissions: { dash: "VX", mine: "V", log: "C", case: "VE", branches: "V", survey: "V", reviews: "V", history: "VX", raport: "V", insights: "V", kb: "V" } },
-  { key: "mgmt", name: "Management", scope: "all", autoJoin: false, permissions: { dash: "VX", mine: "V", case: "V", branches: "V", survey: "V", reviews: "V", history: "VX", raport: "VX", insights: "VX", perf: "V", kb: "V" } },
+  { key: "mgmt", name: "Management", scope: "all", autoJoin: false, permissions: { dash: "VX", mine: "V", case: "V", branches: "V", survey: "V", reviews: "V", history: "VX", raport: "VX", insights: "VX", perf: "V", perfTeam: "V", perfDaily: "V", perfFrt: "V", perfTax: "V", kb: "V" } },
   { key: "clinic", name: "Clinic head", scope: "branch", autoJoin: false, dataView: { mine: "own", case: "own" }, permissions: { mine: "V", log: "C", case: "VE", reviews: "V", kb: "V" } },
   { key: "rcp", name: "Reception", scope: "own", autoJoin: false, dataView: { mine: "own" }, permissions: { mine: "V", log: "C", reviews: "VE", kb: "V" } },
   { key: "fin", name: "Finance", scope: "all", autoJoin: false, permissions: { mine: "V", case: "VE", kb: "V" } },

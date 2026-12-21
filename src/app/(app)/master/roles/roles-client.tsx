@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button, Card, ErrorNote, Field, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { SCOPES, type Scope } from "@/lib/domain";
-import { ACTIONS, DATA_VIEW_MODULES, MODULES } from "@/lib/rbac";
+import { ACTIONS, DATA_VIEW_MODULES, MODULES, parentOf } from "@/lib/rbac";
 import { deleteRoleAction, resetRoleAction, savePolicyAction, saveRoleAction } from "@/server/actions/master";
 
 type Role = { id: string; name: string; scope: Scope; autoJoin: boolean; isSystem: boolean; permissions: Record<string, string>; dataView: Record<string, string>; seesAllOpen: boolean; userCount: number; hasDefault: boolean };
@@ -41,7 +41,18 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
     setDraft((d) => {
       if (!d) return d;
       const cur = d.permissions[mod] ?? "";
-      return { ...d, permissions: { ...d.permissions, [mod]: cur.includes(action) ? cur.replace(action, "") : cur + action } };
+      const on = cur.includes(action);
+      const next = { ...d.permissions, [mod]: on ? cur.replace(action, "") : cur + action };
+      if (parentOf(mod)) {
+        // A card that can be edited can be seen; a card that is hidden cannot be edited.
+        if (action === "V" && on) next[mod] = "";
+        else if (!on && !next[mod].includes("V")) next[mod] = `V${next[mod]}`;
+      } else if (action === "V" && !on) {
+        // Opening a menu shows its cards, unless some were chosen before.
+        const cards = MODULES.filter((m) => parentOf(m.key) === mod);
+        if (!cards.some((m) => next[m.key])) for (const m of cards) next[m.key] = "V";
+      }
+      return { ...d, permissions: next };
     });
 
   const save = () =>
@@ -222,11 +233,23 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
                     </tr>,
                     ...MODULES.filter((m) => m.group === group).map((m) => (
                       <tr key={m.key} className="border-b border-[#EEF4F5]">
-                        <td className="px-2 py-2 font-semibold">{t(`roles.mod.${m.key}`)}</td>
+                        {parentOf(m.key) ? (
+                          <td className="py-2 pr-2 pl-7 text-[13px] text-soft">
+                            <span className="mr-1.5 text-muted" aria-hidden="true">
+                              └
+                            </span>
+                            {t(`roles.mod.${m.key}`)}
+                          </td>
+                        ) : (
+                          <td className="px-2 py-2 font-semibold">{t(`roles.mod.${m.key}`)}</td>
+                        )}
                         {ACTIONS.map((a) => {
                           const offered = m.actions.includes(a);
-                          const on = (draft.permissions[m.key] ?? "").includes(a);
-                          const locked = draft.isSystem && (m.key === "users" || m.key === "roles");
+                          const parent = parentOf(m.key);
+                          // Cards follow their menu: without the menu's View they are off.
+                          const closed = parent !== null && !(draft.permissions[parent] ?? "").includes("V");
+                          const on = !closed && (draft.permissions[m.key] ?? "").includes(a);
+                          const locked = closed || (draft.isSystem && (m.key === "users" || m.key === "roles"));
                           return (
                             <td key={a} className="px-2 py-2 text-center">
                               {offered ? (
@@ -280,6 +303,7 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
             </div>
             <span className="text-xs leading-relaxed text-muted">{t("roles.legend")}</span>
             <span className="text-xs text-muted">{t("roles.dataHint")}</span>
+            <span className="text-xs text-muted">{t("roles.cardHint")}</span>
           </div>
 
           {msg ? msg.ok ? <p className="m-0 text-[13px] font-semibold text-ok">{msg.text}</p> : <ErrorNote>{msg.text}</ErrorNote> : null}

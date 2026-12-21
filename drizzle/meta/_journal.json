@@ -78,6 +78,13 @@
       "when": 1797609355989,
       "tag": "0010_ping_gchat",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797829262478,
+      "tag": "0011_card_permissions",
+      "breakpoints": true
     }
   ]
 }
