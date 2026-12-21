@@ -6,13 +6,12 @@ import { HeaderTools } from "@/components/header-tools";
 import { Avatar, Card, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration } from "@/i18n/shared";
-import { jakartaDay, rupiah } from "@/lib/domain";
-import { DAY_RE, dayStart, monthKey, monthLabel, shiftMonth } from "@/lib/period";
-import { SOP_KINDS } from "@/lib/raport";
+import { jakartaDay } from "@/lib/domain";
+import { DAY_RE, dayStart, monthKey, shiftMonth } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { avg as avgMs, frtStats } from "@/server/frt";
 import { requirePermission } from "@/server/session";
-import { DailyReport, EditVerification, NoteInput, SampleTable, SopDelete, VerifyButton } from "./perf-client";
+import { DailyReport, EditVerification, NoteInput, SampleTable, VerifyButton } from "./perf-client";
 
 const PERIODS = ["day", "month", "quarter"] as const;
 
@@ -35,14 +34,13 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const rangeEnd = new Date(dayStart(rTo).getTime() + 86_400_000);
   const frtView = sp.frt === "person" ? "person" : "role";
 
-  const { users, completions, complaints, branches, patients, surveySamples, surveyResponses, perfNotes, taxonomyNodes, taxonomyUnits, sopViolations, stageLog } = schema;
+  const { users, completions, complaints, branches, patients, surveySamples, surveyResponses, perfNotes, taxonomyNodes, taxonomyUnits, stageLog } = schema;
   const team = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.team, "patrel"), eq(users.active, true))).orderBy(asc(users.name));
   const teamIds = team.map((u) => u.id);
   const creator = alias(users, "creator");
   const dom = alias(taxonomyNodes, "dom");
   const cat = alias(taxonomyNodes, "cat");
-  const yearStart = `${month.slice(0, 4)}-01`;
-  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, sop, accSamples, surveyCount, frtCases] = await Promise.all([
+  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, accSamples, surveyCount, frtCases] = await Promise.all([
     teamIds.length
       ? db
           .select({
@@ -120,12 +118,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       .where(isNull(completions.verifiedAt))
       .orderBy(desc(completions.completedAt))
       .limit(30),
-    db
-      .select({ id: sopViolations.id, month: sopViolations.month, doctor: sopViolations.doctorName, kind: sopViolations.kind, amount: sopViolations.amount, branch: branches.name })
-      .from(sopViolations)
-      .innerJoin(branches, eq(branches.id, sopViolations.branchId))
-      .where(gte(sopViolations.month, shiftMonth(month, -11)))
-      .orderBy(desc(sopViolations.month), desc(sopViolations.createdAt)),
     teamIds.length
       ? db
           .select({ id: surveySamples.userId, sent: sum(surveySamples.sent) })
@@ -185,8 +177,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
     }
   }
   const flowAvg = (flow: "b2m" | "m2b") => avgMs(frt.samples.filter((s) => s.flow === flow).map((s) => s.ms));
-  const yearCount = new Map<string, number>();
-  for (const s of sop.filter((x) => x.month >= yearStart)) yearCount.set(s.doctor.toLowerCase(), (yearCount.get(s.doctor.toLowerCase()) ?? 0) + 1);
   const n = (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v));
   const r0 = (v: number | null) => (v === null ? "—" : String(Math.round(v)));
   const fmtN = (v: number) => v.toLocaleString(locale === "id" ? "id-ID" : "en-US");
@@ -424,51 +414,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           </div>
         ) : (
           <p className="m-0 text-sm text-muted">{t("perf.queueEmpty")}</p>
-        )}
-      </Card>
-
-      <Card id="sop" className="scroll-mt-4 flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="m-0 text-base font-extrabold">{t("perf.sopTitle")}</h2>
-          <span className="text-[13px] text-muted">{t("perf.sopHint")}</span>
-        </div>
-        {sop.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse text-[13px]">
-              <thead>
-                <tr className="border-b border-line text-left text-xs text-muted">
-                  {["sMonth", "sBranch", "sDoctor", "sType", "sAmount", "sWarn"].map((k) => (
-                    <th key={k} className="px-2 py-2 font-bold">
-                      {t(`perf.${k}`)}
-                    </th>
-                  ))}
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {sop.map((s) => {
-                  const c = yearCount.get(s.doctor.toLowerCase()) ?? 0;
-                  return (
-                    <tr key={s.id} className="border-b border-[#EEF4F5]">
-                      <td className="px-2 py-2 whitespace-nowrap">{monthLabel(s.month, locale)}</td>
-                      <td className="px-2 py-2">{s.branch}</td>
-                      <td className="px-2 py-2 font-semibold">{s.doctor}</td>
-                      <td className="px-2 py-2">{t(`perf.sKinds.${SOP_KINDS[s.kind] ?? "other"}`)}</td>
-                      <td className="px-2 py-2 whitespace-nowrap">{rupiah(s.amount)}</td>
-                      <td className="px-2 py-2">
-                        <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-bold", c >= 2 ? "bg-special text-white" : "bg-chip text-soft")}>
-                          {c >= 2 ? t("perf.repeat", { n: c }) : t("perf.first")}
-                        </span>
-                      </td>
-                      <td className="px-2 py-2 text-right">{canEdit && user.team === "patrel" ? <SopDelete id={s.id} /> : null}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
         )}
       </Card>
     </>
