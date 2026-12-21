@@ -1142,6 +1142,7 @@ const en: Dict = {
     npsHint: "From the recommend question (0–10) · NPS = % promoters − % detractors",
     sopTitle: "Pricing SOP violations",
     sopHint: "Entered / imported by the Patrel team with Enter data on this card",
+    sopList: "List of violations ({n})",
     sopInput: "Enter data (manual or CSV import)",
     sk1: "Violations",
     sk2: "Total difference",

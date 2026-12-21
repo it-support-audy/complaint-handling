@@ -1140,6 +1140,7 @@ const id = {
     npsHint: "Dari pertanyaan rekomendasi (0–10) · NPS = % promoter − % detractor",
     sopTitle: "Pelanggaran SOP Pricing",
     sopHint: "Diinput / diimport tim Patrel lewat Input data di kartu ini",
+    sopList: "Daftar pelanggaran ({n})",
     sopInput: "Input data (manual atau import CSV)",
     sk1: "Jumlah pelanggaran",
     sk2: "Total selisih",

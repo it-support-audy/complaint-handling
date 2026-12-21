@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, asc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
 import { ReportFilters } from "@/components/report-filters";
@@ -17,7 +17,7 @@ import { fetchHistory, type HistoryFilter } from "@/server/history";
 import { compensationRows } from "@/server/insights";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
-import { SopForm } from "../performance/perf-client";
+import { SopDelete, SopForm } from "../performance/perf-client";
 
 const selectCls = "h-11 max-w-52 rounded-full border border-line-strong bg-white px-4 text-sm";
 const COMP_TONE = {
@@ -88,6 +88,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     ids.length
       ? db
           .select({
+            id: sopViolations.id,
             month: sopViolations.month,
             doctor: sopViolations.doctorName,
             kind: sopViolations.kind,
@@ -97,6 +98,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
           .from(sopViolations)
           .innerJoin(branches, eq(branches.id, sopViolations.branchId))
           .where(and(inArray(sopViolations.branchId, ids), gte(sopViolations.month, win.from < `${month.slice(0, 4)}-01` ? win.from : `${month.slice(0, 4)}-01`), lte(sopViolations.month, month)))
+          .orderBy(desc(sopViolations.month), desc(sopViolations.createdAt))
       : [],
     compensationRows(user, [win.from, win.to], ids),
     db.select().from(taxonomyNodes).where(eq(taxonomyNodes.level, 2)).orderBy(asc(taxonomyNodes.position)),
@@ -617,6 +619,41 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
             </div>
           ))}
         </div>
+        {sopM.length ? (
+          <details className="rounded-xl border border-line">
+            <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-bold">{t("insights.sopList", { n: sopM.length })}</summary>
+            <div className="max-h-[420px] overflow-auto border-t border-line p-1.5">
+              <table className="w-full min-w-[680px] border-collapse text-[13px]">
+                <thead>
+                  <tr className="border-b border-line text-left text-xs text-muted">
+                    {["sMonth", "sBranch", "sDoctor", "sType", "sAmount"].map((k) => (
+                      <th key={k} className="px-2 py-2 font-bold">
+                        {t(`perf.${k}`)}
+                      </th>
+                    ))}
+                    {canSopInput ? <th aria-label={t("common.delete")} /> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sopM.map((s) => (
+                    <tr key={s.id} className="border-b border-[#EEF4F5] last:border-0">
+                      <td className="px-2 py-2 whitespace-nowrap">{monthLabel(s.month, locale)}</td>
+                      <td className="px-2 py-2">{s.branch}</td>
+                      <td className="px-2 py-2 font-semibold">{s.doctor}</td>
+                      <td className="px-2 py-2">{t(`perf.sKinds.${SOP_KINDS[s.kind] ?? "other"}`)}</td>
+                      <td className="px-2 py-2 whitespace-nowrap">{rupiah(s.amount)}</td>
+                      {canSopInput ? (
+                        <td className="px-2 py-1 text-right">
+                          <SopDelete id={s.id} />
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        ) : null}
         {canSopInput ? (
           <details className="rounded-xl border border-line">
             <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-bold">{t("insights.sopInput")}</summary>
