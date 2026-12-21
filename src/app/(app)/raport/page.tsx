@@ -9,7 +9,7 @@ import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { branchesForUser } from "@/server/queries";
 import { hasRaport, raportPeriod, spvBoards } from "@/server/raport";
 import { requirePermission } from "@/server/session";
-import { NotifyButton, PositiveImport, PositiveInput } from "./raport-client";
+import { NotifyButton, PatientsImport, PatientsInput } from "./raport-client";
 
 const PT_CLS: Record<number, string> = { 40: "bg-ok-soft text-ok", 30: "bg-mild-soft text-mild", 20: "bg-warn-soft text-warn", 0: "bg-special-soft text-special" };
 
@@ -26,7 +26,7 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   const ids = sl.branchIds;
   const pickedBranches = ids.length === allIds.length ? undefined : ids;
   const month = sl.keys[sl.keys.length - 1];
-  // Typing / importing positive respondents and sending the raport work on one month.
+  // Typing / importing the number of patients and sending the raport work on one month.
   const single = sl.keys.length === 1;
   const canEdit = can(perms, "raportTable", "E") && single;
   const thisYear = Number(monthKey().slice(0, 4));
@@ -72,14 +72,14 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
               <h2 className="m-0 text-base font-extrabold">{t("raport.tblTitle")}</h2>
               <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : single ? t("raport.tblHintRo") : t("raport.multiHint", { n: sl.keys.length })}</span>
             </div>
-            {canEdit ? <PositiveImport month={month} monthText={monthLabel(month, locale)} branches={branchList.filter((b) => ids.includes(b.id)).map((b) => b.name)} /> : null}
+            {canEdit ? <PatientsImport month={month} monthText={monthLabel(month, locale)} branches={branchList.filter((b) => ids.includes(b.id)).map((b) => b.name)} /> : null}
             {canEdit ? <NotifyButton month={month} summaries={rows.map((r) => ({ branchId: r.id, text: `PSI ${dec(r.psi)} · ${r.points} ${t("raport.pts")}` }))} /> : null}
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] border-collapse text-[13px]">
+            <table className="w-full min-w-[1200px] border-collapse text-[13px]">
               <thead>
                 <tr className="border-b border-line text-left text-xs text-muted">
-                  {["cBranch", "cTarget", "cLink", "cPos", "cHandling", "cLinkS", "cPosS", "cHandS", "cPsi", "cStd", "cCompl"].map((k) => (
+                  {["cBranch", "cTarget", "cLink", "cPat", "cPos", "cHandling", "cLinkS", "cPosS", "cHandS", "cPsi", "cStd", "cCompl"].map((k) => (
                     <th key={k} className={cn("px-2 py-2 font-bold", k !== "cBranch" && "text-center")}>
                       {t(`raport.${k}`)}
                     </th>
@@ -96,11 +96,11 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
                       <span className="block text-[11px] text-muted">{t("raport.answers", { n: r.answers })}</span>
                     </td>
                     <td className="px-2 py-2 text-center">
-                      {canEdit ? <PositiveInput branchId={r.id} month={month} value={r.positive} typed={r.typed} /> : r.positive}
-                      <span className="text-xs text-muted">
-                        {" "}
-                        / {r.respondents} · {Math.round(r.pa * 100)}%
-                      </span>
+                      {canEdit ? <PatientsInput key={`${month}-${r.patients}-${r.typed}`} branchId={r.id} month={month} value={r.patients} typed={r.typed} /> : r.patients}
+                    </td>
+                    <td className="px-2 py-2 text-center">
+                      {r.positive} <span className="text-xs text-muted">· {Math.round(r.pa * 100)}%</span>
+                      <span className="block text-[11px] whitespace-nowrap text-muted">{t("raport.minus", { n: r.patients, c: r.complaints })}</span>
                     </td>
                     <td className="px-2 py-2 text-center">
                       {r.handling === null ? (

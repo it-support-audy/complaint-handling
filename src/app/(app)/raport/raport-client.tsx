@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { ErrorNote, Modal, btnCls, cn } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { importPositiveAction, notifyRaportAction, setPositiveAction } from "@/server/actions/reports";
+import { importPatientsAction, notifyRaportAction, setPatientsAction } from "@/server/actions/reports";
 
-export function PositiveInput({ branchId, month, value, typed }: { branchId: string; month: string; value: number; typed: boolean }) {
+export function PatientsInput({ branchId, month, value, typed }: { branchId: string; month: string; value: number; typed: boolean }) {
   const { t } = useI18n();
   const router = useRouter();
   const [busy, start] = useTransition();
@@ -14,8 +14,9 @@ export function PositiveInput({ branchId, month, value, typed }: { branchId: str
   const save = () => {
     const n = v.trim() === "" ? null : Math.max(0, Math.round(Number(v) || 0));
     if (n === value && typed) return;
+    if (n === null && !typed) return setV(String(value));
     start(async () => {
-      await setPositiveAction(branchId, month, n);
+      await setPatientsAction(branchId, month, n);
       router.refresh();
     });
   };
@@ -26,7 +27,7 @@ export function PositiveInput({ branchId, month, value, typed }: { branchId: str
       value={v}
       disabled={busy}
       title={typed ? t("raport.typed") : t("raport.auto")}
-      aria-label={t("raport.cPos")}
+      aria-label={t("raport.cPat")}
       onChange={(e) => setV(e.target.value)}
       onBlur={save}
       onKeyDown={(e) => e.key === "Enter" && save()}
@@ -56,8 +57,8 @@ export function NotifyButton({ month, summaries }: { month: string; summaries: {
   );
 }
 
-/** Import of positive respondents (CSV: Cabang, Responden positif, Total responden) for the shown month. */
-export function PositiveImport({ month, monthText, branches }: { month: string; monthText: string; branches: string[] }) {
+/** Import of the number of patients (CSV: Cabang, Jumlah pasien) for the shown month. */
+export function PatientsImport({ month, monthText, branches }: { month: string; monthText: string; branches: string[] }) {
   const { t } = useI18n();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -66,10 +67,10 @@ export function PositiveImport({ month, monthText, branches }: { month: string; 
   const [err, setErr] = useState("");
   const template = () => {
     const esc = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-    const csv = ["Cabang,Responden positif,Total responden", ...branches.map((b) => `${esc(b)},,`)].join("\n");
+    const csv = ["Cabang,Jumlah pasien", ...branches.map((b) => `${esc(b)},`)].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `responden-positif-${month}.csv`;
+    a.download = `jumlah-pasien-${month}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -96,7 +97,7 @@ export function PositiveImport({ month, monthText, branches }: { month: string; 
                 setMsg("");
                 setErr("");
                 start(async () => {
-                  const res = await importPositiveAction(month, await f.text());
+                  const res = await importPatientsAction(month, await f.text());
                   if (res.ok) {
                     setMsg(t("raport.imported", { n: res.imported, skip: res.skipped }));
                     router.refresh();

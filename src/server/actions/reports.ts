@@ -18,27 +18,23 @@ const uuid = z.uuid();
 const month = z.string().regex(MONTH_RE);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-export async function setPositiveAction(branchId: string, m: string, value: number | null): Promise<ActionResult> {
+/** Number of patients who responded, typed in the Raport table; null goes back to the survey answers. */
+export async function setPatientsAction(branchId: string, m: string, value: number | null): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("raportTable", "E");
     const v = z.object({ branchId: uuid, m: month, value: z.number().int().min(0).max(100_000).nullable() }).parse({ branchId, m, value });
     if (!(await branchesForUser(me)).some((b) => b.id === v.branchId)) return fail("common.forbidden");
-    if (v.value === null) await db.delete(raportInputs).where(and(eq(raportInputs.branchId, v.branchId), eq(raportInputs.month, v.m)));
-    else
-      await db
-        .insert(raportInputs)
-        .values({ branchId: v.branchId, month: v.m, positive: v.value, updatedById: me.id })
-        .onConflictDoUpdate({ target: [raportInputs.branchId, raportInputs.month], set: { positive: v.value, updatedById: me.id } });
+    await db
+      .insert(raportInputs)
+      .values({ branchId: v.branchId, month: v.m, total: v.value, updatedById: me.id })
+      .onConflictDoUpdate({ target: [raportInputs.branchId, raportInputs.month], set: { total: v.value, updatedById: me.id } });
     revalidatePath("/raport");
     return { ok: true };
   });
 }
 
-/**
- * Import of positive respondents per branch for a month. CSV columns: Cabang (name or code),
- * Responden positif, and optionally Total responden (what the positive number is out of).
- */
-export async function importPositiveAction(m: string, text: string): Promise<ActionResult<{ imported: number; skipped: number }>> {
+/** Import of the number of patients per branch for a month. CSV columns: Cabang (name or code), Jumlah pasien. */
+export async function importPatientsAction(m: string, text: string): Promise<ActionResult<{ imported: number; skipped: number }>> {
   return guarded(async () => {
     const me = await actionUser("raportTable", "E");
     const mm = month.parse(m);
@@ -49,32 +45,27 @@ export async function importPositiveAction(m: string, text: string): Promise<Act
     const idx = (...names: string[]) => keys.findIndex((k) => names.map(headerKey).includes(k));
     const c = {
       branch: idx("cabang", "branch", "klinik"),
-      positive: idx("responden positif", "positif", "positive", "positive respondents"),
-      total: idx("total responden", "total", "responden", "respondents"),
+      patients: idx("jumlah pasien", "pasien respon", "patients", "total responden", "total respondents"),
     };
-    if (c.branch < 0 || c.positive < 0) return fail("raport.errCols");
+    if (c.branch < 0 || c.patients < 0) return fail("raport.errCols");
     const allowed = await branchesForUser(me);
     const byKey = new Map(allowed.flatMap((b) => [[b.name.toLowerCase(), b.id] as const, [b.code.toLowerCase(), b.id] as const]));
-    const num = (v: string | undefined) => {
-      const d = (v ?? "").replace(/[^\d]/g, "");
-      return d === "" ? null : Math.min(100_000, Number(d));
-    };
     let imported = 0, skipped = 0;
     for (const r of rows.slice(1, 501)) {
       const branchId = byKey.get((r[c.branch] ?? "").trim().toLowerCase());
-      const positive = num(r[c.positive]);
-      const total = c.total >= 0 ? num(r[c.total]) : null;
-      if (!branchId || positive === null || (total !== null && total < positive)) {
+      const digits = (r[c.patients] ?? "").replace(/[^\d]/g, "");
+      if (!branchId || digits === "") {
         skipped++;
         continue;
       }
+      const total = Math.min(100_000, Number(digits));
       await db
         .insert(raportInputs)
-        .values({ branchId, month: mm, positive, total, updatedById: me.id })
-        .onConflictDoUpdate({ target: [raportInputs.branchId, raportInputs.month], set: { positive, total, updatedById: me.id } });
+        .values({ branchId, month: mm, total, updatedById: me.id })
+        .onConflictDoUpdate({ target: [raportInputs.branchId, raportInputs.month], set: { total, updatedById: me.id } });
       imported++;
     }
-    await audit(me, "import", "raport_positive", mm, { imported, skipped });
+    await audit(me, "import", "raport_patients", mm, { imported, skipped });
     revalidatePath("/raport");
     return { ok: true, imported, skipped };
   });

@@ -1,0 +1,1 @@
+ALTER TABLE "raport_inputs" ALTER COLUMN "positive" DROP NOT NULL;

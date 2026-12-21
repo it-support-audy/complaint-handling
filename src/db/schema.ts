@@ -685,7 +685,7 @@ export const sopViolations = pgTable("sop_violations", {
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
-/** Positive respondents typed in by Patrel for the Raport Clinic. */
+/** Patients who responded per branch and month, typed or imported by Patrel for the Raport Clinic. */
 export const raportInputs = pgTable(
   "raport_inputs",
   {
@@ -693,8 +693,9 @@ export const raportInputs = pgTable(
       .notNull()
       .references(() => branches.id, { onDelete: "cascade" }),
     month: text("month").notNull(),
-    positive: integer("positive").notNull(),
-    /** Respondents the positive count is out of (from the import); null = the survey answers of the month. */
+    /** Not used any more: positive respondents are now patients − complaints. Kept for the old numbers. */
+    positive: integer("positive"),
+    /** Patients who responded; null = the survey answers of the month. */
     total: integer("total"),
     updatedById: uuid("updated_by_id").references(() => users.id),
   },

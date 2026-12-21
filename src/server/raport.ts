@@ -2,7 +2,7 @@ import { and, avg, count, eq, gte, inArray, lt, sql, type AnyColumn } from "driz
 import { db, schema } from "@/db";
 import { monthRange } from "@/lib/period";
 import { LINK_TARGET, psiOf, psiPoints } from "@/lib/raport";
-import { SURVEY_LOW, avgScore, minScore } from "@/lib/survey";
+import { avgScore } from "@/lib/survey";
 
 const { branches, surveyResponses, raportInputs, complaints, completions, users, stageLog } = schema;
 
@@ -36,25 +36,24 @@ export async function raportRows(month: string, branchIds: string[]) {
       // Link survei: the branch's average survey score of the month.
       const link = avgs.length ? avgs.reduce((x, y) => x + y, 0) / avgs.length : null;
       const input = inputs.find((i) => i.branchId === b.id);
-      // Positive respondents come from the import (or typed); without it, answers with no score ≤ 3.
-      const autoPos = mine.filter((a) => (minScore(a.scores) ?? 0) > SURVEY_LOW).length;
-      const positive = input?.positive ?? autoPos;
-      const respondents = input?.total ?? mine.length;
+      // Patients who responded: typed or imported; until then the survey answers of the month.
+      const typed = input?.total != null;
+      const patients = input?.total ?? mine.length;
+      const complaintCount = get(totals, b.id)?.n ?? 0;
       const h = get(handling, b.id)?.v;
       const handlingPct = h === undefined || h === null ? null : Number(h);
-      const s = psiOf({ link, positive, respondents, handling: handlingPct ?? 100 });
+      const s = psiOf({ link, patients, complaints: complaintCount, handling: handlingPct ?? 100 });
       return {
         ...b,
         target: LINK_TARGET,
         link,
         answers: mine.length,
-        positive,
-        respondents,
-        typed: input !== undefined,
+        patients,
+        typed,
         handling: handlingPct,
         ...s,
         points: psiPoints(s.psi),
-        complaints: get(totals, b.id)?.n ?? 0,
+        complaints: complaintCount,
       };
     })
     .sort((a, b) => b.psi - a.psi);
@@ -80,7 +79,7 @@ export async function raportPeriod(keys: string[], branchIds: string[]): Promise
         link: mean(use.map((r) => r.link).filter((v): v is number => v !== null)),
         answers: all.reduce((a, r) => a + r.answers, 0),
         positive: use.reduce((a, r) => a + r.positive, 0),
-        respondents: use.reduce((a, r) => a + r.respondents, 0),
+        patients: use.reduce((a, r) => a + r.patients, 0),
         typed: all.some((r) => r.typed),
         handling: mean(use.map((r) => r.handling).filter((v): v is number => v !== null)),
         la: mean(use.map((r) => r.la)) ?? 0,
@@ -102,7 +101,7 @@ const inMonths = (col: AnyColumn, keys: string[]) => sql`to_char(${col} at time 
   sql`, `,
 )})`;
 
-/** Branches with no survey answers and no imported numbers have nothing to report. */
+/** Branches with no survey answers and no patient count have nothing to report. */
 export const hasRaport = (r: RaportRow) => r.answers > 0 || r.typed;
 
 export type RaportRow = Awaited<ReturnType<typeof raportRows>>[number];
