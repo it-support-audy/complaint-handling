@@ -7,7 +7,7 @@ export const LUXURY_ONLY: SurveyUnit[] = ["appointment", "payment"];
 
 /** A branch average below this is shown in red. */
 export const SURVEY_MIN_AVG = 4.8;
-/** A response with any score at or below this needs review and can be raised as a complaint. */
+/** A response with any score at or below this needs review (any response can be raised as a complaint). */
 export const SURVEY_LOW = 3;
 
 export const SURVEY_TAGS = [

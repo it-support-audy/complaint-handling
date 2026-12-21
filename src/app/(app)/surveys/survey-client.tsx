@@ -194,7 +194,8 @@ function ResponseEditor({ item, canRaise, onDone }: { item: ResponseItem; canRai
       }
     });
   return (
-    <div className="flex flex-col gap-3">
+    // Stays in view when the wide table is scrolled sideways.
+    <div className="sticky left-3 flex max-w-[min(640px,calc(100vw-5.4rem))] flex-col gap-3">
       {item.name || item.phone ? (
         <span className="text-xs text-muted">
           {t("survey.giveaway")}: {[item.name, item.phone].filter(Boolean).join(" · ")}
@@ -244,18 +245,17 @@ function ResponseEditor({ item, canRaise, onDone }: { item: ResponseItem; canRai
         <button type="button" className={btnCls("ghost", "sm")} onClick={onDone}>
           {t("common.cancel")}
         </button>
-        <span className="ml-auto">
-          {item.complaintCode ? (
-            <Link href={`/complaints/${item.complaintCode}`}>
-              <Pill tone="special">{item.complaintCode}</Pill>
-            </Link>
-          ) : item.low && canRaise ? (
-            // Goes through "Log a complaint" (pre-filled) so the case is checked before it is made.
-            <Link href={`/complaints/new?from=survey:${item.id}`} className={btnCls("danger", "sm")}>
-              {t("survey.raise")}
-            </Link>
-          ) : null}
-        </span>
+        {item.complaintCode ? (
+          <Link href={`/complaints/${item.complaintCode}`}>
+            <Pill tone="special">{item.complaintCode}</Pill>
+          </Link>
+        ) : canRaise ? (
+          // Any answer can be raised: good scores may still come with a complaint in the comment.
+          // Goes through "Log a complaint" (pre-filled) so the case is checked before it is made.
+          <Link href={`/complaints/new?from=survey:${item.id}`} className={btnCls("danger", "sm")}>
+            {t("survey.raise")}
+          </Link>
+        ) : null}
       </div>
       {err ? <ErrorNote>{err}</ErrorNote> : null}
     </div>
