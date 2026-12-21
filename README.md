@@ -33,8 +33,8 @@ Untuk mengulang dari nol: hentikan server, hapus folder `.pglite`, lalu jalankan
 
 1. Pastikan `main` di GitHub sudah berisi versi yang mau dirilis. Vercel men-deploy production dari branch `main`.
 2. Di Vercel: **Add New → Project → Import** repo `complaint-handling`. Framework terdeteksi otomatis (Next.js); build command biarkan default (Vercel memakai script `vercel-build`).
-3. Di project Vercel: **Storage → Create Database → Neon**, pilih region **Singapore (aws-ap-southeast-1)**, lalu hubungkan ke environment Production (dan Preview bila perlu). Vercel mengisi `DATABASE_URL` secara otomatis.
-4. Region fungsi sudah dikunci ke Singapura (`"regions": ["sin1"]` di `vercel.json`) supaya dekat dengan database. Jangan diubah kecuali database juga dipindah.
+3. Di project Vercel: **Storage → Create Database → Neon**, lalu catat region-nya (database production saat ini di **us-east-1**), lalu hubungkan ke environment Production (dan Preview bila perlu). Vercel mengisi `DATABASE_URL` secara otomatis.
+4. Region fungsi (`"regions"` di `vercel.json`) harus sama dengan region database: sekarang `iad1` untuk Neon us-east-1. Bila database dipindah ke Singapura, ganti ke `sin1`.
 
 ### 2. Environment variable (Settings → Environment Variables, scope Production)
 
