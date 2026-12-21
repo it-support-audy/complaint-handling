@@ -72,7 +72,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   return (
     <>
-      <PageHeader title={t("dash.title")} sub={t("dash.sub")}>
+      <PageHeader title={t("dash.title")} sub={t("dash.sub")} tools={<HeaderTools logButton />}>
         <PeriodSlicer
           year={per.sl?.year ?? null}
           months={per.sl?.months ?? []}
@@ -96,7 +96,6 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             {t("common.exportAll")}
           </a>
         ) : null}
-        <HeaderTools logButton />
       </PageHeader>
 
       <div className="flex flex-wrap gap-2.5">

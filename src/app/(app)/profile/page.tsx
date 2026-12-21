@@ -49,9 +49,7 @@ export default async function ProfilePage() {
   const range = (a: string, b: string) => (a === b ? fmtDate(a, locale) : `${fmtDate(a, locale)} – ${fmtDate(b, locale)}`);
   return (
     <>
-      <PageHeader title={t("profile.title")} sub={t("profile.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("profile.title")} sub={t("profile.sub")} tools={<HeaderTools />} />
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex flex-col gap-4">

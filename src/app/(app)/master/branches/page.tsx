@@ -26,9 +26,7 @@ export default async function BranchesPage() {
   const p = me.role.permissions;
   return (
     <>
-      <PageHeader title={t("branches.title")} sub={t("branches.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("branches.title")} sub={t("branches.sub")} tools={<HeaderTools />} />
       <BranchesClient
         perms={{ create: can(p, "branches", "C"), edit: can(p, "branches", "E"), remove: can(p, "branches", "D"), export: can(p, "branches", "X") }}
         areas={areaRows}

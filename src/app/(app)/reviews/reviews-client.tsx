@@ -368,16 +368,26 @@ export function MonitoringTable({ rows, linkBase, gbpNote }: { rows: MonitorRow[
 export function InputMenu() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const [toRight, setToRight] = useState(false);
   const [dialog, setDialog] = useState<"" | "import">("");
   return (
     <div className="relative">
-      <button type="button" className={btnCls("outline")} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className={btnCls("outline")}
+        aria-expanded={open}
+        onClick={(e) => {
+          // Open toward the side that has room: the button can sit at either end of a filter row.
+          setToRight(e.currentTarget.getBoundingClientRect().left + 256 <= window.innerWidth);
+          setOpen(!open);
+        }}
+      >
         {t("reviews.inputMenu")} ▾
       </button>
       {open ? (
         <>
           <span className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute top-[52px] right-0 z-40 flex w-60 flex-col gap-0.5 rounded-xl bg-white p-1.5 shadow-[0_10px_30px_rgba(16,60,70,0.18)]">
+          <div className={cn("absolute top-[52px] z-40 flex w-60 flex-col gap-0.5 rounded-xl bg-white p-1.5 shadow-[0_10px_30px_rgba(16,60,70,0.18)]", toRight ? "left-0" : "right-0")}>
             <button type="button" className="cursor-pointer rounded-lg px-3 py-2.5 text-left text-[13px] font-semibold hover:bg-chip" onClick={() => (setDialog("import"), setOpen(false))}>
               {t("reviews.importTitle")}
             </button>

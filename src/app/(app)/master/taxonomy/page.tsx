@@ -17,9 +17,7 @@ export default async function TaxonomyPage() {
   const p = me.role.permissions;
   return (
     <>
-      <PageHeader title={t("tax.title")} sub={t("tax.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("tax.title")} sub={t("tax.sub")} tools={<HeaderTools />} />
       <TaxonomyClient units={units} nodes={nodes} perms={{ create: can(p, "tax", "C"), edit: can(p, "tax", "E"), remove: can(p, "tax", "D") }} />
     </>
   );

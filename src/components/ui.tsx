@@ -98,16 +98,27 @@ export function AvatarStack({ names, max = 3 }: { names: string[]; max?: number 
   );
 }
 
-export function PageHeader({ title, sub, children }: { title: string; sub?: string; children?: ReactNode }) {
+/**
+ * Page title with `tools` (Pings, language) in the top-right corner, at the same spot on every page.
+ * Filters and exports go in `children`, on their own row below, so they never move the tools.
+ */
+export function PageHeader({ title, sub, tools, children }: { title: string; sub?: string; tools: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="m-0 text-[28px] leading-tight font-extrabold max-sm:text-[22px]">{title}</h1>
-        {sub ? <span className="text-[15px] text-muted">{sub}</span> : null}
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="m-0 text-[28px] leading-tight font-extrabold max-sm:text-[22px]">{title}</h1>
+          {sub ? <span className="text-[15px] text-muted">{sub}</span> : null}
+        </div>
+        <HeaderToolsRow>{tools}</HeaderToolsRow>
       </div>
-      <div className="flex flex-wrap items-center gap-2.5">{children}</div>
+      {children ? <div className="flex flex-wrap items-center gap-2.5">{children}</div> : null}
     </div>
   );
+}
+
+export function HeaderToolsRow({ children }: { children: ReactNode }) {
+  return <div className="ml-auto flex flex-wrap sm:shrink-0 items-center justify-end gap-2.5">{children}</div>;
 }
 
 /**

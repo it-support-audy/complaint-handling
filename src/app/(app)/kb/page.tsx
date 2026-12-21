@@ -51,10 +51,16 @@ export default async function KbPage({ searchParams }: { searchParams: Promise<R
   const board = all.filter((a) => a.pinned);
   return (
     <>
-      <PageHeader title={t("kb.title")} sub={t("kb.sub")}>
-        {can(perms, "kb", "C") ? <ArticleEditor /> : null}
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader
+        title={t("kb.title")}
+        sub={t("kb.sub")}
+        tools={
+          <>
+            {can(perms, "kb", "C") ? <ArticleEditor /> : null}
+            <HeaderTools />
+          </>
+        }
+      />
 
       {board.length ? (
         <Card className="flex flex-col gap-2 !bg-[#FFF8E6]">

@@ -92,7 +92,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <PageHeader title={t("survey.title")} sub={t("survey.sub")}>
+      <PageHeader title={t("survey.title")} sub={t("survey.sub")} tools={<HeaderTools />}>
         <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={allowed.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches ?? []} />
         {pics.length > 1 ? (
         <AutoForm action="/surveys" className="flex flex-wrap items-center gap-2.5">
@@ -114,7 +114,6 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
             {t("common.exportAll")}
           </a>
         ) : null}
-        <HeaderTools />
       </PageHeader>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

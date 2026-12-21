@@ -31,9 +31,7 @@ export default async function RolesPage() {
   const p = me.role.permissions;
   return (
     <>
-      <PageHeader title={t("roles.title")} sub={t("roles.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("roles.title")} sub={t("roles.sub")} tools={<HeaderTools />} />
       <RolesClient policy={await getOpenOnlyAssigned()} roles={rows.map(({ key, ...r }) => ({ ...r, hasDefault: DEFAULT_ROLES.some((d) => d.key === key) }))} perms={{ create: can(p, "roles", "C"), edit: can(p, "roles", "E"), remove: can(p, "roles", "D") }} />
     </>
   );

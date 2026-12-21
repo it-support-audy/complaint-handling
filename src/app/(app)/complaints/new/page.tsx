@@ -16,9 +16,7 @@ export default async function NewComplaintPage({ searchParams }: { searchParams:
   const [branches, people, leave, urgent, draft] = await Promise.all([branchesForUser(user, true), activeUsers(), onLeaveIds(), getEmergency(), raiseDraft(user, sp.from)]);
   return (
     <>
-      <PageHeader title={t("log.title")} sub={t("log.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("log.title")} sub={t("log.sub")} tools={<HeaderTools />} />
       <LogForm
         meId={user.id}
         urgent={urgent ? t("away.urgent", urgent) : ""}

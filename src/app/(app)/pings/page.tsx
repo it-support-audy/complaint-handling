@@ -115,10 +115,16 @@ export default async function PingsPage({ searchParams }: { searchParams: Promis
     cn("inline-flex min-h-11 items-center rounded-full px-4 text-sm font-bold sm:min-h-[38px]", on ? "bg-brand text-white" : "bg-white text-soft border border-line-strong");
   return (
     <>
-      <PageHeader title={t("ping.pageTitle")} sub={t("ping.pageSub")}>
-        <PingButton />
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader
+        title={t("ping.pageTitle")}
+        sub={t("ping.pageSub")}
+        tools={
+          <>
+            <PingButton />
+            <HeaderTools />
+          </>
+        }
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Link href="/pings" className={tabCls(tab === "inbox")} aria-current={tab === "inbox" ? "page" : undefined}>
           {t("ping.inbox")}

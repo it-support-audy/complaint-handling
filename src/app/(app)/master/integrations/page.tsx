@@ -37,9 +37,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   };
   return (
     <>
-      <PageHeader title={t("integ.title")} sub={t("integ.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("integ.title")} sub={t("integ.sub")} tools={<HeaderTools />} />
       <IntegrationsClient view={view} />
     </>
   );

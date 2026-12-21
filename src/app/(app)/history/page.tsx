@@ -93,9 +93,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <PageHeader title={t("history.title")} sub={t("history.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("history.title")} sub={t("history.sub")} tools={<HeaderTools />} />
 
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2.5">

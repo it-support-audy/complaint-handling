@@ -200,9 +200,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
 
   return (
     <>
-      <PageHeader title="Patrel's Performance" sub={t("perf.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title="Patrel's Performance" sub={t("perf.sub")} tools={<HeaderTools />} />
 
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start gap-3">

@@ -249,9 +249,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
 
   return (
     <>
-      <PageHeader title={t("insights.title")} sub={t("insights.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("insights.title")} sub={t("insights.sub")} tools={<HeaderTools />} />
 
       <Card className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2.5">

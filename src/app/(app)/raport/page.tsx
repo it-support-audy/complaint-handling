@@ -46,14 +46,13 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   ];
   return (
     <>
-      <PageHeader title="Raport Clinic" sub={t("raport.sub")}>
+      <PageHeader title="Raport Clinic" sub={t("raport.sub")} tools={<HeaderTools />}>
         <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={branchList.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches ?? []} />
         {can(perms, "raport", "X") ? (
           <a href={`/api/export/raport?${slicerQuery(sl, pickedBranches)}`} className={btnCls("outline")}>
             {t("common.exportAll")}
           </a>
         ) : null}
-        <HeaderTools />
       </PageHeader>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

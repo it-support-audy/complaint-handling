@@ -5,7 +5,7 @@ import { HeaderTools } from "@/components/header-tools";
 import { RichText } from "@/components/rich-text";
 import { JoinCaseButton } from "@/components/call-out";
 import { AttachmentList } from "@/components/file-attach";
-import { Card, PRIORITY_TONE, Pill, SLA_TONE } from "@/components/ui";
+import { Card, PRIORITY_TONE, Pill, SLA_TONE, HeaderToolsRow } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/domain";
@@ -318,7 +318,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
         <div className="flex min-w-0 flex-col gap-2">
           <span className="text-[13px] font-bold text-muted">
             <Link href="/my-cases" className="inline-flex min-h-11 items-center text-brand sm:min-h-0">
@@ -342,10 +342,10 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
             {c.treatmentDate ? ` · ${t("case.patientLine")} ${fmtDate(c.treatmentDate, locale)}` : ""}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <HeaderToolsRow>
           {canEditInfo ? <EditCaseInfo code={c.code!} info={caseInfo} branches={infoBranches} /> : null}
           <HeaderTools />
-        </div>
+        </HeaderToolsRow>
       </div>
 
       {c.patient.unidentified ? (

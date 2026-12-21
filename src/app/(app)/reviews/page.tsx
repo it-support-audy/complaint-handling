@@ -136,7 +136,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <PageHeader title="Google Reviews" sub={t("reviews.sub")}>
+      <PageHeader title="Google Reviews" sub={t("reviews.sub")} tools={<HeaderTools />}>
         <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={branchList.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches} />
         {canExport ? (
           <a href={`/api/export/reviews?${exportQs}`} className={btnCls("outline")}>
@@ -144,7 +144,6 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
           </a>
         ) : null}
         {can(perms, "reviews", "C") ? <InputMenu /> : null}
-        <HeaderTools />
       </PageHeader>
       <span className="-mt-2 text-[13px] text-muted">{t("reviews.fNote")}</span>
 

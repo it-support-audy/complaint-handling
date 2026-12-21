@@ -139,9 +139,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
 
   return (
     <CallOutHost people={people.map((p) => ({ id: p.id, name: p.name, roleName: p.roleName }))} meId={user.id}>
-      <PageHeader title={t("mine.hello", { name: user.name.split(" ")[0] })} sub={t("mine.sub")}>
-        <HeaderTools logButton />
-      </PageHeader>
+      <PageHeader title={t("mine.hello", { name: user.name.split(" ")[0] })} sub={t("mine.sub")} tools={<HeaderTools logButton />} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi value={mine.length} label={t("mine.kOpen")} />

@@ -20,9 +20,7 @@ export default async function UsersPage() {
   const p = me.role.permissions;
   return (
     <>
-      <PageHeader title={t("users.title")} sub={t("users.sub")}>
-        <HeaderTools />
-      </PageHeader>
+      <PageHeader title={t("users.title")} sub={t("users.sub")} tools={<HeaderTools />} />
       <UsersClient
         meId={me.id}
         perms={{ create: can(p, "users", "C"), edit: can(p, "users", "E"), remove: can(p, "users", "D"), export: can(p, "users", "X") }}
