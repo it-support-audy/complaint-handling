@@ -108,7 +108,7 @@ export async function importReviewsAction(fileName: string, text: string, autoRa
 
 export async function replyReviewAction(id: string, text: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("reviews", "E");
+    const me = await actionUser("reviewsList", "E");
     const body = z.string().trim().min(1).max(4000).parse(text);
     const r = await ownReview(me, id);
     if (!r) return fail("common.forbidden");
@@ -121,7 +121,7 @@ export async function replyReviewAction(id: string, text: string): Promise<Actio
 /** Acknowledge: records the name mentioned in the review (if any) and whether it is clinic staff or a doctor. */
 export async function ackReviewAction(id: string, mention: string, role: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("reviews", "E");
+    const me = await actionUser("reviewsList", "E");
     const v = z.object({ mention: z.string().trim().max(120), role: z.enum(["", "staff", "doctor"]) }).parse({ mention, role });
     if (v.mention && !v.role) return fail("reviews.errRole");
     const r = await ownReview(me, id);
@@ -137,7 +137,7 @@ export async function ackReviewAction(id: string, mention: string, role: string)
 
 export async function appreciateReviewAction(id: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("reviews", "E");
+    const me = await actionUser("reviewsList", "E");
     const r = await ownReview(me, id);
     if (!r) return fail("common.forbidden");
     await db.update(googleReviews).set({ appreciation: true }).where(eq(googleReviews.id, r.id));
@@ -148,7 +148,7 @@ export async function appreciateReviewAction(id: string): Promise<ActionResult> 
 
 export async function unidReviewAction(id: string, unidentified: boolean, status: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("reviews", "E");
+    const me = await actionUser("reviewsList", "E");
     const st = z.enum(["not", "rep", "noowner"]).parse(status);
     const r = await ownReview(me, id);
     if (!r) return fail("common.forbidden");

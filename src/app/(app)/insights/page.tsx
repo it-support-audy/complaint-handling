@@ -5,13 +5,13 @@ import { AutoForm } from "@/components/auto-form";
 import { ReportFilters } from "@/components/report-filters";
 import { Donut, GroupedBars, PALETTE, ShareBar } from "@/components/charts";
 import { HeaderTools } from "@/components/header-tools";
-import { Card, Kpi, PageHeader, Pill, btnCls, cn } from "@/components/ui";
+import { Card, Kpi, PageHeader, Pill, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { SPECIALISTS, rupiah, specialistOf } from "@/lib/domain";
 import { insightWindow, monthKey, monthLabel, monthRange, recentMonths, shiftMonth } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
-import { can } from "@/lib/rbac";
+import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { SURVEY_TAGS, aspectColors, isAppreciation, isInput, nps } from "@/lib/survey";
 import { fetchHistory, type HistoryFilter } from "@/server/history";
 import { compensationRows } from "@/server/insights";
@@ -36,6 +36,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   const inWin = new Set(win.keys);
   const month = win.to;
   const perms = user.role.permissions;
+  const see = (card: ModuleKey) => can(perms, card, "V");
   const { completions, taxonomyNodes, taxonomyUnits, surveyResponses, sopViolations, branches } = schema;
   const branchList = await branchesForUser(user);
   const branchId = branchList.some((b) => b.id === sp.branch) ? sp.branch : undefined;
@@ -100,7 +101,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
           .where(and(inArray(sopViolations.branchId, ids), gte(sopViolations.month, win.from < `${month.slice(0, 4)}-01` ? win.from : `${month.slice(0, 4)}-01`), lte(sopViolations.month, month)))
           .orderBy(desc(sopViolations.month), desc(sopViolations.createdAt))
       : [],
-    compensationRows(user, [win.from, win.to], ids),
+    see("insRefund") || see("insVoucher") ? compensationRows(user, [win.from, win.to], ids) : [],
     db.select().from(taxonomyNodes).where(eq(taxonomyNodes.level, 2)).orderBy(asc(taxonomyNodes.position)),
   ]);
   const rows = all6.filter((r) => inWin.has(monthKey(r.createdAt)));
@@ -243,13 +244,13 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     return [...m].sort((a, b) => b[1] - a[1]).slice(0, 5);
   };
   const filtered = Boolean(f.doctor || f.spec || f.domain || f.category || f.unit || branchId);
-  const canExport = can(perms, "insights", "X");
   // Pricing SOP findings are entered here, only by the Patrel team.
-  const canSopInput = user.team === "patrel" && can(perms, "perf", "E");
+  const canSopInput = user.team === "patrel" && can(perms, "insSop", "E");
 
   return (
     <>
       <PageHeader title={t("insights.title")} sub={t("insights.sub")} tools={<HeaderTools />} />
+      {!hasCards(perms, "insights") ? <NoCards text={t("common.noCards")} /> : null}
 
       <Card className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -303,367 +304,385 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
         <span className="text-xs text-muted">{t("insights.syncNote")}</span>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        {kpis.map((k) => (
-          <Kpi key={k.label} value={k.value} label={k.label} note={k.note || undefined} delta={"delta" in k ? k.delta : undefined} deltaText={t("insights.vsLast")} goodWhen="down" />
-        ))}
-      </div>
-
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="m-0 text-base font-extrabold">{t("insights.issues")}</h2>
-          <span className="text-[13px] text-muted">{t("insights.issuesHint")}</span>
-        </div>
-        {issues.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] border-collapse text-[13px]">
-              <thead>
-                <tr className="border-b border-line text-left text-xs text-muted">
-                  <th className="px-2 py-2 font-bold">{t("insights.cIssue")}</th>
-                  <th className="w-44 px-2 py-2 font-bold">{t("insights.cCases")}</th>
-                  <th className="px-2 py-2 font-bold">{t("insights.cRec")}</th>
-                  <th className="px-2 py-2 font-bold">Root cause</th>
-                  <th className="px-2 py-2 font-bold">{t("insights.cFix")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {issues.map((x) => {
-                  const p = rows.length ? Math.round((x.n / rows.length) * 100) : 0;
-                  return (
-                    <tr key={x.k} className="border-b border-[#EEF4F5] align-top">
-                      <td className="px-2 py-2 font-bold">{x.k}</td>
-                      <td className="px-2 py-2">
-                        <span className="font-extrabold">{x.n}</span> <span className="text-xs text-muted">· {p}%</span>
-                        <ShareBar pct={p} className="mt-1" />
-                      </td>
-                      <td className="px-2 py-2">
-                        <Pill tone={x.streak >= 3 ? "special" : x.streak === 2 ? "warn" : "neutral"}>{x.streak > 1 ? t("insights.recM", { n: x.streak }) : t("insights.recNew")}</Pill>
-                      </td>
-                      <td className="px-2 py-2">{x.topCause ? t(`enums.rootCause.${x.topCause}`) : "—"}</td>
-                      <td className="max-w-80 px-2 py-2 text-soft">{x.latest ? x.latest.slice(0, 180) : "—"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="m-0 text-sm text-muted">{t("insights.noIssues")}</p>
-        )}
-      </Card>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("insights.psiTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("insights.psiHint")}</span>
-          </div>
-          {psi.length ? (
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr className="border-b border-line text-left text-xs text-muted">
-                  <th className="px-2 py-2 font-bold">{t("history.thSpec")}</th>
-                  <th className="px-2 py-2 text-center font-bold">{t("insights.cSample")}</th>
-                  <th className="px-2 py-2 text-center font-bold">{t("insights.cCompl")}</th>
-                  <th className="px-2 py-2 text-center font-bold">% {t("insights.cCompl")}</th>
-                  <th className="px-2 py-2 text-center font-bold">PSI</th>
-                </tr>
-              </thead>
-              <tbody>
-                {psi.map((x) => (
-                  <tr key={x.s} className="border-b border-[#EEF4F5]">
-                    <td className="px-2 py-2 font-bold">{x.s}</td>
-                    <td className="px-2 py-2 text-center">{x.sample}</td>
-                    <td className="px-2 py-2 text-center">{x.compl}</td>
-                    <td className="px-2 py-2 text-center">{x.rate === null ? "—" : `${dec2(x.rate)}%`}</td>
-                    <td className={cn("px-2 py-2 text-center font-extrabold", x.rate !== null && x.rate > 2 && "text-special")}>{x.rate === null ? "—" : `${dec2(Math.max(0, 100 - x.rate))}%`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
-          )}
-        </Card>
-        <Card className="flex flex-col gap-3">
-          <h2 className="m-0 text-base font-extrabold">{t("insights.trTitle", { n: months.length })}</h2>
-          {topTreat.length ? (
-            <GroupedBars
-              groups={topTreat.map((label) => ({
-                label,
-                values: months.map((m) => all6.filter((r) => r.treatmentLabel === label && monthKey(r.createdAt) === m).length),
-              }))}
-              series={months.map((m, i) => ({
-                label: monthLabel(m, locale, true),
-                color: SHADES[i],
-              }))}
-            />
-          ) : (
-            <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
-          )}
-        </Card>
-      </div>
-
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="m-0 text-base font-extrabold">{t("insights.fbTitle")}</h2>
-          <span className="text-[13px] text-muted">{t("insights.fbHint")}</span>
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          {(
-            [
-              [t("insights.apr"), aprCount, aprAspects, "text-ok"],
-              [t("insights.msk"), mskCount, mskAspects, "text-hard"],
-            ] as const
-          ).map(([title, parts, aspects, cls]) => (
-            <div key={title} className="flex flex-col gap-2">
-              <span className={cn("text-sm font-extrabold", cls)}>{title}</span>
-              <Donut parts={parts} size={110} empty={t("common.empty")} />
-              {aspects.length ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-bold text-muted">{t("survey.aspect")}:</span>
-                  {aspects.map(([a, n]) => (
-                    <span key={a} className="rounded-full px-2 py-0.5 text-xs font-bold" style={aspectColors(a)}>
-                      {a} · {n}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+      {see("insKpi") ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          {kpis.map((k) => (
+            <Kpi key={k.label} value={k.value} label={k.label} note={k.note || undefined} delta={"delta" in k ? k.delta : undefined} deltaText={t("insights.vsLast")} goodWhen="down" />
           ))}
         </div>
-        {quotes.length ? (
-          <div className="flex flex-col gap-2 border-t border-line pt-3">
-            <span className="text-xs font-extrabold tracking-wide text-muted uppercase">{t("insights.quotes")}</span>
-            {quotes.map((q, i) => (
-              <p key={i} className="m-0 text-[13px]">
-                <Pill tone={isAppreciation(q.tag) ? "ok" : "hard"} className="mr-2">
-                  {t(`survey.tags.${q.tag}`)}
-                </Pill>
-                {q.aspect ? (
-                  <span className="mr-2 rounded-full px-2 py-0.5 text-xs font-bold" style={aspectColors(q.aspect)}>
-                    {q.aspect}
-                  </span>
+      ) : null}
+
+      {see("insIssues") ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 className="m-0 text-base font-extrabold">{t("insights.issues")}</h2>
+            <span className="text-[13px] text-muted">{t("insights.issuesHint")}</span>
+          </div>
+          {issues.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] border-collapse text-[13px]">
+                <thead>
+                  <tr className="border-b border-line text-left text-xs text-muted">
+                    <th className="px-2 py-2 font-bold">{t("insights.cIssue")}</th>
+                    <th className="w-44 px-2 py-2 font-bold">{t("insights.cCases")}</th>
+                    <th className="px-2 py-2 font-bold">{t("insights.cRec")}</th>
+                    <th className="px-2 py-2 font-bold">Root cause</th>
+                    <th className="px-2 py-2 font-bold">{t("insights.cFix")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {issues.map((x) => {
+                    const p = rows.length ? Math.round((x.n / rows.length) * 100) : 0;
+                    return (
+                      <tr key={x.k} className="border-b border-[#EEF4F5] align-top">
+                        <td className="px-2 py-2 font-bold">{x.k}</td>
+                        <td className="px-2 py-2">
+                          <span className="font-extrabold">{x.n}</span> <span className="text-xs text-muted">· {p}%</span>
+                          <ShareBar pct={p} className="mt-1" />
+                        </td>
+                        <td className="px-2 py-2">
+                          <Pill tone={x.streak >= 3 ? "special" : x.streak === 2 ? "warn" : "neutral"}>{x.streak > 1 ? t("insights.recM", { n: x.streak }) : t("insights.recNew")}</Pill>
+                        </td>
+                        <td className="px-2 py-2">{x.topCause ? t(`enums.rootCause.${x.topCause}`) : "—"}</td>
+                        <td className="max-w-80 px-2 py-2 text-soft">{x.latest ? x.latest.slice(0, 180) : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="m-0 text-sm text-muted">{t("insights.noIssues")}</p>
+          )}
+        </Card>
+      ) : null}
+
+      {see("insPsi") || see("insTreat") ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          {see("insPsi") ? (
+            <Card className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <h2 className="m-0 text-base font-extrabold">{t("insights.psiTitle")}</h2>
+                <span className="text-[13px] text-muted">{t("insights.psiHint")}</span>
+              </div>
+              {psi.length ? (
+                <table className="w-full border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b border-line text-left text-xs text-muted">
+                      <th className="px-2 py-2 font-bold">{t("history.thSpec")}</th>
+                      <th className="px-2 py-2 text-center font-bold">{t("insights.cSample")}</th>
+                      <th className="px-2 py-2 text-center font-bold">{t("insights.cCompl")}</th>
+                      <th className="px-2 py-2 text-center font-bold">% {t("insights.cCompl")}</th>
+                      <th className="px-2 py-2 text-center font-bold">PSI</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {psi.map((x) => (
+                      <tr key={x.s} className="border-b border-[#EEF4F5]">
+                        <td className="px-2 py-2 font-bold">{x.s}</td>
+                        <td className="px-2 py-2 text-center">{x.sample}</td>
+                        <td className="px-2 py-2 text-center">{x.compl}</td>
+                        <td className="px-2 py-2 text-center">{x.rate === null ? "—" : `${dec2(x.rate)}%`}</td>
+                        <td className={cn("px-2 py-2 text-center font-extrabold", x.rate !== null && x.rate > 2 && "text-special")}>{x.rate === null ? "—" : `${dec2(Math.max(0, 100 - x.rate))}%`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
+              )}
+            </Card>
+          ) : null}
+          {see("insTreat") ? (
+            <Card className="flex flex-col gap-3">
+              <h2 className="m-0 text-base font-extrabold">{t("insights.trTitle", { n: months.length })}</h2>
+              {topTreat.length ? (
+                <GroupedBars
+                  groups={topTreat.map((label) => ({
+                    label,
+                    values: months.map((m) => all6.filter((r) => r.treatmentLabel === label && monthKey(r.createdAt) === m).length),
+                  }))}
+                  series={months.map((m, i) => ({
+                    label: monthLabel(m, locale, true),
+                    color: SHADES[i],
+                  }))}
+                />
+              ) : (
+                <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
+              )}
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
+
+      {see("insFeedback") ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 className="m-0 text-base font-extrabold">{t("insights.fbTitle")}</h2>
+            <span className="text-[13px] text-muted">{t("insights.fbHint")}</span>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {(
+              [
+                [t("insights.apr"), aprCount, aprAspects, "text-ok"],
+                [t("insights.msk"), mskCount, mskAspects, "text-hard"],
+              ] as const
+            ).map(([title, parts, aspects, cls]) => (
+              <div key={title} className="flex flex-col gap-2">
+                <span className={cn("text-sm font-extrabold", cls)}>{title}</span>
+                <Donut parts={parts} size={110} empty={t("common.empty")} />
+                {aspects.length ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-bold text-muted">{t("survey.aspect")}:</span>
+                    {aspects.map(([a, n]) => (
+                      <span key={a} className="rounded-full px-2 py-0.5 text-xs font-bold" style={aspectColors(a)}>
+                        {a} · {n}
+                      </span>
+                    ))}
+                  </div>
                 ) : null}
-                “{q.comment}”
-              </p>
+              </div>
             ))}
           </div>
-        ) : null}
-      </Card>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start gap-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h2 className="m-0 text-base font-extrabold">Source of Awareness</h2>
-              <span className="text-[13px] text-muted">{t("insights.srcHint")}</span>
+          {quotes.length ? (
+            <div className="flex flex-col gap-2 border-t border-line pt-3">
+              <span className="text-xs font-extrabold tracking-wide text-muted uppercase">{t("insights.quotes")}</span>
+              {quotes.map((q, i) => (
+                <p key={i} className="m-0 text-[13px]">
+                  <Pill tone={isAppreciation(q.tag) ? "ok" : "hard"} className="mr-2">
+                    {t(`survey.tags.${q.tag}`)}
+                  </Pill>
+                  {q.aspect ? (
+                    <span className="mr-2 rounded-full px-2 py-0.5 text-xs font-bold" style={aspectColors(q.aspect)}>
+                      {q.aspect}
+                    </span>
+                  ) : null}
+                  “{q.comment}”
+                </p>
+              ))}
             </div>
-            {canExport ? (
-              <a href={`/api/export/insights?kind=soa&${exportQs}`} className={btnCls("outline", "sm")}>
-                ⤓ Export
-              </a>
-            ) : null}
-          </div>
-          {awareness.length ? (
-            <>
-              <div className="flex flex-col gap-1.5">
-                {awareness.map((a) => (
-                  <div key={a.label} className="grid grid-cols-[minmax(90px,170px)_1fr_auto] items-center gap-3 text-[13px]">
-                    <span className="truncate" title={a.label}>
-                      {a.label}
-                    </span>
-                    <span className="h-3 overflow-hidden rounded-full bg-[#EEF2F5]">
-                      <span
-                        className="block h-full rounded-full bg-[#2E4BA0]"
-                        style={{
-                          width: `${Math.round((a.value / awareness[0].value) * 100)}%`,
-                        }}
-                      />
-                    </span>
-                    <span className="w-10 text-right font-extrabold">{a.value}</span>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {see("insSoa") || see("insNps") ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          {see("insSoa") ? (
+            <Card className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-start gap-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <h2 className="m-0 text-base font-extrabold">Source of Awareness</h2>
+                  <span className="text-[13px] text-muted">{t("insights.srcHint")}</span>
+                </div>
+                {can(perms, "insSoa", "X") ? (
+                  <a href={`/api/export/insights?kind=soa&${exportQs}`} className={btnCls("outline", "sm")}>
+                    ⤓ Export
+                  </a>
+                ) : null}
+              </div>
+              {awareness.length ? (
+                <>
+                  <div className="flex flex-col gap-1.5">
+                    {awareness.map((a) => (
+                      <div key={a.label} className="grid grid-cols-[minmax(90px,170px)_1fr_auto] items-center gap-3 text-[13px]">
+                        <span className="truncate" title={a.label}>
+                          {a.label}
+                        </span>
+                        <span className="h-3 overflow-hidden rounded-full bg-[#EEF2F5]">
+                          <span
+                            className="block h-full rounded-full bg-[#2E4BA0]"
+                            style={{
+                              width: `${Math.round((a.value / awareness[0].value) * 100)}%`,
+                            }}
+                          />
+                        </span>
+                        <span className="w-10 text-right font-extrabold">{a.value}</span>
+                      </div>
+                    ))}
                   </div>
+                  <table className="w-full border-collapse text-[13px]">
+                    <thead>
+                      <tr className="bg-[#1F2F66] text-xs text-white">
+                        <th className="px-3 py-2 text-left font-bold">{t("insights.cSource")}</th>
+                        <th className="px-3 py-2 text-right font-bold">{t("insights.cResponses")}</th>
+                        <th className="px-3 py-2 text-right font-bold">%</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {awareness.map((a) => (
+                        <tr key={a.label} className="border-b border-[#EEF4F5]">
+                          <td className="px-3 py-2">{a.label}</td>
+                          <td className="px-3 py-2 text-right">{a.value}</td>
+                          <td className="px-3 py-2 text-right">{Math.round((a.value / awTotal) * 100)}%</td>
+                        </tr>
+                      ))}
+                      <tr className="bg-[#F2F6F8] font-extrabold">
+                        <td className="px-3 py-2">Total</td>
+                        <td className="px-3 py-2 text-right">{awTotal}</td>
+                        <td className="px-3 py-2 text-right">100%</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </>
+              ) : (
+                <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
+              )}
+            </Card>
+          ) : null}
+
+          {see("insNps") ? (
+            <Card className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-start gap-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <h2 className="m-0 text-base font-extrabold">NPS (Net Promoter Score)</h2>
+                  <span className="text-[13px] text-muted">{t("insights.npsHint")}</span>
+                </div>
+                <span className={cn("text-2xl font-extrabold", npsNow !== null && npsNow < 0 ? "text-special" : "text-brand-dark")}>NPS {npsNow ?? "—"}</span>
+                {can(perms, "insNps", "X") ? (
+                  <a href={`/api/export/insights?kind=nps&${exportQs}`} className={btnCls("outline", "sm")}>
+                    ⤓ Export
+                  </a>
+                ) : null}
+              </div>
+              <div className="flex h-44 items-end gap-3 border-b border-line px-2 pt-6" role="img" aria-label="NPS">
+                {npsRows.map((r) => (
+                  <div key={r.m} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
+                    <span className={cn("text-xs font-bold", r.nps !== null && r.nps < 0 ? "text-special" : "text-soft")}>{r.nps ?? "—"}</span>
+                    <span
+                      className={cn("w-full max-w-10 rounded-t-md", r.nps !== null && r.nps < 0 ? "bg-special" : "bg-brand")}
+                      style={{
+                        height: `${r.nps === null ? 0 : Math.max(2, Math.abs(r.nps))}%`,
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="-mt-2 flex gap-3 px-2">
+                {npsRows.map((r) => (
+                  <span key={r.m} className="flex-1 text-center text-xs text-muted">
+                    {monthLabel(r.m, locale, true)}
+                  </span>
                 ))}
               </div>
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr className="bg-[#1F2F66] text-xs text-white">
-                    <th className="px-3 py-2 text-left font-bold">{t("insights.cSource")}</th>
-                    <th className="px-3 py-2 text-right font-bold">{t("insights.cResponses")}</th>
-                    <th className="px-3 py-2 text-right font-bold">%</th>
+                    <th className="px-3 py-2 text-left font-bold">{t("insights.cMonth")}</th>
+                    <th className="px-3 py-2 text-right font-bold">Promoter (9–10)</th>
+                    <th className="px-3 py-2 text-right font-bold">Passive (7–8)</th>
+                    <th className="px-3 py-2 text-right font-bold">Detractor (0–6)</th>
+                    <th className="px-3 py-2 text-right font-bold">NPS</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {awareness.map((a) => (
-                    <tr key={a.label} className="border-b border-[#EEF4F5]">
-                      <td className="px-3 py-2">{a.label}</td>
-                      <td className="px-3 py-2 text-right">{a.value}</td>
-                      <td className="px-3 py-2 text-right">{Math.round((a.value / awTotal) * 100)}%</td>
+                  {npsRows.map((r) => (
+                    <tr key={r.m} className="border-b border-[#EEF4F5]">
+                      <td className="px-3 py-2 font-bold">{monthLabel(r.m, locale, true)}</td>
+                      <td className="px-3 py-2 text-right">{r.pro}</td>
+                      <td className="px-3 py-2 text-right">{r.pas}</td>
+                      <td className="px-3 py-2 text-right">{r.det}</td>
+                      <td className={cn("px-3 py-2 text-right font-extrabold", r.nps !== null && r.nps < 0 && "text-special")}>{r.nps ?? "—"}</td>
                     </tr>
                   ))}
-                  <tr className="bg-[#F2F6F8] font-extrabold">
-                    <td className="px-3 py-2">Total</td>
-                    <td className="px-3 py-2 text-right">{awTotal}</td>
-                    <td className="px-3 py-2 text-right">100%</td>
-                  </tr>
                 </tbody>
               </table>
-            </>
-          ) : (
-            <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
-          )}
-        </Card>
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
 
+      {see("insSop") ? (
         <Card className="flex flex-col gap-3">
           <div className="flex flex-wrap items-start gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h2 className="m-0 text-base font-extrabold">NPS (Net Promoter Score)</h2>
-              <span className="text-[13px] text-muted">{t("insights.npsHint")}</span>
+              <h2 className="m-0 text-base font-extrabold">{t("insights.sopTitle")}</h2>
+              <span className="text-[13px] text-muted">{t("insights.sopHint")}</span>
             </div>
-            <span className={cn("text-2xl font-extrabold", npsNow !== null && npsNow < 0 ? "text-special" : "text-brand-dark")}>NPS {npsNow ?? "—"}</span>
-            {canExport ? (
-              <a href={`/api/export/insights?kind=nps&${exportQs}`} className={btnCls("outline", "sm")}>
-                ⤓ Export
-              </a>
-            ) : null}
-          </div>
-          <div className="flex h-44 items-end gap-3 border-b border-line px-2 pt-6" role="img" aria-label="NPS">
-            {npsRows.map((r) => (
-              <div key={r.m} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
-                <span className={cn("text-xs font-bold", r.nps !== null && r.nps < 0 ? "text-special" : "text-soft")}>{r.nps ?? "—"}</span>
-                <span
-                  className={cn("w-full max-w-10 rounded-t-md", r.nps !== null && r.nps < 0 ? "bg-special" : "bg-brand")}
-                  style={{
-                    height: `${r.nps === null ? 0 : Math.max(2, Math.abs(r.nps))}%`,
-                  }}
-                />
-              </div>
-            ))}
-          </div>
-          <div className="-mt-2 flex gap-3 px-2">
-            {npsRows.map((r) => (
-              <span key={r.m} className="flex-1 text-center text-xs text-muted">
-                {monthLabel(r.m, locale, true)}
-              </span>
-            ))}
-          </div>
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr className="bg-[#1F2F66] text-xs text-white">
-                <th className="px-3 py-2 text-left font-bold">{t("insights.cMonth")}</th>
-                <th className="px-3 py-2 text-right font-bold">Promoter (9–10)</th>
-                <th className="px-3 py-2 text-right font-bold">Passive (7–8)</th>
-                <th className="px-3 py-2 text-right font-bold">Detractor (0–6)</th>
-                <th className="px-3 py-2 text-right font-bold">NPS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {npsRows.map((r) => (
-                <tr key={r.m} className="border-b border-[#EEF4F5]">
-                  <td className="px-3 py-2 font-bold">{monthLabel(r.m, locale, true)}</td>
-                  <td className="px-3 py-2 text-right">{r.pro}</td>
-                  <td className="px-3 py-2 text-right">{r.pas}</td>
-                  <td className="px-3 py-2 text-right">{r.det}</td>
-                  <td className={cn("px-3 py-2 text-right font-extrabold", r.nps !== null && r.nps < 0 && "text-special")}>{r.nps ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      </div>
-
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("insights.sopTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("insights.sopHint")}</span>
-          </div>
-          {canExport ? (
-            <details className="relative">
-              <summary className={btnCls("outline", "sm") + " list-none [&::-webkit-details-marker]:hidden"}>{t("insights.sopMenu")} ▾</summary>
-              <div className="absolute top-11 right-0 z-30 flex w-56 flex-col gap-0.5 rounded-xl bg-white p-1.5 shadow-[0_10px_30px_rgba(16,60,70,0.18)]">
-                {canExport ? (
+            {can(perms, "insSop", "X") ? (
+              <details className="relative">
+                <summary className={btnCls("outline", "sm") + " list-none [&::-webkit-details-marker]:hidden"}>{t("insights.sopMenu")} ▾</summary>
+                <div className="absolute top-11 right-0 z-30 flex w-56 flex-col gap-0.5 rounded-xl bg-white p-1.5 shadow-[0_10px_30px_rgba(16,60,70,0.18)]">
                   <a href={`/api/export/insights?kind=sop&${exportQs}`} className="rounded-lg px-3 py-2.5 text-[13px] font-semibold hover:bg-chip">
                     {t("insights.sopExport")}
                   </a>
-                ) : null}
+                </div>
+              </details>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Kpi value={sopM.length} label={t("insights.sk1")} />
+            <Kpi value={rupiah(sopM.reduce((a, s) => a + s.amount, 0))} label={t("insights.sk2")} />
+            <Kpi value={[...new Set(sopM.map((s) => s.doctor))].filter((d) => (yearCount.get(d) ?? 0) >= 2).length} label={t("insights.sk3")} tone="danger" />
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {[
+              [t("insights.topDoc"), top((s) => s.doctor)],
+              [t("insights.topBr"), top((s) => s.branch)],
+            ].map(([title, list]) => (
+              <div key={title as string} className="flex flex-col gap-1.5">
+                <span className="text-sm font-extrabold">{title as string}</span>
+                {(list as [string, number][]).length ? (
+                  (list as [string, number][]).map(([name, n]) => (
+                    <span key={name} className="flex items-center gap-2 text-[13px]">
+                      <span className="min-w-0 flex-1 truncate">{name}</span>
+                      {(yearCount.get(name) ?? 0) >= 2 && title === t("insights.topDoc") ? <Pill tone="breach">{t("insights.repeatW")}</Pill> : null}
+                      <span className="font-extrabold">{n}</span>
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-sm text-muted">{t("common.empty")}</span>
+                )}
+              </div>
+            ))}
+          </div>
+          {sopM.length ? (
+            <details className="rounded-xl border border-line">
+              <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-bold">{t("insights.sopList", { n: sopM.length })}</summary>
+              <div className="max-h-[420px] overflow-auto border-t border-line p-1.5">
+                <table className="w-full min-w-[680px] border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b border-line text-left text-xs text-muted">
+                      {["sMonth", "sBranch", "sDoctor", "sType", "sAmount"].map((k) => (
+                        <th key={k} className="px-2 py-2 font-bold">
+                          {t(`perf.${k}`)}
+                        </th>
+                      ))}
+                      {canSopInput ? <th aria-label={t("common.delete")} /> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sopM.map((s) => (
+                      <tr key={s.id} className="border-b border-[#EEF4F5] last:border-0">
+                        <td className="px-2 py-2 whitespace-nowrap">{monthLabel(s.month, locale)}</td>
+                        <td className="px-2 py-2">{s.branch}</td>
+                        <td className="px-2 py-2 font-semibold">{s.doctor}</td>
+                        <td className="px-2 py-2">{t(`perf.sKinds.${SOP_KINDS[s.kind] ?? "other"}`)}</td>
+                        <td className="px-2 py-2 whitespace-nowrap">{rupiah(s.amount)}</td>
+                        {canSopInput ? (
+                          <td className="px-2 py-1 text-right">
+                            <SopDelete id={s.id} />
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </details>
           ) : null}
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <Kpi value={sopM.length} label={t("insights.sk1")} />
-          <Kpi value={rupiah(sopM.reduce((a, s) => a + s.amount, 0))} label={t("insights.sk2")} />
-          <Kpi value={[...new Set(sopM.map((s) => s.doctor))].filter((d) => (yearCount.get(d) ?? 0) >= 2).length} label={t("insights.sk3")} tone="danger" />
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          {[
-            [t("insights.topDoc"), top((s) => s.doctor)],
-            [t("insights.topBr"), top((s) => s.branch)],
-          ].map(([title, list]) => (
-            <div key={title as string} className="flex flex-col gap-1.5">
-              <span className="text-sm font-extrabold">{title as string}</span>
-              {(list as [string, number][]).length ? (
-                (list as [string, number][]).map(([name, n]) => (
-                  <span key={name} className="flex items-center gap-2 text-[13px]">
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    {(yearCount.get(name) ?? 0) >= 2 && title === t("insights.topDoc") ? <Pill tone="breach">{t("insights.repeatW")}</Pill> : null}
-                    <span className="font-extrabold">{n}</span>
-                  </span>
-                ))
-              ) : (
-                <span className="text-sm text-muted">{t("common.empty")}</span>
-              )}
-            </div>
-          ))}
-        </div>
-        {sopM.length ? (
-          <details className="rounded-xl border border-line">
-            <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-bold">{t("insights.sopList", { n: sopM.length })}</summary>
-            <div className="max-h-[420px] overflow-auto border-t border-line p-1.5">
-              <table className="w-full min-w-[680px] border-collapse text-[13px]">
-                <thead>
-                  <tr className="border-b border-line text-left text-xs text-muted">
-                    {["sMonth", "sBranch", "sDoctor", "sType", "sAmount"].map((k) => (
-                      <th key={k} className="px-2 py-2 font-bold">
-                        {t(`perf.${k}`)}
-                      </th>
-                    ))}
-                    {canSopInput ? <th aria-label={t("common.delete")} /> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {sopM.map((s) => (
-                    <tr key={s.id} className="border-b border-[#EEF4F5] last:border-0">
-                      <td className="px-2 py-2 whitespace-nowrap">{monthLabel(s.month, locale)}</td>
-                      <td className="px-2 py-2">{s.branch}</td>
-                      <td className="px-2 py-2 font-semibold">{s.doctor}</td>
-                      <td className="px-2 py-2">{t(`perf.sKinds.${SOP_KINDS[s.kind] ?? "other"}`)}</td>
-                      <td className="px-2 py-2 whitespace-nowrap">{rupiah(s.amount)}</td>
-                      {canSopInput ? (
-                        <td className="px-2 py-1 text-right">
-                          <SopDelete id={s.id} />
-                        </td>
-                      ) : null}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
-        ) : null}
-        {canSopInput ? (
-          <details className="rounded-xl border border-line">
-            <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-bold">{t("insights.sopInput")}</summary>
-            <div className="border-t border-line p-3">
-              <SopForm month={month} branches={branchList.map((b) => ({ id: b.id, name: b.name }))} doctors={doctors.map((d) => d.name ?? "").filter(Boolean)} />
-            </div>
-          </details>
-        ) : null}
-        {sopM.length ? <span className="text-xs text-muted">{SOP_KINDS.map((k, i) => `${t(`perf.sKinds.${k}`)}: ${sopM.filter((s) => s.kind === i).length}`).join(" · ")}</span> : null}
-      </Card>
+          {canSopInput ? (
+            <details className="rounded-xl border border-line">
+              <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-bold">{t("insights.sopInput")}</summary>
+              <div className="border-t border-line p-3">
+                <SopForm month={month} branches={branchList.map((b) => ({ id: b.id, name: b.name }))} doctors={doctors.map((d) => d.name ?? "").filter(Boolean)} />
+              </div>
+            </details>
+          ) : null}
+          {sopM.length ? <span className="text-xs text-muted">{SOP_KINDS.map((k, i) => `${t(`perf.sKinds.${k}`)}: ${sopM.filter((s) => s.kind === i).length}`).join(" · ")}</span> : null}
+        </Card>
+      ) : null}
 
-      {(["refund", "voucher"] as const).map((type) => {
+      {(["refund", "voucher"] as const).filter((type) => see(type === "refund" ? "insRefund" : "insVoucher")).map((type) => {
         const list = comps.filter((c) => c.type === type);
         return (
           <Card key={type} className="flex flex-col gap-3">
@@ -672,7 +691,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
                 <h2 className="m-0 text-base font-extrabold">{t(type === "refund" ? "insights.rfTitle" : "insights.vcTitle")}</h2>
                 <span className="text-[13px] text-muted">{t(type === "refund" ? "insights.rfHint" : "insights.vcHint")}</span>
               </div>
-              {canExport ? (
+              {can(perms, type === "refund" ? "insRefund" : "insVoucher", "X") ? (
                 <a href={`/api/export/insights?${exportQs}&type=${type}`} className={btnCls("outline", "sm")}>
                   Export .xlsx
                 </a>

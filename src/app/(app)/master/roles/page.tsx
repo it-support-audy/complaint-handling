@@ -32,7 +32,7 @@ export default async function RolesPage() {
   return (
     <>
       <PageHeader title={t("roles.title")} sub={t("roles.sub")} tools={<HeaderTools />} />
-      <RolesClient policy={await getOpenOnlyAssigned()} roles={rows.map(({ key, ...r }) => ({ ...r, hasDefault: DEFAULT_ROLES.some((d) => d.key === key) }))} perms={{ create: can(p, "roles", "C"), edit: can(p, "roles", "E"), remove: can(p, "roles", "D") }} />
+      <RolesClient policy={await getOpenOnlyAssigned()} roles={rows.map(({ key, ...r }) => ({ ...r, hasDefault: DEFAULT_ROLES.some((d) => d.key === key) }))} perms={{ create: can(p, "roles", "C"), edit: can(p, "roles", "E"), remove: can(p, "roles", "D"), policy: can(p, "rolesPolicy", "V"), policyEdit: can(p, "rolesPolicy", "E") }} />
     </>
   );
 }

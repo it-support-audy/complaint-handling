@@ -20,7 +20,7 @@ export async function GET(request: Request) {
   const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?gbp=${q}`, "Set-Cookie": clear } });
 
   const user = await getCurrentUser();
-  if (!user || !can(user.role.permissions, "roles", "E")) return new Response("Forbidden", { status: 403 });
+  if (!user || !can(user.role.permissions, "integGbp", "V")) return new Response("Forbidden", { status: 403 });
   const params = new URL(request.url).searchParams;
   if (!same(params.get("state") ?? "", cookie(request, STATE_COOKIE))) return back("state");
   if (params.get("error")) return back("denied");

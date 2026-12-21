@@ -14,7 +14,10 @@ import { xlsxResponse } from "@/server/xlsx";
 /** Insight exports for the page's period (one month or a month range). */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
-  if (!user || !can(user.role.permissions, "insights", "X")) return new Response("Forbidden", { status: 403 });
+  const q = request.nextUrl.searchParams;
+  const cards = { soa: "insSoa", nps: "insNps", sop: "insSop" } as const;
+  const card = cards[q.get("kind") as keyof typeof cards] ?? (q.get("type") === "voucher" ? "insVoucher" : "insRefund");
+  if (!user || !can(user.role.permissions, card, "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
   const sp = request.nextUrl.searchParams;
   const win = insightWindow({ per: sp.get("per"), month: sp.get("month"), from: sp.get("from"), to: sp.get("to") });

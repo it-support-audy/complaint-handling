@@ -18,10 +18,11 @@ import {
 import { hint, open, seal } from "@/server/secret-box";
 import { getCurrentUser, type CurrentUser } from "@/server/session";
 
-/** Integrations hold company-wide credentials: only people who may edit roles (IT Admin) manage them. */
-async function admin(): Promise<CurrentUser | null> {
+/** Integrations hold company-wide credentials: each one is managed only by roles that were given its card. */
+const CARD = { chat: "integChat", places: "integPlaces", gbp: "integGbp" } as const;
+async function admin(which: keyof typeof CARD): Promise<CurrentUser | null> {
   const user = await getCurrentUser();
-  return user && can(user.role.permissions, "roles", "E") ? user : null;
+  return user && can(user.role.permissions, CARD[which], "V") ? user : null;
 }
 
 type Res<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -34,7 +35,7 @@ const secretStr = (max: number) => z.string().trim().max(max);
 
 /** Tests the pasted key (or the saved one when the field is empty) with a text search. */
 export async function testPlacesAction(key: string, query: string): Promise<Res<{ test: TestState; places: PlaceHit[] }>> {
-  const user = await admin();
+  const user = await admin("places");
   if (!user) return forbidden;
   const v = z.object({ key: secretStr(200), query: z.string().trim().min(2).max(120) }).safeParse({ key, query });
   if (!v.success) return { ok: false, error: "integ.errQuery" };
@@ -51,7 +52,7 @@ export async function testPlacesAction(key: string, query: string): Promise<Res<
 }
 
 export async function savePlacesAction(key: string): Promise<Res<{ test: TestState }>> {
-  const user = await admin();
+  const user = await admin("places");
   if (!user) return forbidden;
   const v = secretStr(200).min(20).safeParse(key);
   if (!v.success) return { ok: false, error: "integ.errEmpty" };
@@ -77,7 +78,7 @@ const gbpSchema = z.object({
  * Empty secret fields keep what is stored. With a token the connection is tested at once.
  */
 export async function saveGbpAction(input: z.input<typeof gbpSchema>): Promise<Res<{ test?: TestState; summary?: GbpSummary }>> {
-  const user = await admin();
+  const user = await admin("gbp");
   if (!user) return forbidden;
   const v = gbpSchema.safeParse(input);
   if (!v.success) return { ok: false, error: "integ.errClientId" };
@@ -108,7 +109,7 @@ export async function saveGbpAction(input: z.input<typeof gbpSchema>): Promise<R
 }
 
 export async function testGbpAction(): Promise<Res<{ test: TestState; summary?: GbpSummary }>> {
-  const user = await admin();
+  const user = await admin("gbp");
   if (!user) return forbidden;
   const s = await getIntegrations();
   const secret = open(s.gbp?.clientSecret);
@@ -122,7 +123,7 @@ export async function testGbpAction(): Promise<Res<{ test: TestState; summary?: 
 
 /** Forgets the Google account (keeps the OAuth client so it can be connected again). */
 export async function disconnectGbpAction(): Promise<Res> {
-  const user = await admin();
+  const user = await admin("gbp");
   if (!user) return forbidden;
   const s = await getIntegrations();
   if (s.gbp) {
@@ -138,7 +139,7 @@ export async function disconnectGbpAction(): Promise<Res> {
 
 /** Sends a test message to the pasted webhook (or the saved one) and saves it when it works. */
 export async function saveChatAction(webhook: string): Promise<Res<{ test: TestState }>> {
-  const user = await admin();
+  const user = await admin("chat");
   if (!user) return forbidden;
   const v = secretStr(1000).safeParse(webhook);
   if (!v.success) return { ok: false, error: "integ.errWebhook" };
@@ -155,8 +156,9 @@ export async function saveChatAction(webhook: string): Promise<Res<{ test: TestS
 }
 
 export async function removeIntegrationAction(which: "places" | "gbp" | "chat"): Promise<Res> {
-  const user = await admin();
-  if (!user || !["places", "gbp", "chat"].includes(which)) return forbidden;
+  if (!["places", "gbp", "chat"].includes(which)) return forbidden;
+  const user = await admin(which);
+  if (!user) return forbidden;
   const s = await getIntegrations();
   delete s[which];
   await saveIntegrations(s);

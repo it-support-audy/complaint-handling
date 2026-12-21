@@ -62,7 +62,7 @@ export default async function KbPage({ searchParams }: { searchParams: Promise<R
         }
       />
 
-      {board.length ? (
+      {can(perms, "kbBoard", "V") && board.length ? (
         <Card className="flex flex-col gap-2 !bg-[#FFF8E6]">
           <h2 className="m-0 text-sm font-extrabold tracking-wide text-warn uppercase">{t("kb.board")}</h2>
           {board.map((b) => (

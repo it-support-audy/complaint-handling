@@ -4,13 +4,13 @@ import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
 import { PeriodSlicer } from "@/components/period-slicer";
 import { HeaderTools } from "@/components/header-tools";
-import { Avatar, Card, PageHeader, Pill, SLA_TONE, btnCls, cn } from "@/components/ui";
+import { Avatar, Card, PageHeader, Pill, SLA_TONE, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, list } from "@/i18n/shared";
 import { parseLayout } from "@/lib/dash";
 import { SEVERITIES, SOURCES, STAGE_CLOSED, type Severity } from "@/lib/domain";
 import { monthKey } from "@/lib/period";
-import { can } from "@/lib/rbac";
+import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { parseOptionalSlicer, slicerQuery } from "@/lib/slicer";
 import { DashCards } from "./dash-cards";
 import { branchesForUser, fetchComplaints, slaInfo } from "@/server/queries";
@@ -45,7 +45,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     db.select({ dashLayout: schema.users.dashLayout }).from(schema.users).where(eq(schema.users.id, user.id)),
   ]);
   const cards = me?.dashLayout ? parseLayout(me.dashLayout) : parseLayout(null);
-  const canOpen = can(user.role.permissions, "case", "V");
+  const perms = user.role.permissions;
+  const see = (card: ModuleKey) => can(perms, card, "V");
+  const canOpen = can(perms, "case", "V");
   const ch = SOURCES.find((s) => s === sp.ch);
   const query = per.sl
     ? slicerQuery(per.sl, per.pickedBranches, { status })
@@ -97,149 +99,158 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </a>
         ) : null}
       </PageHeader>
+      {!hasCards(perms, "dash") ? <NoCards text={t("common.noCards")} /> : null}
 
-      <div className="flex flex-wrap gap-2.5">
-        {chips.map((c) => (
-          <span key={c.label} className={cn("inline-flex items-baseline gap-2 rounded-xl px-3.5 py-2 text-[13px] font-semibold", c.cls)}>
-            <span className="text-lg font-extrabold">{c.n}</span>
-            {c.label}
-          </span>
-        ))}
-      </div>
-
-      <div className="flex flex-col gap-3">
-        <span className="text-[13px] text-muted">{t("dash.stuckSub")}</span>
-        <div className="grid gap-4 xl:grid-cols-3">
-          {STUCK.map(({ severity, bar }) => {
-            const rows = open.filter((r) => r.severity === severity);
-            return (
-              <Card key={severity} className="flex flex-col gap-3 !p-[18px]">
-                <h2 className="m-0 flex items-center gap-2 text-base font-extrabold">
-                  <span className={cn("h-2.5 w-2.5 rounded-full", bar)} />
-                  {t("dash.stuckSev", { sev: t(`enums.severity.${severity}`), n: rows.length })}
-                </h2>
-                <div className="grid grid-cols-4 gap-2 max-sm:gap-1">
-                  {openStages.map((label, i) => {
-                    const n = rows.filter((r) => r.stage === i).length;
-                    const pct = rows.length ? Math.round((n / rows.length) * 100) : 0;
-                    return (
-                      <div key={label} className="flex min-w-0 flex-col gap-1.5">
-                        <span className="truncate text-xs font-bold text-soft max-sm:text-[12px]" title={label}>
-                          {label}
-                        </span>
-                        <span className="block h-2 overflow-hidden rounded-full bg-[#E4ECEE]">
-                          <span className={cn("block h-full rounded-full", bar)} style={{ width: `${pct}%` }} />
-                        </span>
-                        <span className="text-sm font-extrabold">
-                          {n} <span className="text-xs font-semibold text-muted">· {pct}%</span>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
-            );
-          })}
+      {see("dashKpi") ? (
+        <div className="flex flex-wrap gap-2.5">
+          {chips.map((c) => (
+            <span key={c.label} className={cn("inline-flex items-baseline gap-2 rounded-xl px-3.5 py-2 text-[13px] font-semibold", c.cls)}>
+              <span className="text-lg font-extrabold">{c.n}</span>
+              {c.label}
+            </span>
+          ))}
         </div>
-      </div>
+      ) : null}
 
-      <DashCards
-        key={JSON.stringify(cards)}
-        cards={cards}
-        canOpen={canOpen}
-        rows={listed.map((r) => ({
-          id: r.id,
-          code: r.code!,
-          date: fmtDate(r.createdAt, locale).replace(/ d{4}$/, ""),
-          patient: r.patientName,
-          summary: r.summary,
-          source: r.source,
-          category: r.category,
-          severity: r.severity,
-          branch: r.branchName,
-          stage: r.status === "closed" ? t("enums.closed") : stages[r.stage],
-          members: r.memberNames,
-        }))}
-      />
-
-      <Card className="flex flex-col gap-3 overflow-hidden">
-        <h2 className="m-0 text-base font-extrabold">{t("dash.dueTitle")}</h2>
-        <div className="flex flex-wrap gap-2">
-          {[undefined, ...SOURCES].map((s) => {
-            const n = open.filter((r) => !s || r.source === s).length;
-            const q = new URLSearchParams(query);
-            if (s) q.set("ch", s);
-            return (
-              <Link
-                key={s ?? "all"}
-                href={`/dashboard?${q}`}
-                scroll={false}
-                className={cn("inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[13px] font-semibold sm:min-h-9", ch === s ? "bg-brand text-white" : "bg-chip text-soft")}
-              >
-                {s ? t(`enums.source.${s}`) : t("dash.all")} <span className="font-extrabold">{n}</span>
-              </Link>
-            );
-          })}
-        </div>
-        <div className="-mx-5 overflow-x-auto px-5">
-          <table className="w-full min-w-[820px] border-collapse text-left text-sm">
-            <thead>
-              <tr className="text-xs text-muted">
-                {["thComplaint", "thPatient", "thBranch", "thChannel", "thSev", "thStage", "thDue", "thOwner"].map((k) => (
-                  <th key={k} className="border-b border-line px-2 py-2 font-bold">
-                    {t(`dash.${k}`)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {(status === "closed" ? rows.filter((r) => !ch || r.source === ch).slice(0, 15) : due).map((r) => {
-                const sla = slaInfo(r, t, now);
-                return (
-                  <tr key={r.id} className="border-b border-[#EEF4F5] last:border-0 hover:bg-[#F7FBFB]">
-                    <td className="px-2 py-2.5">
-                      {canOpen ? (
-                        <Link href={`/complaints/${r.code}`} className="flex flex-col">
-                          <span className="font-bold">{r.summary}</span>
-                          <span className="text-xs text-muted">
-                            {r.code} · {t(`enums.category.${r.category}`)}
+      {see("dashStuck") ? (
+        <div className="flex flex-col gap-3">
+          <span className="text-[13px] text-muted">{t("dash.stuckSub")}</span>
+          <div className="grid gap-4 xl:grid-cols-3">
+            {STUCK.map(({ severity, bar }) => {
+              const rows = open.filter((r) => r.severity === severity);
+              return (
+                <Card key={severity} className="flex flex-col gap-3 !p-[18px]">
+                  <h2 className="m-0 flex items-center gap-2 text-base font-extrabold">
+                    <span className={cn("h-2.5 w-2.5 rounded-full", bar)} />
+                    {t("dash.stuckSev", { sev: t(`enums.severity.${severity}`), n: rows.length })}
+                  </h2>
+                  <div className="grid grid-cols-4 gap-2 max-sm:gap-1">
+                    {openStages.map((label, i) => {
+                      const n = rows.filter((r) => r.stage === i).length;
+                      const pct = rows.length ? Math.round((n / rows.length) * 100) : 0;
+                      return (
+                        <div key={label} className="flex min-w-0 flex-col gap-1.5">
+                          <span className="truncate text-xs font-bold text-soft max-sm:text-[12px]" title={label}>
+                            {label}
                           </span>
-                        </Link>
-                      ) : (
-                        <span className="flex flex-col">
-                          <span className="font-bold">{r.summary}</span>
-                          <span className="text-xs text-muted">{r.code}</span>
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-2 py-2.5">{r.patientName}</td>
-                    <td className="px-2 py-2.5">{r.branchName}</td>
-                    <td className="px-2 py-2.5">{t(`enums.source.${r.source}`)}</td>
-                    <td className="px-2 py-2.5">
-                      <Pill tone={r.severity}>{t(`enums.severity.${r.severity}`)}</Pill>
-                    </td>
-                    <td className="px-2 py-2.5 text-soft">{r.status === "closed" ? t("enums.closed") : stages[r.stage]}</td>
-                    <td className="px-2 py-2.5">
-                      <Pill tone={SLA_TONE[sla.state]}>{sla.text}</Pill>
-                    </td>
-                    <td className="px-2 py-2.5 whitespace-nowrap">
-                      {r.ownerName ? (
-                        <span className="inline-flex items-center gap-2">
-                          <Avatar name={r.ownerName} size={28} />
-                          {r.ownerName}
-                        </span>
-                      ) : (
-                        <span className="text-muted">{t("dash.unassigned")}</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {rows.length === 0 ? <p className="m-0 py-4 text-sm text-muted">{t("dash.empty")}</p> : null}
+                          <span className="block h-2 overflow-hidden rounded-full bg-[#E4ECEE]">
+                            <span className={cn("block h-full rounded-full", bar)} style={{ width: `${pct}%` }} />
+                          </span>
+                          <span className="text-sm font-extrabold">
+                            {n} <span className="text-xs font-semibold text-muted">· {pct}%</span>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
         </div>
-      </Card>
+      ) : null}
+
+      {see("dashSource") ? (
+        <DashCards
+          key={JSON.stringify(cards)}
+          cards={cards}
+          canOpen={canOpen}
+          rows={listed.map((r) => ({
+            id: r.id,
+            code: r.code!,
+            date: fmtDate(r.createdAt, locale).replace(/ d{4}$/, ""),
+            patient: r.patientName,
+            summary: r.summary,
+            source: r.source,
+            category: r.category,
+            severity: r.severity,
+            branch: r.branchName,
+            stage: r.status === "closed" ? t("enums.closed") : stages[r.stage],
+            members: r.memberNames,
+          }))}
+        />
+      ) : null}
+
+      {see("dashDue") ? (
+        <Card className="flex flex-col gap-3 overflow-hidden">
+          <h2 className="m-0 text-base font-extrabold">{t("dash.dueTitle")}</h2>
+          <div className="flex flex-wrap gap-2">
+            {[undefined, ...SOURCES].map((s) => {
+              const n = open.filter((r) => !s || r.source === s).length;
+              const q = new URLSearchParams(query);
+              if (s) q.set("ch", s);
+              return (
+                <Link
+                  key={s ?? "all"}
+                  href={`/dashboard?${q}`}
+                  scroll={false}
+                  className={cn("inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[13px] font-semibold sm:min-h-9", ch === s ? "bg-brand text-white" : "bg-chip text-soft")}
+                >
+                  {s ? t(`enums.source.${s}`) : t("dash.all")} <span className="font-extrabold">{n}</span>
+                </Link>
+              );
+            })}
+          </div>
+          <div className="-mx-5 overflow-x-auto px-5">
+            <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="text-xs text-muted">
+                  {["thComplaint", "thPatient", "thBranch", "thChannel", "thSev", "thStage", "thDue", "thOwner"].map((k) => (
+                    <th key={k} className="border-b border-line px-2 py-2 font-bold">
+                      {t(`dash.${k}`)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {(status === "closed" ? rows.filter((r) => !ch || r.source === ch).slice(0, 15) : due).map((r) => {
+                  const sla = slaInfo(r, t, now);
+                  return (
+                    <tr key={r.id} className="border-b border-[#EEF4F5] last:border-0 hover:bg-[#F7FBFB]">
+                      <td className="px-2 py-2.5">
+                        {canOpen ? (
+                          <Link href={`/complaints/${r.code}`} className="flex flex-col">
+                            <span className="font-bold">{r.summary}</span>
+                            <span className="text-xs text-muted">
+                              {r.code} · {t(`enums.category.${r.category}`)}
+                            </span>
+                          </Link>
+                        ) : (
+                          <span className="flex flex-col">
+                            <span className="font-bold">{r.summary}</span>
+                            <span className="text-xs text-muted">{r.code}</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2.5">{r.patientName}</td>
+                      <td className="px-2 py-2.5">{r.branchName}</td>
+                      <td className="px-2 py-2.5">{t(`enums.source.${r.source}`)}</td>
+                      <td className="px-2 py-2.5">
+                        <Pill tone={r.severity}>{t(`enums.severity.${r.severity}`)}</Pill>
+                      </td>
+                      <td className="px-2 py-2.5 text-soft">{r.status === "closed" ? t("enums.closed") : stages[r.stage]}</td>
+                      <td className="px-2 py-2.5">
+                        <Pill tone={SLA_TONE[sla.state]}>{sla.text}</Pill>
+                      </td>
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        {r.ownerName ? (
+                          <span className="inline-flex items-center gap-2">
+                            <Avatar name={r.ownerName} size={28} />
+                            {r.ownerName}
+                          </span>
+                        ) : (
+                          <span className="text-muted">{t("dash.unassigned")}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {rows.length === 0 ? <p className="m-0 py-4 text-sm text-muted">{t("dash.empty")}</p> : null}
+          </div>
+        </Card>
+      ) : null}
     </>
   );
 }

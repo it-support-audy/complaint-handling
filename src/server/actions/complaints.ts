@@ -26,7 +26,7 @@ import {
   handlingScore,
   jakartaDay,
   type Severity, awayReason } from "@/lib/domain";
-import { SCORE_EDITOR_ROLE, can, type Action } from "@/lib/rbac";
+import { SCORE_EDITOR_ROLE, can, type Action, type ModuleKey } from "@/lib/rbac";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
 import { autoJoinUserIds, createComplaintRecord } from "@/server/complaint-service";
@@ -44,7 +44,7 @@ const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** A real calendar day with a 4-digit year, from 2000 up to today (no typo years like 202666). */
 const pastDate = dateStr.refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && d >= "2000-01-01" && d <= jakartaDay(), "date");
 
-async function userWith(mod: "log" | "case", action: Action): Promise<CurrentUser | null> {
+async function userWith(mod: ModuleKey, action: Action): Promise<CurrentUser | null> {
   const user = await getCurrentUser();
   return user && can(user.role.permissions, mod, action) ? user : null;
 }
@@ -265,14 +265,14 @@ async function raisableOrigin(user: CurrentUser, o: Origin): Promise<Origin | nu
   const allowed = (await branchesForUser(user)).map((b) => b.id);
   if (!allowed.length) return null;
   if (o.kind === "survey") {
-    if (!can(perms, "survey", "E")) return null;
+    if (!can(perms, "surveyAnswers", "E")) return null;
     const [r] = await db
       .select({ id: surveyResponses.id })
       .from(surveyResponses)
       .where(and(eq(surveyResponses.id, o.id), inArray(surveyResponses.branchId, allowed), isNull(surveyResponses.complaintId)));
     return r ? o : null;
   }
-  if (!can(perms, "reviews", "E")) return null;
+  if (!can(perms, "reviewsList", "E")) return null;
   const [r] = await db
     .select({ id: googleReviews.id })
     .from(googleReviews)
@@ -311,7 +311,7 @@ async function joinedMembers(complaintId: string) {
 }
 
 export async function addPostAction(input: z.input<typeof postSchema>): Promise<Result> {
-  const user = await userWith("case", "V");
+  const user = await userWith("caseThread", "V");
   const parsed = postSchema.safeParse(input);
   if (!user) return fail("common.forbidden");
   if (!parsed.success) return fail("common.failed");
@@ -327,7 +327,7 @@ export async function addPostAction(input: z.input<typeof postSchema>): Promise<
   const contact = v.progress ? members.find((m) => m.id === v.progress!.contactedById && m.team !== "management") : null;
   if (v.progress) {
     // Only the Patrel team moves a case forward, and it records who contacted the patient.
-    if (user.team !== "patrel" || !can(user.role.permissions, "case", "E")) return fail("case.progLock");
+    if (user.team !== "patrel" || !can(user.role.permissions, "caseMembers", "E")) return fail("case.progLock");
     if (v.progress.stage <= c.stage || !contact) return fail("case.errProgress");
   }
   if (v.replyToId) {
@@ -370,7 +370,7 @@ const REACTIONS = ["👍", "❤️", "🙏", "👏", "😊", "😮", "✅", "⚠
 
 /** A reaction on a post; pressing the same emoji again takes it back. */
 export async function toggleBoostAction(postId: string, emoji = "👍"): Promise<Result> {
-  const user = await userWith("case", "V");
+  const user = await userWith("caseThread", "V");
   if (!user || !uuid.safeParse(postId).success || !REACTIONS.includes(emoji)) return fail("common.forbidden");
   const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
   if (!post || post.kind !== "post") return fail("common.failed");
@@ -386,7 +386,7 @@ export async function toggleBoostAction(postId: string, emoji = "👍"): Promise
 }
 
 export async function setPostTagAction(postId: string, tag: "chronology" | "solution" | null): Promise<Result> {
-  const user = await userWith("case", "E");
+  const user = await userWith("caseThread", "E");
   if (!user || !uuid.safeParse(postId).success || ![null, "chronology", "solution"].includes(tag)) return fail("common.forbidden");
   const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
   if (!post || post.kind !== "post") return fail("common.failed");
@@ -439,7 +439,7 @@ async function activeUser(id: string) {
  * become members once they press "Join case".
  */
 export async function callOutAction(code: string, userIds: string[], note: string): Promise<Result<{ names: string[] }>> {
-  const user = await userWith("case", "E");
+  const user = await userWith("caseMembers", "E");
   const ids = z.array(uuid).min(1).max(20).safeParse(userIds);
   if (!user || !ids.success) return fail("common.forbidden");
   const c = await visibleCase(user, code);
@@ -501,7 +501,7 @@ export async function joinCaseAction(code: string): Promise<Result> {
 }
 
 export async function removeMemberAction(code: string, userId: string): Promise<Result> {
-  const user = await userWith("case", "E");
+  const user = await userWith("caseMembers", "E");
   if (!user || !uuid.safeParse(userId).success) return fail("common.forbidden");
   const c = await visibleCase(user, code);
   if (!c || c.status !== "open" || c.ownerId === userId) return fail("common.forbidden");
@@ -522,7 +522,7 @@ export async function removeMemberAction(code: string, userId: string): Promise<
 }
 
 export async function handoverAction(code: string, userId: string, note: string): Promise<Result> {
-  const user = await userWith("case", "E");
+  const user = await userWith("caseMembers", "E");
   if (!user) return fail("common.forbidden");
   const c = await visibleCase(user, code);
   const target = await activeUser(userId);

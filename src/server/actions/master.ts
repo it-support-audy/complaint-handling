@@ -169,7 +169,7 @@ export async function deleteRoleAction(id: string): Promise<ActionResult> {
 /** The "open complaints only visible to the assigned person" switch and the roles exempt from it. */
 export async function savePolicyAction(input: { enabled: boolean; exemptRoleIds: string[] }): Promise<ActionResult> {
   return guard(async () => {
-    const me = await actionUser("roles", "E");
+    const me = await actionUser("rolesPolicy", "E");
     const enabled = Boolean(input.enabled);
     const exempt = z.array(uuid).max(200).parse(input.exemptRoleIds);
     await db.transaction(async (tx) => {
@@ -263,7 +263,7 @@ const label = z.string().trim().min(1).max(120);
 
 export async function addUnitAction(name: string): Promise<ActionResult> {
   return guard(async () => {
-    const me = await actionUser("tax", "C");
+    const me = await actionUser("taxUnits", "C");
     const [{ n }] = await db.select({ n: sql<number>`coalesce(max(${taxonomyUnits.position}), -1)::int` }).from(taxonomyUnits);
     await db.insert(taxonomyUnits).values({ name: label.parse(name), position: n + 1 });
     await audit(me, "create", "taxonomy_unit", null, { name });
@@ -274,7 +274,7 @@ export async function addUnitAction(name: string): Promise<ActionResult> {
 
 export async function updateUnitAction(id: string, patch: { name?: string; active?: boolean }): Promise<ActionResult> {
   return guard(async () => {
-    const me = await actionUser("tax", "E");
+    const me = await actionUser("taxUnits", "E");
     const set: { name?: string; active?: boolean } = {};
     if (patch.name !== undefined) set.name = label.parse(patch.name);
     if (patch.active !== undefined) set.active = Boolean(patch.active);
@@ -287,7 +287,7 @@ export async function updateUnitAction(id: string, patch: { name?: string; activ
 
 export async function deleteUnitAction(id: string): Promise<ActionResult> {
   return guard(async () => {
-    const me = await actionUser("tax", "D");
+    const me = await actionUser("taxUnits", "D");
     await db.delete(taxonomyUnits).where(eq(taxonomyUnits.id, uuid.parse(id)));
     await audit(me, "delete", "taxonomy_unit", id);
     revalidatePath("/master/taxonomy");
@@ -297,7 +297,7 @@ export async function deleteUnitAction(id: string): Promise<ActionResult> {
 
 export async function addNodeAction(parentId: string | null, name: string): Promise<ActionResult> {
   return guard(async () => {
-    const me = await actionUser("tax", "C");
+    const me = await actionUser("taxTree", "C");
     let level = 1;
     if (parentId) {
       const [parent] = await db.select().from(taxonomyNodes).where(eq(taxonomyNodes.id, uuid.parse(parentId)));
@@ -317,7 +317,7 @@ export async function addNodeAction(parentId: string | null, name: string): Prom
 
 export async function updateNodeAction(id: string, patch: { label?: string; active?: boolean }): Promise<ActionResult> {
   return guard(async () => {
-    const me = await actionUser("tax", "E");
+    const me = await actionUser("taxTree", "E");
     const set: { label?: string; active?: boolean } = {};
     if (patch.label !== undefined) set.label = label.parse(patch.label);
     if (patch.active !== undefined) set.active = Boolean(patch.active);
@@ -330,7 +330,7 @@ export async function updateNodeAction(id: string, patch: { label?: string; acti
 
 export async function deleteNodeAction(id: string): Promise<ActionResult> {
   return guard(async () => {
-    const me = await actionUser("tax", "D");
+    const me = await actionUser("taxTree", "D");
     await db.delete(taxonomyNodes).where(eq(taxonomyNodes.id, uuid.parse(id)));
     await audit(me, "delete", "taxonomy_node", id);
     revalidatePath("/master/taxonomy");

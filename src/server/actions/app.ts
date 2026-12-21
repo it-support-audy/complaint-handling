@@ -54,7 +54,7 @@ export async function markNotificationsReadAction() {
 /** Saves the user's own dashboard cards; null goes back to the default layout. */
 export async function saveDashLayoutAction(cards: DashCard[] | null): Promise<{ ok: true } | { ok: false; error: string }> {
   const user = await getCurrentUser();
-  if (!user || !can(user.role.permissions, "dash", "V")) return { ok: false, error: "common.forbidden" };
+  if (!user || !can(user.role.permissions, "dashSource", "V")) return { ok: false, error: "common.forbidden" };
   let layout: DashCard[] | null = null;
   if (cards !== null) {
     const parsed = layoutSchema.safeParse(cards);

@@ -21,7 +21,7 @@ export async function importSurveyAction(
   text: string,
 ): Promise<ActionResult<{ imported: number; skipped: number; unknown: string[] }>> {
   return guarded(async () => {
-    const me = await actionUser("survey", "C");
+    const me = await actionUser("surveySheet", "C");
     if (!MONTH_RE.test(month) || text.length > MAX_CSV) return fail("survey.errFile");
     const rows = parseCsv(text);
     if (rows.length < 2) return fail("survey.errEmpty");
@@ -52,7 +52,7 @@ export async function importSurveyAction(
  */
 export async function connectSurveySheetAction(url: string, branchId: string | null = null): Promise<ActionResult<{ added: number }>> {
   return guarded(async () => {
-    const me = await actionUser("survey", "C");
+    const me = await actionUser("surveySheet", "C");
     const raw = z.string().trim().max(1000).parse(url);
     const branch = branchId ? z.uuid().parse(branchId) : null;
     if (branch && !(await branchesForUser(me)).some((b) => b.id === branch)) return fail("common.forbidden");
@@ -77,7 +77,7 @@ export async function connectSurveySheetAction(url: string, branchId: string | n
 /** Pulls new rows from every connected sheet; without `force` only the ones whose last sync is stale. */
 export async function syncSurveySheetAction(force: boolean): Promise<ActionResult<{ added: number; ran: boolean }>> {
   return guarded(async () => {
-    await actionUser("survey", "V");
+    await actionUser("surveySheet", "V");
     const due = (await listSheetSettings()).filter((s) => force || !s.syncedAt || Date.now() - new Date(s.syncedAt).getTime() >= SHEET_STALE_MS);
     if (!due.length) return { ok: true, added: 0, ran: false };
     // Mark first so that several open pages do not all sync at once.
@@ -99,7 +99,7 @@ export async function syncSurveySheetAction(force: boolean): Promise<ActionResul
 
 export async function deleteSurveyBatchAction(id: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("survey", "E");
+    const me = await actionUser("surveySheet", "E");
     await db.delete(surveyBatches).where(eq(surveyBatches.id, z.uuid().parse(id)));
     await audit(me, "delete", "survey_batch", id);
     revalidatePath("/surveys");
@@ -120,7 +120,7 @@ async function ownResponse(meId: Parameters<typeof branchesForUser>[0], id: stri
 
 export async function tagSurveyAction(id: string, tag: string, mentioned: string, aspect = ""): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("survey", "E");
+    const me = await actionUser("surveyAnswers", "E");
     const v = z
       .object({ tag: z.union([z.literal(""), z.enum(SURVEY_TAGS)]), mentioned: z.string().trim().max(120), aspect: z.string().trim().max(60) })
       .parse({ tag, mentioned, aspect });

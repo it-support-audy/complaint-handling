@@ -9,7 +9,7 @@ import { Card, PRIORITY_TONE, Pill, SLA_TONE, HeaderToolsRow } from "@/component
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/domain";
-import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, SCORE_EDITOR_ROLE, can } from "@/lib/rbac";
+import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, SCORE_EDITOR_ROLE, can, type ModuleKey } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
 import { docImageIds, type RichNode } from "@/lib/rich";
 import { activeUsers, branchesForUser } from "@/server/queries";
@@ -115,7 +115,8 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
 
   const perms = user.role.permissions;
   const open = c.status === "open";
-  const canEdit = open && can(perms, "case", "E");
+  const see = (card: ModuleKey) => can(perms, card, "V");
+  const canMembers = open && can(perms, "caseMembers", "E");
   const canClose = open && can(perms, "case", "A");
   // Header corrections: anyone who may edit the case while it is open; Patrel also after closing.
   const canEditInfo = can(perms, "case", "E") && (open || user.team === "patrel");
@@ -170,7 +171,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   const trail = [...byPerson].map(([name, steps]) => `${steps.join(" & ")}: ${name}`).join(" · ");
   const contacts = joined.filter((m) => m.user.team !== "management").map((m) => ({ id: m.user.id, label: `${m.user.name} · ${t(`enums.contact.${m.user.team}`)}` }));
   const progress: ProgressControl | null =
-    canEdit && user.team === "patrel"
+    canMembers && user.team === "patrel"
       ? {
           stages: stages.map((label, value) => ({ value, label })).filter((o) => o.value > c.stage && o.value < STAGE_CLOSED),
           contacts,
@@ -264,7 +265,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
             .limit(300),
         ]).then(([a, b]) => [...new Set([...a, ...b].map((d) => d.name!.trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y)).map((name) => ({ name })))
       : Promise.resolve([]),
-    canEdit ? activeUsers() : Promise.resolve([]),
+    canMembers ? activeUsers() : Promise.resolve([]),
     canClose ? db.select().from(taxonomyUnits).where(eq(taxonomyUnits.active, true)).orderBy(asc(taxonomyUnits.position)) : Promise.resolve([]),
     canClose ? db.select().from(taxonomyNodes).where(eq(taxonomyNodes.active, true)).orderBy(asc(taxonomyNodes.level), asc(taxonomyNodes.position)) : Promise.resolve([]),
     onLeaveIds(),
@@ -358,7 +359,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
         </Card>
       ) : null}
 
-      {c.completion ? (
+      {see("caseScore") && c.completion ? (
         <Card className="flex flex-wrap items-center gap-4 !bg-ok-soft">
           <span className="text-[34px] leading-none font-extrabold text-ok">{c.completion.scoreTotal}</span>
           <span className="flex min-w-0 flex-col">
@@ -411,14 +412,16 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
         </Card>
       ) : null}
 
-      <Card className="flex flex-col gap-4">
-        <MembersBar code={c.code!} meId={user.id} members={members} ownerId={c.owner?.id ?? null} people={people.map((p) => ({ id: p.id, name: p.name, roleName: p.roleName }))} canEdit={canEdit} />
-        <ProgressBar code={c.code!} progress={progress} stage={open ? c.stage : 4} stages={stageInfo} handle={handler ? t("case.handleBy", { role: t(`enums.contact.${handler.team}`) }) : ""} trail={trail} />
-      </Card>
+      {see("caseMembers") ? (
+        <Card className="flex flex-col gap-4">
+          <MembersBar code={c.code!} meId={user.id} members={members} ownerId={c.owner?.id ?? null} people={people.map((p) => ({ id: p.id, name: p.name, roleName: p.roleName }))} canEdit={canMembers} />
+          <ProgressBar code={c.code!} progress={progress} stage={open ? c.stage : 4} stages={stageInfo} handle={handler ? t("case.handleBy", { role: t(`enums.contact.${handler.team}`) }) : ""} trail={trail} />
+        </Card>
+      ) : null}
 
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_340px]">
         <div className="flex min-w-0 flex-col gap-4">
-          {c.chronology ? (
+          {!see("caseChrono") ? null : c.chronology ? (
             <Card className="flex flex-col gap-2">
               <h2 className="m-0 text-base font-extrabold">{t("case.chronology")}</h2>
               <RichText doc={c.chronology as RichNode} />
@@ -430,14 +433,17 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
               <AttachmentList files={caseFiles} />
             </Card>
           ) : null}
-          <Thread code={c.code!} posts={posts} members={joined.map((m) => m.user.name)} canPost={open} canTag={canEdit} />
+          {see("caseThread") ? <Thread code={c.code!} posts={posts} members={joined.map((m) => m.user.name)} canPost={open} canTag={open && can(perms, "caseThread", "E")} /> : null}
         </div>
 
         <div className="flex flex-col gap-4">
-          {aiEnabled() || aiData ? <AiSummaryCard code={c.code!} data={aiData} /> : null}
-          {[
+          {see("caseAi") && (aiEnabled() || aiData) ? <AiSummaryCard code={c.code!} data={aiData} /> : null}
+          {(see("caseSla")
+            ? [
             { title: t("case.slaDone", { sev: t(`enums.severity.${c.severity}`), n: doneDays }), sla: res, due: c.resolveDueAt, note: c.closedAt ? t("case.closedOn", { date: fmtDate(c.closedAt, locale, true) }) : "" },
-          ].map((s) => (
+              ]
+            : []
+          ).map((s) => (
             <Card key={s.title} className="flex flex-col gap-1.5 !p-4">
               <span className="text-[13px] font-bold text-soft">{s.title}</span>
               <Pill tone={SLA_TONE[s.sla.state]} className="self-start">
@@ -449,8 +455,8 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
               </span>
             </Card>
           ))}
-          {c.completion ? <CompletionSummary k={c.completion} /> : null}
-          <CompensationCard code={c.code!} items={compItems} canRequest={canEdit} />
+          {see("caseScore") && c.completion ? <CompletionSummary k={c.completion} /> : null}
+          {see("caseComp") ? <CompensationCard code={c.code!} items={compItems} canRequest={open && can(perms, "caseComp", "E")} /> : null}
           {canClose ? (
             <CompleteCase
               code={c.code!}

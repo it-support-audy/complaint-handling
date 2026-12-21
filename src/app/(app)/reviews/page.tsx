@@ -3,11 +3,11 @@ import { and, asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
 import { PeriodSlicer } from "@/components/period-slicer";
-import { Card, Kpi, PageHeader, btnCls, cn } from "@/components/ui";
+import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { monthKey } from "@/lib/period";
-import { can } from "@/lib/rbac";
+import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { GOOD_PER_BAD, reviewStatus, type ReviewStatus } from "@/lib/reviews";
 import { parseSlicer, previousKeys, slicerQuery } from "@/lib/slicer";
 import { branchesForUser } from "@/server/queries";
@@ -23,6 +23,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const { t, locale } = await getI18n();
   const sp = await searchParams;
   const perms = user.role.permissions;
+  const see = (card: ModuleKey) => can(perms, card, "V");
   const branchList = await branchesForUser(user);
   const allIds = branchList.map((b) => b.id);
   const sl = parseSlicer(sp, allIds);
@@ -111,8 +112,8 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const q = (extra: Record<string, string | number | undefined>) =>
     "/reviews?" + slicerQuery(sl, pickedBranches, { stars: stars || undefined, sf: sf === "all" ? undefined : sf, q: needle || undefined, ...extra });
   const exportQs = slicerQuery(sl, pickedBranches);
-  const canEdit = can(perms, "reviews", "E");
-  const canExport = can(perms, "reviews", "X");
+  const canEdit = can(perms, "reviewsList", "E");
+  const canExport = can(perms, "reviewsList", "X");
   // The list grows 50 cards at a time, so a month with hundreds of reviews stays light.
   const PAGE = 50;
   const page = Math.min(100, Math.max(1, Math.floor(Number(sp.page) || 1)));
@@ -145,122 +146,133 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
         ) : null}
         {can(perms, "reviews", "C") ? <InputMenu /> : null}
       </PageHeader>
+      {!hasCards(perms, "reviews") ? <NoCards text={t("common.noCards")} /> : null}
       <span className="-mt-2 text-[13px] text-muted">{t("reviews.fNote")}</span>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {kpis.map((k) => (
-          <Kpi key={k.label} value={k.value} label={k.label} tone={k.tone && Number(k.value) ? k.tone : undefined} delta={k.d} deltaText={vs} goodWhen={k.good} />
-        ))}
-      </div>
-
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("reviews.tgtTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("reviews.tgtRule", { n: GOOD_PER_BAD })}</span>
-          </div>
-          {canExport ? (
-            <a href={`/api/export/reviews?${exportQs}&kind=target`} className={btnCls("outline", "sm")}>
-              ⤓ Export
-            </a>
-          ) : null}
+      {see("reviewsKpi") ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {kpis.map((k) => (
+            <Kpi key={k.label} value={k.value} label={k.label} tone={k.tone && Number(k.value) ? k.tone : undefined} delta={k.d} deltaText={vs} goodWhen={k.good} />
+          ))}
         </div>
-        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
-          {(
-            [
-              [t("reviews.tBad"), sum.bad, "bg-[#FFE4DE] text-[#8E1B1B]", "bad", "down"],
-              [t("reviews.tTarget"), sum.goal, "bg-[#F2F8F9] text-ink", "goal", "down"],
-              [t("reviews.tGot"), sum.got, "bg-ok-soft text-ok", "got", "up"],
-              [t("reviews.tRemain"), sum.remain, "bg-warn-soft text-warn", "remain", "down"],
-              [t("reviews.tBehind"), `${sum.behind} / ${target.length}`, "bg-mild-soft text-mild", "behind", "down"],
-            ] as const
-          ).map(([label, v, cls, key, goodWhen]) => {
-            const d = prevSum ? delta(sum[key], prevSum[key]) : null;
-            const good = d === null || d === 0 ? null : (d > 0) === (goodWhen === "up");
-            return (
-              <div key={label} className={cn("flex flex-col gap-1 rounded-xl px-4 py-3", cls)}>
-                <span className="text-xs font-bold">{label}</span>
-                <span className="text-2xl font-extrabold">{v}</span>
-                {d !== null ? (
-                  <span className={cn("self-start rounded-full bg-white/80 px-2 py-0.5 text-xs font-bold", good === null ? "text-soft" : good ? "text-ok" : "text-special")}>
-                    {d > 0 ? "▲" : d < 0 ? "▼" : "•"} {Math.abs(Math.round(d))}% {vs}
-                  </span>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-        <MonitoringTable
-          rows={target.map((r) => ({ ...r, ratingText: fmt1(r.rating), gbpText: r.gbpCount === null ? "—" : r.gbpCount.toLocaleString(locale === "id" ? "id-ID" : "en-US"), gbpRatingText: r.gbpRating === null ? "" : fmt1(r.gbpRating) }))}
-          linkBase={q({})}
-          gbpNote={gbpAt ? t("reviews.gbpAt", { date: fmtDate(gbpAt, locale, true) }) : t("reviews.gbpNone")}
-        />
-      </Card>
+      ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <Card className="flex min-w-0 flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="m-0 mr-2 text-base font-extrabold">{t("reviews.listTitle")}</h2>
-            {[0, 5, 4, 3, 2, 1].map((n) => (
-              <Link key={n} href={q({ stars: n || undefined })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", stars === n ? "bg-brand text-white" : "bg-chip text-soft")}>
-                {n ? `${n} ★` : t("reviews.all")}
-              </Link>
-            ))}
-            {canExport ? (
-              <a href={`/api/export/reviews?${exportQs}${stars ? `&stars=${stars}` : ""}${needle ? `&q=${encodeURIComponent(needle)}` : ""}`} className={btnCls("outline", "sm") + " ml-auto"}>
+      {see("reviewsTarget") ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h2 className="m-0 text-base font-extrabold">{t("reviews.tgtTitle")}</h2>
+              <span className="text-[13px] text-muted">{t("reviews.tgtRule", { n: GOOD_PER_BAD })}</span>
+            </div>
+            {can(perms, "reviewsTarget", "X") ? (
+              <a href={`/api/export/reviews?${exportQs}&kind=target`} className={btnCls("outline", "sm")}>
                 ⤓ Export
               </a>
             ) : null}
           </div>
-          <ReviewSearch value={needle} />
-          <div className="flex flex-wrap gap-2">
-            {FILTERS.map((k) => (
-              <Link key={k} href={q({ sf: k === "all" ? undefined : k })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", sf === k ? "bg-brand text-white" : "bg-chip text-soft")}>
-                {t(`reviews.sf.${k}`)} · {base.filter((r) => match(r, k)).length}
-              </Link>
-            ))}
-          </div>
-          {items.length ? (
-            <div className="flex flex-col gap-3">
-              {items.map((r) => (
-                <ReviewCard key={r.id} item={r} canEdit={canEdit} canRaise={canEdit && can(perms, "log", "C")} templates={templates} />
-              ))}
-            </div>
-          ) : (
-            <p className="m-0 text-sm text-muted">{t("reviews.empty")}</p>
-          )}
-          {items.length < list.length ? (
-            <Link href={q({ page: page + 1 })} scroll={false} className={btnCls("outline", "sm") + " self-center"}>
-              {t("common.loadMore", { n: Math.min(PAGE, list.length - items.length) })} · {items.length}/{list.length}
-            </Link>
-          ) : null}
-        </Card>
-
-        <Card className="flex flex-col gap-3 self-start">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">Most Mentioned Name</h2>
-            <span className="text-[13px] text-muted">{t("survey.mmHint")}</span>
-          </div>
-          {mentions.length ? (
-            <ol className="m-0 flex list-none flex-col gap-2 p-0">
-              {mentions.map((m, i) => (
-                <li key={m.name} className="flex items-center gap-2.5 text-[13px]">
-                  <span className={cn("flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-extrabold", i === 0 ? "bg-[#F2B630] text-[#3A2A00]" : "bg-chip text-soft")}>{i + 1}</span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-bold">{m.name}</span>
-                    <span className="text-xs text-muted">
-                      {m.branch} · Google {m.gr} · {t("survey.mmSurvey")} {m.sv}
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
+            {(
+              [
+                [t("reviews.tBad"), sum.bad, "bg-[#FFE4DE] text-[#8E1B1B]", "bad", "down"],
+                [t("reviews.tTarget"), sum.goal, "bg-[#F2F8F9] text-ink", "goal", "down"],
+                [t("reviews.tGot"), sum.got, "bg-ok-soft text-ok", "got", "up"],
+                [t("reviews.tRemain"), sum.remain, "bg-warn-soft text-warn", "remain", "down"],
+                [t("reviews.tBehind"), `${sum.behind} / ${target.length}`, "bg-mild-soft text-mild", "behind", "down"],
+              ] as const
+            ).map(([label, v, cls, key, goodWhen]) => {
+              const d = prevSum ? delta(sum[key], prevSum[key]) : null;
+              const good = d === null || d === 0 ? null : (d > 0) === (goodWhen === "up");
+              return (
+                <div key={label} className={cn("flex flex-col gap-1 rounded-xl px-4 py-3", cls)}>
+                  <span className="text-xs font-bold">{label}</span>
+                  <span className="text-2xl font-extrabold">{v}</span>
+                  {d !== null ? (
+                    <span className={cn("self-start rounded-full bg-white/80 px-2 py-0.5 text-xs font-bold", good === null ? "text-soft" : good ? "text-ok" : "text-special")}>
+                      {d > 0 ? "▲" : d < 0 ? "▼" : "•"} {Math.abs(Math.round(d))}% {vs}
                     </span>
-                  </span>
-                  <span className="text-base font-extrabold">{m.gr + m.sv}</span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
-          )}
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          <MonitoringTable
+            rows={target.map((r) => ({ ...r, ratingText: fmt1(r.rating), gbpText: r.gbpCount === null ? "—" : r.gbpCount.toLocaleString(locale === "id" ? "id-ID" : "en-US"), gbpRatingText: r.gbpRating === null ? "" : fmt1(r.gbpRating) }))}
+            linkBase={q({})}
+            gbpNote={gbpAt ? t("reviews.gbpAt", { date: fmtDate(gbpAt, locale, true) }) : t("reviews.gbpNone")}
+          />
         </Card>
-      </div>
+      ) : null}
+
+      {see("reviewsList") || see("reviewsMention") ? (
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+          {see("reviewsList") ? (
+            <Card className="flex min-w-0 flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="m-0 mr-2 text-base font-extrabold">{t("reviews.listTitle")}</h2>
+                {[0, 5, 4, 3, 2, 1].map((n) => (
+                  <Link key={n} href={q({ stars: n || undefined })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", stars === n ? "bg-brand text-white" : "bg-chip text-soft")}>
+                    {n ? `${n} ★` : t("reviews.all")}
+                  </Link>
+                ))}
+                {canExport ? (
+                  <a href={`/api/export/reviews?${exportQs}${stars ? `&stars=${stars}` : ""}${needle ? `&q=${encodeURIComponent(needle)}` : ""}`} className={btnCls("outline", "sm") + " ml-auto"}>
+                    ⤓ Export
+                  </a>
+                ) : null}
+              </div>
+              <ReviewSearch value={needle} />
+              <div className="flex flex-wrap gap-2">
+                {FILTERS.map((k) => (
+                  <Link key={k} href={q({ sf: k === "all" ? undefined : k })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", sf === k ? "bg-brand text-white" : "bg-chip text-soft")}>
+                    {t(`reviews.sf.${k}`)} · {base.filter((r) => match(r, k)).length}
+                  </Link>
+                ))}
+              </div>
+              {items.length ? (
+                <div className="flex flex-col gap-3">
+                  {items.map((r) => (
+                    <ReviewCard key={r.id} item={r} canEdit={canEdit} canRaise={canEdit && can(perms, "log", "C")} templates={templates} />
+                  ))}
+                </div>
+              ) : (
+                <p className="m-0 text-sm text-muted">{t("reviews.empty")}</p>
+              )}
+              {items.length < list.length ? (
+                <Link href={q({ page: page + 1 })} scroll={false} className={btnCls("outline", "sm") + " self-center"}>
+                  {t("common.loadMore", { n: Math.min(PAGE, list.length - items.length) })} · {items.length}/{list.length}
+                </Link>
+              ) : null}
+            </Card>
+          ) : null}
+
+          {see("reviewsMention") ? (
+            <Card className="flex flex-col gap-3 self-start">
+              <div className="flex flex-col gap-1">
+                <h2 className="m-0 text-base font-extrabold">Most Mentioned Name</h2>
+                <span className="text-[13px] text-muted">{t("survey.mmHint")}</span>
+              </div>
+              {mentions.length ? (
+                <ol className="m-0 flex list-none flex-col gap-2 p-0">
+                  {mentions.map((m, i) => (
+                    <li key={m.name} className="flex items-center gap-2.5 text-[13px]">
+                      <span className={cn("flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-extrabold", i === 0 ? "bg-[#F2B630] text-[#3A2A00]" : "bg-chip text-soft")}>{i + 1}</span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-bold">{m.name}</span>
+                        <span className="text-xs text-muted">
+                          {m.branch} · Google {m.gr} · {t("survey.mmSurvey")} {m.sv}
+                        </span>
+                      </span>
+                      <span className="text-base font-extrabold">{m.gr + m.sv}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
+              )}
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
 
       <Card className="flex flex-col gap-2">
         <h2 className="m-0 text-base font-extrabold">{t("reviews.rulesTitle")}</h2>

@@ -33,8 +33,7 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
   const perms = user.role.permissions;
   const main = MAIN.filter((m) => can(perms, m.mod, m.action));
   const master = MASTER.filter((m) => can(perms, m.mod, "V"));
-  // Company-wide credentials: only people who may edit roles (IT Admin) manage integrations.
-  const integ = can(perms, "roles", "E");
+  const integ = can(perms, "integ", "V");
   const data = DATA.filter((m) => can(perms, m.mod, "V"));
   const brand = (
     <>

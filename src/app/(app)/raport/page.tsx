@@ -1,11 +1,11 @@
 import { PeriodSlicer } from "@/components/period-slicer";
 import { HeaderTools } from "@/components/header-tools";
-import { Card, Kpi, PageHeader, btnCls, cn } from "@/components/ui";
+import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { list } from "@/i18n/shared";
 import { monthLabel, shiftMonth, monthKey } from "@/lib/period";
 import { parseSlicer, slicerQuery } from "@/lib/slicer";
-import { can } from "@/lib/rbac";
+import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { branchesForUser } from "@/server/queries";
 import { hasRaport, raportPeriod, spvBoards } from "@/server/raport";
 import { requirePermission } from "@/server/session";
@@ -18,6 +18,7 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   const { t, locale, dict } = await getI18n();
   const sp = await searchParams;
   const perms = user.role.permissions;
+  const see = (card: ModuleKey) => can(perms, card, "V");
   const branchList = await branchesForUser(user);
   const allIds = branchList.map((b) => b.id);
   // Year → months → branches; the default is last month.
@@ -27,7 +28,7 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   const month = sl.keys[sl.keys.length - 1];
   // Typing / importing positive respondents and sending the raport work on one month.
   const single = sl.keys.length === 1;
-  const canEdit = can(perms, "raport", "E") && single;
+  const canEdit = can(perms, "raportTable", "E") && single;
   const thisYear = Number(monthKey().slice(0, 4));
   const [all, spv] = await Promise.all([raportPeriod(sl.keys, ids), spvBoards(sl.keys, ids)]);
   const rows = pickedBranches ? all : all.filter(hasRaport);
@@ -54,106 +55,113 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
           </a>
         ) : null}
       </PageHeader>
+      {!hasCards(perms, "raport") ? <NoCards text={t("common.noCards")} /> : null}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {kpis.map((k) => (
-          <Kpi key={k.label} value={k.value} label={k.label} note={k.note} />
-        ))}
-      </div>
+      {see("raportKpi") ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {kpis.map((k) => (
+            <Kpi key={k.label} value={k.value} label={k.label} note={k.note} />
+          ))}
+        </div>
+      ) : null}
 
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("raport.tblTitle")}</h2>
-            <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : single ? t("raport.tblHintRo") : t("raport.multiHint", { n: sl.keys.length })}</span>
+      {see("raportTable") ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h2 className="m-0 text-base font-extrabold">{t("raport.tblTitle")}</h2>
+              <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : single ? t("raport.tblHintRo") : t("raport.multiHint", { n: sl.keys.length })}</span>
+            </div>
+            {canEdit ? <PositiveImport month={month} monthText={monthLabel(month, locale)} branches={branchList.filter((b) => ids.includes(b.id)).map((b) => b.name)} /> : null}
+            {canEdit ? <NotifyButton month={month} summaries={rows.map((r) => ({ branchId: r.id, text: `PSI ${dec(r.psi)} · ${r.points} ${t("raport.pts")}` }))} /> : null}
           </div>
-          {canEdit ? <PositiveImport month={month} monthText={monthLabel(month, locale)} branches={branchList.filter((b) => ids.includes(b.id)).map((b) => b.name)} /> : null}
-          {canEdit ? <NotifyButton month={month} summaries={rows.map((r) => ({ branchId: r.id, text: `PSI ${dec(r.psi)} · ${r.points} ${t("raport.pts")}` }))} /> : null}
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1100px] border-collapse text-[13px]">
-            <thead>
-              <tr className="border-b border-line text-left text-xs text-muted">
-                {["cBranch", "cTarget", "cLink", "cPos", "cHandling", "cLinkS", "cPosS", "cHandS", "cPsi", "cStd", "cCompl"].map((k) => (
-                  <th key={k} className={cn("px-2 py-2 font-bold", k !== "cBranch" && "text-center")}>
-                    {t(`raport.${k}`)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="border-b border-[#EEF4F5]">
-                  <td className="px-2 py-2 font-bold">{r.name}</td>
-                  <td className="px-2 py-2 text-center">{dec(r.target)}</td>
-                  <td className="px-2 py-2 text-center">
-                    {r.link === null ? "—" : dec(r.link)} <span className="text-xs text-muted">· {Math.round(r.la * 100)}%</span>
-                    <span className="block text-[11px] text-muted">{t("raport.answers", { n: r.answers })}</span>
-                  </td>
-                  <td className="px-2 py-2 text-center">
-                    {canEdit ? <PositiveInput branchId={r.id} month={month} value={r.positive} typed={r.typed} /> : r.positive}
-                    <span className="text-xs text-muted">
-                      {" "}
-                      / {r.respondents} · {Math.round(r.pa * 100)}%
-                    </span>
-                  </td>
-                  <td className="px-2 py-2 text-center">
-                    {r.handling === null ? (
-                      <>
-                        100%<span className="block text-[11px] text-muted">{t("raport.noCase")}</span>
-                      </>
-                    ) : (
-                      `${dec(r.handling, 1)}%`
-                    )}
-                  </td>
-                  <td className="px-2 py-2 text-center">{dec(r.linkS)}</td>
-                  <td className="px-2 py-2 text-center">{dec(r.posS)}</td>
-                  <td className="px-2 py-2 text-center">{dec(r.handS)}</td>
-                  <td className="px-2 py-2 text-center font-extrabold">{dec(r.psi)}</td>
-                  <td className="px-2 py-2 text-center">
-                    <span className={cn("inline-block min-w-9 rounded-full px-2.5 py-0.5 text-xs font-extrabold", PT_CLS[r.points])}>{r.points}</span>
-                  </td>
-                  <td className="px-2 py-2 text-center">{r.complaints}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1100px] border-collapse text-[13px]">
+              <thead>
+                <tr className="border-b border-line text-left text-xs text-muted">
+                  {["cBranch", "cTarget", "cLink", "cPos", "cHandling", "cLinkS", "cPosS", "cHandS", "cPsi", "cStd", "cCompl"].map((k) => (
+                    <th key={k} className={cn("px-2 py-2 font-bold", k !== "cBranch" && "text-center")}>
+                      {t(`raport.${k}`)}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id} className="border-b border-[#EEF4F5]">
+                    <td className="px-2 py-2 font-bold">{r.name}</td>
+                    <td className="px-2 py-2 text-center">{dec(r.target)}</td>
+                    <td className="px-2 py-2 text-center">
+                      {r.link === null ? "—" : dec(r.link)} <span className="text-xs text-muted">· {Math.round(r.la * 100)}%</span>
+                      <span className="block text-[11px] text-muted">{t("raport.answers", { n: r.answers })}</span>
+                    </td>
+                    <td className="px-2 py-2 text-center">
+                      {canEdit ? <PositiveInput branchId={r.id} month={month} value={r.positive} typed={r.typed} /> : r.positive}
+                      <span className="text-xs text-muted">
+                        {" "}
+                        / {r.respondents} · {Math.round(r.pa * 100)}%
+                      </span>
+                    </td>
+                    <td className="px-2 py-2 text-center">
+                      {r.handling === null ? (
+                        <>
+                          100%<span className="block text-[11px] text-muted">{t("raport.noCase")}</span>
+                        </>
+                      ) : (
+                        `${dec(r.handling, 1)}%`
+                      )}
+                    </td>
+                    <td className="px-2 py-2 text-center">{dec(r.linkS)}</td>
+                    <td className="px-2 py-2 text-center">{dec(r.posS)}</td>
+                    <td className="px-2 py-2 text-center">{dec(r.handS)}</td>
+                    <td className="px-2 py-2 text-center font-extrabold">{dec(r.psi)}</td>
+                    <td className="px-2 py-2 text-center">
+                      <span className={cn("inline-block min-w-9 rounded-full px-2.5 py-0.5 text-xs font-extrabold", PT_CLS[r.points])}>{r.points}</span>
+                    </td>
+                    <td className="px-2 py-2 text-center">{r.complaints}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <Card className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("raport.spvTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("raport.spvHint")}</span>
-          </div>
-          {spv.length ? (
-            <div className="grid gap-4 md:grid-cols-3">
-              {boards.map((b) => (
-                <div key={b.title} className="flex flex-col gap-2">
-                  <span className="text-sm font-extrabold">{b.title}</span>
-                  <span className="text-xs text-muted">{b.hint}</span>
-                  <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
-                    {b.rows.slice(0, 5).map((s, i) => (
-                      <li key={s.userId + s.branchId} className="flex items-center gap-2 text-[13px]">
-                        <span className={cn("flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-extrabold", i === 0 ? "bg-[#F2B630] text-[#3A2A00]" : "bg-chip text-soft")}>
-                          {i + 1}
-                        </span>
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate font-bold">{s.name}</span>
-                          <span className="text-xs text-muted">SPV {s.branch}</span>
-                        </span>
-                        <span className="font-extrabold whitespace-nowrap">{b.v(s)}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ))}
+        {see("raportSpv") ? (
+          <Card className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <h2 className="m-0 text-base font-extrabold">{t("raport.spvTitle")}</h2>
+              <span className="text-[13px] text-muted">{t("raport.spvHint")}</span>
             </div>
-          ) : (
-            <p className="m-0 text-sm text-muted">{t("raport.noSpv")}</p>
-          )}
-        </Card>
+            {spv.length ? (
+              <div className="grid gap-4 md:grid-cols-3">
+                {boards.map((b) => (
+                  <div key={b.title} className="flex flex-col gap-2">
+                    <span className="text-sm font-extrabold">{b.title}</span>
+                    <span className="text-xs text-muted">{b.hint}</span>
+                    <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+                      {b.rows.slice(0, 5).map((s, i) => (
+                        <li key={s.userId + s.branchId} className="flex items-center gap-2 text-[13px]">
+                          <span className={cn("flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-extrabold", i === 0 ? "bg-[#F2B630] text-[#3A2A00]" : "bg-chip text-soft")}>
+                            {i + 1}
+                          </span>
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate font-bold">{s.name}</span>
+                            <span className="text-xs text-muted">SPV {s.branch}</span>
+                          </span>
+                          <span className="font-extrabold whitespace-nowrap">{b.v(s)}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="m-0 text-sm text-muted">{t("raport.noSpv")}</p>
+            )}
+          </Card>
+        ) : null}
         <Card className="flex flex-col gap-2">
           <h2 className="m-0 text-base font-extrabold">{t("raport.howTitle")}</h2>
           <ul className="m-0 flex flex-col gap-1.5 pl-5 text-[13px] text-soft">

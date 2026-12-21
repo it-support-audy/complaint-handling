@@ -35,7 +35,7 @@ export async function raiseDraft(user: CurrentUser, from: string | undefined): P
   const { t } = await getI18n();
 
   if (m[1] === "survey") {
-    if (!can(user.role.permissions, "survey", "E")) return null;
+    if (!can(user.role.permissions, "surveyAnswers", "E")) return null;
     const [r] = await db
       .select()
       .from(surveyResponses)
@@ -65,7 +65,7 @@ export async function raiseDraft(user: CurrentUser, from: string | undefined): P
     };
   }
 
-  if (!can(user.role.permissions, "reviews", "E")) return null;
+  if (!can(user.role.permissions, "reviewsList", "E")) return null;
   const [r] = await db
     .select()
     .from(googleReviews)

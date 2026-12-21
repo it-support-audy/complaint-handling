@@ -39,7 +39,7 @@ const APPROVER_ROLES = Object.values(COMP_APPROVER_ROLE) as string[];
 /** Everyone who may approve a compensation (Area Manager, Head of Patrel, Management), for the picker. */
 export async function compensationApproversAction(code: string): Promise<{ id: string; name: string; roleName: string; level: string; suggested: boolean }[]> {
   const user = await getCurrentUser();
-  if (!user || !can(user.role.permissions, "case", "E")) return [];
+  if (!user || !can(user.role.permissions, "caseComp", "E")) return [];
   const [c] = await db.select({ branchId: complaints.branchId }).from(complaints).where(withVisibility(user, "case", eq(complaints.code, String(code ?? "").slice(0, 20))));
   if (!c) return [];
   const rows = await db
@@ -98,7 +98,7 @@ async function caseOf(user: CurrentUser, complaintId: string) {
 
 export async function requestCompensationAction(code: string, input: CompensationInput): Promise<Result> {
   const user = await getCurrentUser();
-  if (!user || !can(user.role.permissions, "case", "E")) return fail("common.forbidden");
+  if (!user || !can(user.role.permissions, "caseComp", "E")) return fail("common.forbidden");
   const parsed = requestSchema.safeParse(input);
   if (!parsed.success) return fail("comp.errForm");
   const v = parsed.data;

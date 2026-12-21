@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
   const sl = parseSlicer(Object.fromEntries(sp.entries()), allowed);
   const ids = sl.branchIds;
   const month = sl.keys.length === 1 ? sl.keys[0] : `${sl.keys[0]}_${sl.keys[sl.keys.length - 1]}`;
-  const full = can(user.role.permissions, "survey", "E");
+  const full = can(user.role.permissions, "surveyAnswers", "E");
   const [rows, names] = await Promise.all([
     surveyRows(sl.keys, ids),
     ids.length ? db.select({ id: schema.branches.id, name: schema.branches.name }).from(schema.branches).where(inArray(schema.branches.id, ids)) : [],

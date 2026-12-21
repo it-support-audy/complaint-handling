@@ -5,7 +5,7 @@ import { getCurrentUser, withVisibility } from "@/server/session";
 
 const { attachments, complaints } = schema;
 
-/** Download a file. Linked files follow the case's visibility; unlinked ones only their uploader. */
+/** Download a file. Linked files follow the case's visibility and the card they are in; unlinked ones only their uploader. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return new Response("Unauthorized", { status: 401 });
@@ -15,7 +15,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const [file] = await db.select().from(attachments).where(eq(attachments.id, id));
   if (!file) return new Response("Not found", { status: 404 });
   if (file.complaintId) {
-    if (!can(user.role.permissions, "case", "V")) return new Response("Not found", { status: 404 });
+    const perms = user.role.permissions;
+    // A file follows the card it is shown in; the case info form (case E) also shows the case's own files.
+    const allowed = file.postId ? can(perms, "caseThread", "V") : can(perms, "caseChrono", "V") || can(perms, "case", "E");
+    if (!allowed) return new Response("Not found", { status: 404 });
     const [visible] = await db.select({ id: complaints.id }).from(complaints).where(withVisibility(user, "case", eq(complaints.id, file.complaintId)));
     if (!visible) return new Response("Not found", { status: 404 });
   } else if (file.uploadedById !== user.id) {

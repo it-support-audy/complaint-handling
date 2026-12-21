@@ -5,11 +5,11 @@ import { AutoForm } from "@/components/auto-form";
 import { ReportFilters } from "@/components/report-filters";
 import { Donut, PALETTE, StackedBars } from "@/components/charts";
 import { HeaderTools } from "@/components/header-tools";
-import { Card, PageHeader, btnCls } from "@/components/ui";
+import { Card, PageHeader, btnCls, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { SEVERITIES } from "@/lib/domain";
 import { monthKey, monthLabel, monthsBetween } from "@/lib/period";
-import { can } from "@/lib/rbac";
+import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { fetchHistory, handledBy, historyQuery, historyStatus, readHistoryFilter } from "@/server/history";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
@@ -88,12 +88,15 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
     solution: r.solutionText ?? "",
     rootCause: r.rootCause ?? "",
   }));
-  const canExport = can(user.role.permissions, "history", "X");
+  const perms = user.role.permissions;
+  const see = (card: ModuleKey) => can(perms, card, "V");
+  const canExport = can(perms, "history", "X");
   const filtered = Boolean(f.doctor || f.spec || f.domain || f.category || f.unit || f.branch || f.period !== "3m");
 
   return (
     <>
       <PageHeader title={t("history.title")} sub={t("history.sub")} tools={<HeaderTools />} />
+      {!hasCards(perms, "history") ? <NoCards text={t("common.noCards")} /> : null}
 
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -147,36 +150,48 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
         </div>
       </Card>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card className="flex flex-col gap-3">
-          <h2 className="m-0 text-base font-extrabold">{t("history.perMonth")}</h2>
-          <StackedBars groups={byMonth} />
-        </Card>
-        <Card className="flex flex-col gap-3">
-          <h2 className="m-0 text-base font-extrabold">{t("history.byCategory")}</h2>
-          <Donut parts={countBy((r) => r.categoryLabel)} empty={t("common.empty")} />
-        </Card>
-        <Card className="flex flex-col gap-3">
-          <h2 className="m-0 text-base font-extrabold">{t("history.byHandler")}</h2>
-          <Donut
-            parts={(["patrel", "branch"] as const).map((k, i) => ({
-              label: t(`history.handler.${k}`),
-              value: rows.filter((r) => handledBy(r) === k).length,
-              color: PALETTE[i],
-            }))}
-            empty={t("common.empty")}
-          />
-        </Card>
-        <Card className="flex flex-col gap-3">
-          <h2 className="m-0 text-base font-extrabold">{t("history.byTreatment")}</h2>
-          <Donut parts={countBy((r) => r.treatmentLabel)} empty={t("common.empty")} />
-        </Card>
-      </div>
+      {(["historyMonth", "historyCategory", "historyHandler", "historyTreatment"] as const).some(see) ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          {see("historyMonth") ? (
+            <Card className="flex flex-col gap-3">
+              <h2 className="m-0 text-base font-extrabold">{t("history.perMonth")}</h2>
+              <StackedBars groups={byMonth} />
+            </Card>
+          ) : null}
+          {see("historyCategory") ? (
+            <Card className="flex flex-col gap-3">
+              <h2 className="m-0 text-base font-extrabold">{t("history.byCategory")}</h2>
+              <Donut parts={countBy((r) => r.categoryLabel)} empty={t("common.empty")} />
+            </Card>
+          ) : null}
+          {see("historyHandler") ? (
+            <Card className="flex flex-col gap-3">
+              <h2 className="m-0 text-base font-extrabold">{t("history.byHandler")}</h2>
+              <Donut
+                parts={(["patrel", "branch"] as const).map((k, i) => ({
+                  label: t(`history.handler.${k}`),
+                  value: rows.filter((r) => handledBy(r) === k).length,
+                  color: PALETTE[i],
+                }))}
+                empty={t("common.empty")}
+              />
+            </Card>
+          ) : null}
+          {see("historyTreatment") ? (
+            <Card className="flex flex-col gap-3">
+              <h2 className="m-0 text-base font-extrabold">{t("history.byTreatment")}</h2>
+              <Donut parts={countBy((r) => r.treatmentLabel)} empty={t("common.empty")} />
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
 
-      <Card className="flex flex-col gap-3">
-        <h2 className="m-0 text-base font-extrabold">{t("history.listTitle")}</h2>
-        <HistoryTable items={items} />
-      </Card>
+      {see("historyList") ? (
+        <Card className="flex flex-col gap-3">
+          <h2 className="m-0 text-base font-extrabold">{t("history.listTitle")}</h2>
+          <HistoryTable items={items} />
+        </Card>
+      ) : null}
     </>
   );
 }

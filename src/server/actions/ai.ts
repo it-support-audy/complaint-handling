@@ -20,7 +20,7 @@ const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOStrin
 
 export async function summarizeCaseAction(code: string): Promise<ActionResult> {
   return guarded(async () => {
-    const user = await actionUser("case", "V");
+    const user = await actionUser("caseAi", "V");
     const { t, dict, locale } = await getI18n();
     const [base] = await db
       .select({ id: complaints.id })

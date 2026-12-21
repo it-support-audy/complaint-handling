@@ -19,7 +19,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export async function setPositiveAction(branchId: string, m: string, value: number | null): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("raport", "E");
+    const me = await actionUser("raportTable", "E");
     const v = z.object({ branchId: uuid, m: month, value: z.number().int().min(0).max(100_000).nullable() }).parse({ branchId, m, value });
     if (!(await branchesForUser(me)).some((b) => b.id === v.branchId)) return fail("common.forbidden");
     if (v.value === null) await db.delete(raportInputs).where(and(eq(raportInputs.branchId, v.branchId), eq(raportInputs.month, v.m)));
@@ -39,7 +39,7 @@ export async function setPositiveAction(branchId: string, m: string, value: numb
  */
 export async function importPositiveAction(m: string, text: string): Promise<ActionResult<{ imported: number; skipped: number }>> {
   return guarded(async () => {
-    const me = await actionUser("raport", "E");
+    const me = await actionUser("raportTable", "E");
     const mm = month.parse(m);
     if (text.length > 1_000_000) return fail("survey.errFile");
     const rows = parseCsv(text);
@@ -82,7 +82,7 @@ export async function importPositiveAction(m: string, text: string): Promise<Act
 /** Sends every branch SPV, PIC and Area Manager a notification that the raport is ready. */
 export async function notifyRaportAction(m: string, summaries: { branchId: string; text: string }[]): Promise<ActionResult<{ sent: number }>> {
   return guarded(async () => {
-    const me = await actionUser("raport", "E");
+    const me = await actionUser("raportTable", "E");
     const mm = month.parse(m);
     const list = z.array(z.object({ branchId: uuid, text: z.string().max(200) })).max(500).parse(summaries);
     const allowed = new Set((await branchesForUser(me)).map((b) => b.id));
@@ -201,7 +201,7 @@ const sopInput = z.object({
 
 export async function addSopAction(input: z.input<typeof sopInput>): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("perf", "E");
+    const me = await actionUser("insSop", "E");
     // Pricing SOP data is entered only by the Patrel team (from Insight).
     if (me.team !== "patrel") return fail("common.forbidden");
     const v = sopInput.parse(input);
@@ -214,7 +214,7 @@ export async function addSopAction(input: z.input<typeof sopInput>): Promise<Act
 
 export async function deleteSopAction(id: string): Promise<ActionResult> {
   return guarded(async () => {
-    const me = await actionUser("perf", "E");
+    const me = await actionUser("insSop", "E");
     // Pricing SOP data is entered only by the Patrel team (from Insight).
     if (me.team !== "patrel") return fail("common.forbidden");
     await db.delete(sopViolations).where(eq(sopViolations.id, uuid.parse(id)));
@@ -228,7 +228,7 @@ export async function deleteSopAction(id: string): Promise<ActionResult> {
 /** CSV columns: Bulan (YYYY-MM), Cabang, Dokter, Pelanggaran (1–4 or text), Selisih. Duplicate rows are skipped. */
 export async function importSopAction(text: string): Promise<ActionResult<{ imported: number; skipped: number }>> {
   return guarded(async () => {
-    const me = await actionUser("perf", "E");
+    const me = await actionUser("insSop", "E");
     // Pricing SOP data is entered only by the Patrel team (from Insight).
     if (me.team !== "patrel") return fail("common.forbidden");
     if (text.length > 1_000_000) return fail("survey.errFile");

@@ -4,12 +4,12 @@ import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
 import { PeriodSlicer } from "@/components/period-slicer";
 import { HeaderTools } from "@/components/header-tools";
-import { Card, Kpi, PageHeader, btnCls, cn } from "@/components/ui";
+import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { monthKey, monthLabel } from "@/lib/period";
 import { parseSlicer, slicerQuery } from "@/lib/slicer";
-import { can } from "@/lib/rbac";
+import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { LUXURY_ONLY, SURVEY_LOW, SURVEY_MIN_AVG, SURVEY_UNITS, avgScore, fmtScore, isAppreciation, isInput, minScore, needsReview } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
@@ -24,7 +24,9 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const { t, locale } = await getI18n();
   const sp = await searchParams;
   const perms = user.role.permissions;
-  const canManage = can(perms, "survey", "E");
+  const see = (card: ModuleKey) => can(perms, card, "V");
+  const canManage = can(perms, "surveyAnswers", "E");
+  const canImport = can(perms, "surveySheet", "C");
   const { branches, users, surveyBatches } = schema;
   const allowed = await branchesForUser(user);
   const allowedIds = allowed.map((b) => b.id);
@@ -49,7 +51,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const [rows, mentions, batches, sheets] = await Promise.all([
     surveyRows(sl.keys, scopeIds),
     mostMentioned(sl.keys, scopeIds),
-    canManage
+    can(perms, "surveySheet", "E")
       ? db
           .select({ id: surveyBatches.id, fileName: surveyBatches.fileName, rowCount: surveyBatches.rowCount, importedAt: surveyBatches.importedAt, by: users.name })
           .from(surveyBatches)
@@ -115,21 +117,24 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           </a>
         ) : null}
       </PageHeader>
+      {!hasCards(perms, "survey") ? <NoCards text={t("common.noCards")} /> : null}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {kpis.map((k) => (
-          <Kpi key={k.label} value={k.value} label={k.label} tone={k.tone && k.value ? k.tone : undefined} />
-        ))}
-      </div>
+      {see("surveyKpi") ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {kpis.map((k) => (
+            <Kpi key={k.label} value={k.value} label={k.label} tone={k.tone && k.value ? k.tone : undefined} />
+          ))}
+        </div>
+      ) : null}
 
-      {can(perms, "survey", "C") || visibleSheets.length ? (
+      {see("surveySheet") && (canImport || visibleSheets.length) ? (
         <Card className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="m-0 text-base font-extrabold">{t("survey.sheetTitle")}</h2>
             <span className="text-[13px] text-muted">{t("survey.sheetHint")}</span>
           </div>
           <SheetConnect
-            canManage={can(perms, "survey", "C")}
+            canManage={canImport}
             stale={sheetStale}
             branches={allowed.map((b) => ({ id: b.id, name: b.name }))}
             sheets={visibleSheets.map((s) => ({
@@ -140,7 +145,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
               status: s.syncedAt ? t("survey.sheetStatus", { at: fmtDate(new Date(s.syncedAt), locale, true), n: s.lastAdded }) : t("survey.sheetNever"),
             }))}
           />
-          {can(perms, "survey", "C") ? (
+          {canImport ? (
             <details className="border-t border-line pt-3">
               <summary className="cursor-pointer text-[13px] font-bold text-soft">{t("survey.csvBackup")}</summary>
               <div className="mt-3 flex flex-col gap-3">
@@ -158,83 +163,89 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
         </Card>
       ) : null}
 
-      <div className="flex flex-col gap-4">
-        <Card className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("survey.recapTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("survey.recapHint", { min: fmtScore(SURVEY_MIN_AVG, locale) })}</span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] border-collapse text-[13px]">
-              <thead>
-                <tr className="border-b border-line text-left text-xs text-muted">
-                  <th className="px-2 py-2 font-bold">{t("common.branch")}</th>
-                  <th className="px-2 py-2 font-bold">{t("survey.tier")}</th>
-                  <th className="px-2 py-2 font-bold">{t("survey.fPic")}</th>
-                  {SURVEY_UNITS.map((u) => (
-                    <th key={u} className="px-2 py-2 text-center font-bold">
-                      {t(`survey.unit.${u}`)}
-                      {LUXURY_ONLY.includes(u) ? "*" : ""}
-                    </th>
-                  ))}
-                  <th className="px-2 py-2 text-center font-bold">{t("survey.avg")}</th>
-                  <th className="px-2 py-2 text-center font-bold">{t("survey.count")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recap.map((r) => (
-                  <tr key={r.id} className={cn("border-b border-[#EEF4F5]", r.id === branchId && "bg-brand-soft")}>
-                    <td className="px-2 py-2 font-bold">
-                      <Link href={q({ d: r.id })} className="inline-flex min-h-11 items-center text-brand-dark hover:underline sm:min-h-0">
-                        {r.name}
-                      </Link>
-                    </td>
-                    <td className="px-2 py-2">{r.tier ?? "—"}</td>
-                    <td className="px-2 py-2">{r.picName ?? "—"}</td>
-                    {r.units.map((v, i) => (
-                      <td key={i} className={cn("px-2 py-2 text-center", v !== null && v < SURVEY_MIN_AVG && "bg-special-soft font-bold text-special")}>
-                        {v === null ? "—" : fmtScore(v, locale)}
-                      </td>
+      {see("surveyRecap") || see("surveyMention") ? (
+        <div className="flex flex-col gap-4">
+          {see("surveyRecap") ? (
+            <Card className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <h2 className="m-0 text-base font-extrabold">{t("survey.recapTitle")}</h2>
+                <span className="text-[13px] text-muted">{t("survey.recapHint", { min: fmtScore(SURVEY_MIN_AVG, locale) })}</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[1100px] border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b border-line text-left text-xs text-muted">
+                      <th className="px-2 py-2 font-bold">{t("common.branch")}</th>
+                      <th className="px-2 py-2 font-bold">{t("survey.tier")}</th>
+                      <th className="px-2 py-2 font-bold">{t("survey.fPic")}</th>
+                      {SURVEY_UNITS.map((u) => (
+                        <th key={u} className="px-2 py-2 text-center font-bold">
+                          {t(`survey.unit.${u}`)}
+                          {LUXURY_ONLY.includes(u) ? "*" : ""}
+                        </th>
+                      ))}
+                      <th className="px-2 py-2 text-center font-bold">{t("survey.avg")}</th>
+                      <th className="px-2 py-2 text-center font-bold">{t("survey.count")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recap.map((r) => (
+                      <tr key={r.id} className={cn("border-b border-[#EEF4F5]", r.id === branchId && "bg-brand-soft")}>
+                        <td className="px-2 py-2 font-bold">
+                          <Link href={q({ d: r.id })} className="inline-flex min-h-11 items-center text-brand-dark hover:underline sm:min-h-0">
+                            {r.name}
+                          </Link>
+                        </td>
+                        <td className="px-2 py-2">{r.tier ?? "—"}</td>
+                        <td className="px-2 py-2">{r.picName ?? "—"}</td>
+                        {r.units.map((v, i) => (
+                          <td key={i} className={cn("px-2 py-2 text-center", v !== null && v < SURVEY_MIN_AVG && "bg-special-soft font-bold text-special")}>
+                            {v === null ? "—" : fmtScore(v, locale)}
+                          </td>
+                        ))}
+                        <td className={cn("px-2 py-2 text-center font-extrabold", r.total !== null && r.total < SURVEY_MIN_AVG && "text-special")}>{fmtScore(r.total, locale)}</td>
+                        <td className="px-2 py-2 text-center">{r.n}</td>
+                      </tr>
                     ))}
-                    <td className={cn("px-2 py-2 text-center font-extrabold", r.total !== null && r.total < SURVEY_MIN_AVG && "text-special")}>{fmtScore(r.total, locale)}</td>
-                    <td className="px-2 py-2 text-center">{r.n}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <span className="text-xs text-muted">{t("survey.luxNote")}</span>
-        </Card>
+                  </tbody>
+                </table>
+              </div>
+              <span className="text-xs text-muted">{t("survey.luxNote")}</span>
+            </Card>
+          ) : null}
 
-        <Card className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">Most Mentioned Name</h2>
-            <span className="text-[13px] text-muted">{t("survey.mmHint")}</span>
-          </div>
-          {mentions.length ? (
-            <ol className="m-0 grid list-none gap-x-6 gap-y-2 p-0 sm:grid-cols-2 xl:grid-cols-4">
-              {mentions.map((m, i) => (
-                <li key={m.name} className="flex items-center gap-2.5 text-[13px]">
-                  <span className={cn("flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-extrabold", i === 0 ? "bg-[#F2B630] text-[#3A2A00]" : "bg-chip text-soft")}>
-                    {i + 1}
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-bold">{m.name}</span>
-                    <span className="text-xs text-muted">
-                      {m.branch} · Google {m.gr} · {t("survey.mmSurvey")} {m.sv}
-                    </span>
-                  </span>
-                  <span className="text-base font-extrabold">{m.gr + m.sv}</span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
-          )}
-        </Card>
-      </div>
+          {see("surveyMention") ? (
+            <Card className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <h2 className="m-0 text-base font-extrabold">Most Mentioned Name</h2>
+                <span className="text-[13px] text-muted">{t("survey.mmHint")}</span>
+              </div>
+              {mentions.length ? (
+                <ol className="m-0 grid list-none gap-x-6 gap-y-2 p-0 sm:grid-cols-2 xl:grid-cols-4">
+                  {mentions.map((m, i) => (
+                    <li key={m.name} className="flex items-center gap-2.5 text-[13px]">
+                      <span className={cn("flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-extrabold", i === 0 ? "bg-[#F2B630] text-[#3A2A00]" : "bg-chip text-soft")}>
+                        {i + 1}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-bold">{m.name}</span>
+                        <span className="text-xs text-muted">
+                          {m.branch} · Google {m.gr} · {t("survey.mmSurvey")} {m.sv}
+                        </span>
+                      </span>
+                      <span className="text-base font-extrabold">{m.gr + m.sv}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="m-0 text-sm text-muted">{t("common.empty")}</p>
+              )}
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
 
-      {current ? (
+      {!see("surveyAnswers") ? null : current ? (
         <Card className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="m-0 text-base font-extrabold">{t("survey.detailTitle", { branch: current.name })}</h2>
@@ -268,7 +279,19 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           )}
         </Card>
       ) : (
-        <p className="m-0 text-[13px] text-muted">{t("survey.pickBranch")}</p>
+        <div className="flex flex-col gap-2">
+          <p className="m-0 text-[13px] text-muted">{t("survey.pickBranch")}</p>
+          {/* Without the recap table there is no branch name to click. */}
+          {!see("surveyRecap") ? (
+            <div className="flex flex-wrap gap-1.5">
+              {recap.map((r) => (
+                <Link key={r.id} href={q({ d: r.id })} className="inline-flex min-h-11 items-center rounded-full bg-chip px-3 py-1.5 text-xs font-bold text-soft sm:min-h-0">
+                  {r.name} · {r.n}
+                </Link>
+              ))}
+            </div>
+          ) : null}
+        </div>
       )}
     </>
   );

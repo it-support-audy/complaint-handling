@@ -8,7 +8,7 @@ const STATE_COOKIE = "gbp_oauth_state";
 /** Sends an IT admin to Google's consent screen to connect the Business Profile account. */
 export async function GET(request: Request) {
   const user = await getCurrentUser();
-  if (!user || !can(user.role.permissions, "roles", "E")) return new Response("Forbidden", { status: 403 });
+  if (!user || !can(user.role.permissions, "integGbp", "V")) return new Response("Forbidden", { status: 403 });
   const base = appBase(request.headers);
   const back = (q: string) => Response.redirect(`${base}/master/integrations?gbp=${q}`, 303);
   const s = await getIntegrations();

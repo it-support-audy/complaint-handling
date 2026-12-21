@@ -3,7 +3,7 @@ import { and, asc, avg, count, desc, eq, gte, inArray, isNull, lt, lte, sql, sum
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
-import { Avatar, Card, PageHeader, btnCls, cn } from "@/components/ui";
+import { Avatar, Card, NoCards, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration } from "@/i18n/shared";
 import { jakartaDay } from "@/lib/domain";
@@ -214,9 +214,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       <PageHeader title="Patrel's Performance" sub={t("perf.sub")} tools={<HeaderTools />} />
 
       {!Object.values(see).some(Boolean) ? (
-        <Card>
-          <p className="m-0 text-sm text-muted">{t("perf.noCards")}</p>
-        </Card>
+        <NoCards text={t("common.noCards")} />
       ) : null}
 
       {see.team ? (

@@ -18,6 +18,8 @@ import {
 import type { GbpSummary, PlaceHit, TestState } from "@/server/integrations";
 
 export type IntegView = {
+  /** Cards this role may see and manage. */
+  show: { chat: boolean; places: boolean; gbp: boolean };
   places: { hint: string; test: TestState | null } | null;
   gbp: { clientId: string; secretHint: string; connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null } | null;
   chat: { hint: string; test: TestState | null } | null;
@@ -109,9 +111,9 @@ export function IntegrationsClient({ view }: { view: IntegView }) {
         )
       ) : null}
       <p className="m-0 text-[13px] text-muted">{t("integ.secretNote")}</p>
-      <ChatSection view={view} />
-      <PlacesSection view={view} />
-      <GbpSection view={view} />
+      {view.show.chat ? <ChatSection view={view} /> : null}
+      {view.show.places ? <PlacesSection view={view} /> : null}
+      {view.show.gbp ? <GbpSection view={view} /> : null}
     </div>
   );
 }

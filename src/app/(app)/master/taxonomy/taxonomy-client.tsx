@@ -119,7 +119,7 @@ function Row({
   );
 }
 
-export function TaxonomyClient({ units, nodes, perms }: { units: Unit[]; nodes: TaxNode[]; perms: Perms }) {
+export function TaxonomyClient({ units, nodes, unitPerms, treePerms }: { units: Unit[]; nodes: TaxNode[]; unitPerms: Perms | null; treePerms: Perms | null }) {
   const { t, dict } = useI18n();
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -140,72 +140,76 @@ export function TaxonomyClient({ units, nodes, perms }: { units: Unit[]; nodes: 
   });
 
   return (
-    <div className={cn("grid gap-4 xl:grid-cols-[300px_1fr]", pending && "opacity-70")}>
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-col">
-          <h2 className="m-0 text-base font-extrabold">{t("tax.unitTitle")}</h2>
-          <span className="text-[13px] text-muted">{t("tax.unitHint")}</span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          {units.map((u, i) => (
-            <Row
-              key={u.id}
-              label={u.name}
-              prefix={`${i + 1}.`}
-              active={u.active}
-              perms={perms}
-              onRename={(name) => run(() => updateUnitAction(u.id, { name }))}
-              onToggle={() => run(() => updateUnitAction(u.id, { active: !u.active }))}
-              onDelete={() => confirmThen(() => deleteUnitAction(u.id))}
-            />
-          ))}
-        </div>
-        {perms.create ? <AddRow placeholder={t("tax.addUnit")} onAdd={(name) => run(() => addUnitAction(name))} disabled={pending} /> : null}
-      </Card>
+    <div className={cn("grid gap-4", unitPerms && treePerms && "xl:grid-cols-[300px_1fr]", pending && "opacity-70")}>
+      {unitPerms ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-col">
+            <h2 className="m-0 text-base font-extrabold">{t("tax.unitTitle")}</h2>
+            <span className="text-[13px] text-muted">{t("tax.unitHint")}</span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {units.map((u, i) => (
+              <Row
+                key={u.id}
+                label={u.name}
+                prefix={`${i + 1}.`}
+                active={u.active}
+                perms={unitPerms}
+                onRename={(name) => run(() => updateUnitAction(u.id, { name }))}
+                onToggle={() => run(() => updateUnitAction(u.id, { active: !u.active }))}
+                onDelete={() => confirmThen(() => deleteUnitAction(u.id))}
+              />
+            ))}
+          </div>
+          {unitPerms.create ? <AddRow placeholder={t("tax.addUnit")} onAdd={(name) => run(() => addUnitAction(name))} disabled={pending} /> : null}
+        </Card>
+      ) : null}
 
-      <Card className="flex flex-col gap-3">
-        <h2 className="m-0 text-base font-extrabold">{t("tax.treeTitle")}</h2>
-        <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-4">
-          {columns.map((col, i) => (
-            <div key={i} className="flex min-h-[200px] flex-col gap-2 rounded-2xl border border-line p-2.5">
-              <span className="px-1.5 text-[11px] font-extrabold tracking-wide text-muted uppercase max-sm:text-xs">{dict.tax.levels[i]}</span>
-              {col.items === null ? (
-                <span className="px-1.5 text-[13px] text-muted">{t("tax.pickFirst")}</span>
-              ) : (
-                <>
-                  <div className="flex flex-col gap-0.5">
-                    {col.items.map((n) => (
-                      <Row
-                        key={n.id}
-                        label={n.label}
-                        prefix={n.number}
-                        active={n.active}
-                        selected={path[i] === n.id}
-                        onSelect={i < 3 ? () => setPath([...path.slice(0, i), n.id]) : undefined}
-                        perms={perms}
-                        onRename={(label) => run(() => updateNodeAction(n.id, { label }))}
-                        onToggle={() => run(() => updateNodeAction(n.id, { active: !n.active }))}
-                        onDelete={() =>
-                          confirmThen(async () => {
-                            const res = await deleteNodeAction(n.id);
-                            if (res.ok && path[i] === n.id) setPath(path.slice(0, i));
-                            return res;
-                          })
-                        }
-                        trailing={n.childCount ? <span className="text-xs font-bold text-muted">{n.childCount}</span> : null}
-                      />
-                    ))}
-                  </div>
-                  {perms.create ? (
-                    <AddRow placeholder={t("tax.addLabel", { level: dict.tax.levels[i] })} onAdd={(name) => run(() => addNodeAction(col.parentId ?? null, name))} disabled={pending} />
-                  ) : null}
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-        <span className="text-xs text-muted">{t("tax.note")}</span>
-      </Card>
+      {treePerms ? (
+        <Card className="flex flex-col gap-3">
+          <h2 className="m-0 text-base font-extrabold">{t("tax.treeTitle")}</h2>
+          <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-4">
+            {columns.map((col, i) => (
+              <div key={i} className="flex min-h-[200px] flex-col gap-2 rounded-2xl border border-line p-2.5">
+                <span className="px-1.5 text-[11px] font-extrabold tracking-wide text-muted uppercase max-sm:text-xs">{dict.tax.levels[i]}</span>
+                {col.items === null ? (
+                  <span className="px-1.5 text-[13px] text-muted">{t("tax.pickFirst")}</span>
+                ) : (
+                  <>
+                    <div className="flex flex-col gap-0.5">
+                      {col.items.map((n) => (
+                        <Row
+                          key={n.id}
+                          label={n.label}
+                          prefix={n.number}
+                          active={n.active}
+                          selected={path[i] === n.id}
+                          onSelect={i < 3 ? () => setPath([...path.slice(0, i), n.id]) : undefined}
+                          perms={treePerms}
+                          onRename={(label) => run(() => updateNodeAction(n.id, { label }))}
+                          onToggle={() => run(() => updateNodeAction(n.id, { active: !n.active }))}
+                          onDelete={() =>
+                            confirmThen(async () => {
+                              const res = await deleteNodeAction(n.id);
+                              if (res.ok && path[i] === n.id) setPath(path.slice(0, i));
+                              return res;
+                            })
+                          }
+                          trailing={n.childCount ? <span className="text-xs font-bold text-muted">{n.childCount}</span> : null}
+                        />
+                      ))}
+                    </div>
+                    {treePerms.create ? (
+                      <AddRow placeholder={t("tax.addLabel", { level: dict.tax.levels[i] })} onAdd={(name) => run(() => addNodeAction(col.parentId ?? null, name))} disabled={pending} />
+                    ) : null}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+          <span className="text-xs text-muted">{t("tax.note")}</span>
+        </Card>
+      ) : null}
     </div>
   );
 }

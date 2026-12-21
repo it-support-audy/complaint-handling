@@ -85,6 +85,13 @@
       "when": 1797829262478,
       "tag": "0011_card_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797829947067,
+      "tag": "0012_card_permissions_all",
+      "breakpoints": true
     }
   ]
 }

@@ -13,12 +13,18 @@ type Draft = { id?: string; name: string; scope: Scope; autoJoin: boolean; permi
 
 const toDraft = (r: Role): Draft => ({ id: r.id, name: r.name, scope: r.scope, autoJoin: r.autoJoin, permissions: { ...r.permissions }, dataView: { ...r.dataView }, isSystem: r.isSystem });
 
-export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: boolean; perms: { create: boolean; edit: boolean; remove: boolean } }) {
+const cardsOf = (menu: string) => MODULES.filter((m) => parentOf(m.key) === menu);
+
+export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: boolean; perms: { create: boolean; edit: boolean; remove: boolean; policy: boolean; policyEdit: boolean } }) {
   const { t } = useI18n();
   const router = useRouter();
   const [draft, setDraft] = useState<Draft | null>(roles[0] ? toDraft(roles[0]) : null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  // Menus whose cards are unfolded in the matrix.
+  const [unfolded, setUnfolded] = useState<string[]>([]);
+  const withCards = MODULES.filter((m) => cardsOf(m.key).length).map((m) => m.key as string);
+  const allOpen = withCards.every((k) => unfolded.includes(k));
   const canWrite = draft?.id ? perms.edit : perms.create;
   const [polOn, setPolOn] = useState(policy);
   const [exempt, setExempt] = useState<string[]>(() => roles.filter((r) => r.seesAllOpen).map((r) => r.id));
@@ -49,7 +55,7 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
         else if (!on && !next[mod].includes("V")) next[mod] = `V${next[mod]}`;
       } else if (action === "V" && !on) {
         // Opening a menu shows its cards, unless some were chosen before.
-        const cards = MODULES.filter((m) => parentOf(m.key) === mod);
+        const cards = cardsOf(mod);
         if (!cards.some((m) => next[m.key])) for (const m of cards) next[m.key] = "V";
       }
       return { ...d, permissions: next };
@@ -101,45 +107,47 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
 
   return (
     <div className="flex flex-col gap-4">
-      <Card className="flex flex-col gap-3">
-        <div className="flex items-start gap-3">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={polOn}
-            aria-label={t("roles.polTitle")}
-            disabled={!perms.edit || pending}
-            onClick={() => savePolicy(!polOn, exempt)}
-            className={cn("relative mt-0.5 h-6 w-10 flex-none cursor-pointer rounded-full disabled:cursor-not-allowed", polOn ? "bg-brand" : "bg-[#C9D6DA]")}
-          >
-            <span className={cn("absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white", polOn ? "left-[19px]" : "left-[3px]")} />
-          </button>
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-sm font-extrabold">{t("roles.polTitle")}</span>
-            <span className="text-[13px] text-muted">{t("roles.polHint")}</span>
+      {perms.policy ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex items-start gap-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={polOn}
+              aria-label={t("roles.polTitle")}
+              disabled={!perms.policyEdit || pending}
+              onClick={() => savePolicy(!polOn, exempt)}
+              className={cn("relative mt-0.5 h-6 w-10 flex-none cursor-pointer rounded-full disabled:cursor-not-allowed", polOn ? "bg-brand" : "bg-[#C9D6DA]")}
+            >
+              <span className={cn("absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white", polOn ? "left-[19px]" : "left-[3px]")} />
+            </button>
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-sm font-extrabold">{t("roles.polTitle")}</span>
+              <span className="text-[13px] text-muted">{t("roles.polHint")}</span>
+            </div>
           </div>
-        </div>
-        {polOn ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-bold text-soft">{t("roles.polEx")}</span>
-            {roles.map((r) => {
-              const on = exempt.includes(r.id);
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  aria-pressed={on}
-                  disabled={!perms.edit || pending}
-                  onClick={() => savePolicy(polOn, on ? exempt.filter((x) => x !== r.id) : [...exempt, r.id])}
-                  className={cn("min-h-8 cursor-pointer rounded-full px-3 text-xs font-bold disabled:cursor-not-allowed", on ? "bg-brand text-white" : "bg-chip text-soft")}
-                >
-                  {r.name}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-      </Card>
+          {polOn ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-bold text-soft">{t("roles.polEx")}</span>
+              {roles.map((r) => {
+                const on = exempt.includes(r.id);
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    aria-pressed={on}
+                    disabled={!perms.policyEdit || pending}
+                    onClick={() => savePolicy(polOn, on ? exempt.filter((x) => x !== r.id) : [...exempt, r.id])}
+                    className={cn("min-h-8 cursor-pointer rounded-full px-3 text-xs font-bold disabled:cursor-not-allowed", on ? "bg-brand text-white" : "bg-chip text-soft")}
+                  >
+                    {r.name}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
     <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
       <Card className="flex flex-col gap-1 !p-3">
         {roles.map((r) => (
@@ -209,7 +217,12 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-[13px] font-extrabold">{t("roles.matrix")}</span>
-              <span className="text-xs text-muted">{t("roles.matrixHint")}</span>
+              <span className="flex flex-wrap items-center gap-3 text-xs text-muted">
+                {t("roles.matrixHint")}
+                <button type="button" className="min-h-8 cursor-pointer font-bold text-brand-dark hover:underline" onClick={() => setUnfolded(allOpen ? [] : withCards)}>
+                  {t(allOpen ? "roles.foldAll" : "roles.unfoldAll")}
+                </button>
+              </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[720px] border-collapse text-sm">
@@ -231,7 +244,7 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
                         {t(group === "main" ? "roles.gMain" : group === "data" ? "roles.gData" : "roles.gMaster")}
                       </td>
                     </tr>,
-                    ...MODULES.filter((m) => m.group === group).map((m) => (
+                    ...MODULES.filter((m) => m.group === group && (!parentOf(m.key) || unfolded.includes(parentOf(m.key)!))).map((m) => (
                       <tr key={m.key} className="border-b border-[#EEF4F5]">
                         {parentOf(m.key) ? (
                           <td className="py-2 pr-2 pl-7 text-[13px] text-soft">
@@ -241,7 +254,20 @@ export function RolesClient({ roles, perms, policy }: { roles: Role[]; policy: b
                             {t(`roles.mod.${m.key}`)}
                           </td>
                         ) : (
-                          <td className="px-2 py-2 font-semibold">{t(`roles.mod.${m.key}`)}</td>
+                          <td className="px-2 py-2 font-semibold">
+                            {t(`roles.mod.${m.key}`)}
+                            {cardsOf(m.key).length ? (
+                              <button
+                                type="button"
+                                aria-expanded={unfolded.includes(m.key)}
+                                aria-label={`${t(`roles.mod.${m.key}`)} · ${t("roles.cards")}`}
+                                onClick={() => setUnfolded((u) => (u.includes(m.key) ? u.filter((k) => k !== m.key) : [...u, m.key]))}
+                                className="ml-2 inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-full bg-chip px-2.5 text-xs font-bold text-soft"
+                              >
+                                {(draft.permissions[m.key] ?? "").includes("V") ? cardsOf(m.key).filter((c) => (draft.permissions[c.key] ?? "").includes("V")).length : 0}/{cardsOf(m.key).length} {t("roles.cards")} {unfolded.includes(m.key) ? "▴" : "▾"}
+                              </button>
+                            ) : null}
+                          </td>
                         )}
                         {ACTIONS.map((a) => {
                           const offered = m.actions.includes(a);

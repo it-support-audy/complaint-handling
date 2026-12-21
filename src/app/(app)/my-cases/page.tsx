@@ -4,11 +4,11 @@ import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
 import { CallOutHost, CallOutTrigger, JoinCaseButton } from "@/components/call-out";
 import { HeaderTools, loadNotifications } from "@/components/header-tools";
-import { Avatar, AvatarStack, Card, Kpi, PageHeader, Pill, PRIORITY_TONE, SLA_TONE, btnCls } from "@/components/ui";
+import { Avatar, AvatarStack, Card, Kpi, PageHeader, Pill, PRIORITY_TONE, SLA_TONE, btnCls, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { rupiah } from "@/lib/domain";
-import { can } from "@/lib/rbac";
+import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { activeUsers, fetchComplaints, slaInfo, type ComplaintRow } from "@/server/queries";
 import { avg, frtStats, type FrtFlow } from "@/server/frt";
 import { compensationTodo } from "@/server/compensation";
@@ -26,8 +26,10 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
   const now = new Date();
   const since = new Date(now.getTime() - 30 * 86_400_000);
 
-  const canOpen = can(user.role.permissions, "case", "V");
-  const canCallOut = can(user.role.permissions, "case", "E");
+  const perms = user.role.permissions;
+  const see = (card: ModuleKey) => can(perms, card, "V");
+  const canOpen = can(perms, "case", "V");
+  const canCallOut = can(perms, "caseMembers", "E");
   const caller = alias(users, "caller");
 
   const [mine, team, recent, calledRows, inbox, invites, people] = await Promise.all([
@@ -140,15 +142,18 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
   return (
     <CallOutHost people={people.map((p) => ({ id: p.id, name: p.name, roleName: p.roleName }))} meId={user.id}>
       <PageHeader title={t("mine.hello", { name: user.name.split(" ")[0] })} sub={t("mine.sub")} tools={<HeaderTools logButton />} />
+      {!hasCards(perms, "mine") ? <NoCards text={t("common.noCards")} /> : null}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi value={mine.length} label={t("mine.kOpen")} />
-        <Kpi value={dueToday} label={t("mine.kDue")} tone={dueToday ? "warn" : undefined} />
-        <Kpi value={overdue} label={t("mine.kOver")} tone={overdue ? "danger" : undefined} />
-        <Kpi value={dur(myFrt)} label={t("mine.kReply")} />
-      </div>
+      {see("mineKpi") ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Kpi value={mine.length} label={t("mine.kOpen")} />
+          <Kpi value={dueToday} label={t("mine.kDue")} tone={dueToday ? "warn" : undefined} />
+          <Kpi value={overdue} label={t("mine.kOver")} tone={overdue ? "danger" : undefined} />
+          <Kpi value={dur(myFrt)} label={t("mine.kReply")} />
+        </div>
+      ) : null}
 
-      {invites.length || handovers.length || compTodo.length ? (
+      {see("mineNeeds") && (invites.length || handovers.length || compTodo.length) ? (
         <Card className="flex flex-col gap-2 !bg-[#FFF8E8]">
           <h2 className="m-0 text-base font-extrabold">
             {t("mine.needs")} <span className="text-sm font-semibold text-muted">· {invites.length + handovers.length + compTodo.length}</span>
@@ -219,7 +224,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
         </Card>
       ) : null}
 
-      {inbox.rows.length ? (
+      {see("mineInbox") && inbox.rows.length ? (
         <Card className="flex flex-col gap-2 !bg-[#FFF8E8]">
           <h2 className="m-0 text-base font-extrabold">
             {t("mine.inbox")} <span className="text-sm font-semibold text-muted">· {inbox.unread}</span>
@@ -243,82 +248,86 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
         </Card>
       ) : null}
 
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-col">
-          <h2 className="m-0 text-base font-extrabold">{t("mine.teamTitle")}</h2>
-          <span className="text-[13px] text-muted">{t("mine.teamSub")}</span>
-        </div>
-        <div className="flex flex-wrap gap-2" role="tablist">
-          {TABS.map((k) => (
-            <Link
-              key={k}
-              role="tab"
-              aria-selected={tab === k}
-              scroll={false}
-              href={tabLink(k)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[13px] font-semibold sm:min-h-9 ${tab === k ? "bg-brand text-white" : "bg-chip text-soft"}`}
-            >
-              {t(`mine.tab.${k}`)} <span className="font-extrabold">{tabRows[k].length}</span>
-            </Link>
-          ))}
-        </div>
-        <form action="/my-cases" className="flex flex-wrap items-center gap-2" role="search">
-          <input type="hidden" name="tab" value={tab} />
-          <input
-            type="search"
-            name="q"
-            defaultValue={sp.q ?? ""}
-            placeholder={t("mine.searchPh")}
-            aria-label={t("mine.searchPh")}
-            className="h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-white px-4 text-base sm:max-w-80 sm:text-sm"
-          />
-          <button type="submit" className={btnCls("outline", "sm")}>
-            {t("common.search")}
-          </button>
-          {needle ? (
-            <Link href={`/my-cases?tab=${tab}`} scroll={false} className={btnCls("ghost", "sm")}>
-              {t("history.reset")}
-            </Link>
-          ) : null}
-        </form>
-        {byBranch.size === 0 ? <p className="m-0 text-sm text-muted">{needle ? t("mine.searchEmpty") : t("mine.teamEmpty")}</p> : null}
-        {[...byBranch].map(([branch, rows]) => (
-          <div key={branch} className="flex flex-col gap-1">
-            <span className="px-2 text-[11px] max-sm:text-xs font-extrabold tracking-wide text-muted uppercase">
-              {branch} · {branchTotal.get(branch) ?? rows.length}
-            </span>
-            <div className="flex flex-col divide-y divide-[#EEF4F5]">{rows.map(caseRow)}</div>
+      {see("mineTeam") ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-col">
+            <h2 className="m-0 text-base font-extrabold">{t("mine.teamTitle")}</h2>
+            <span className="text-[13px] text-muted">{t("mine.teamSub")}</span>
           </div>
-        ))}
-        {shown.length < tabAll.length ? (
-          <Link href={tabLink(tab, { all: "1" })} className={btnCls("outline", "sm") + " self-center"}>
-            {t("common.showAll", { n: tabAll.length })}
-          </Link>
-        ) : null}
-      </Card>
-
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-col">
-          <h2 className="m-0 text-base font-extrabold">{t("mine.frtMineTitle")}</h2>
-          <span className="text-[13px] text-muted">{t("mine.frtMineHint")}</span>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[
-            { label: t("mine.myFrt"), v: dur(myFrt), note: t("mine.myCount", { n: mySamples.length, skip: mySkipped }) },
-            { label: t("mine.b2m"), v: dur(myFlow("b2m")), note: t("mine.b2mMine") },
-            { label: t("mine.m2b"), v: dur(myFlow("m2b")), note: t("mine.m2bMine") },
-          ].map((c) => (
-            <div key={c.label} className="flex flex-col gap-0.5 rounded-xl bg-canvas p-3">
-              <span className="text-[13px] font-bold">{c.label}</span>
-              <span className="text-2xl font-extrabold">{c.v}</span>
-              <span className="text-xs text-muted">{c.note}</span>
+          <div className="flex flex-wrap gap-2" role="tablist">
+            {TABS.map((k) => (
+              <Link
+                key={k}
+                role="tab"
+                aria-selected={tab === k}
+                scroll={false}
+                href={tabLink(k)}
+                className={`inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[13px] font-semibold sm:min-h-9 ${tab === k ? "bg-brand text-white" : "bg-chip text-soft"}`}
+              >
+                {t(`mine.tab.${k}`)} <span className="font-extrabold">{tabRows[k].length}</span>
+              </Link>
+            ))}
+          </div>
+          <form action="/my-cases" className="flex flex-wrap items-center gap-2" role="search">
+            <input type="hidden" name="tab" value={tab} />
+            <input
+              type="search"
+              name="q"
+              defaultValue={sp.q ?? ""}
+              placeholder={t("mine.searchPh")}
+              aria-label={t("mine.searchPh")}
+              className="h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-white px-4 text-base sm:max-w-80 sm:text-sm"
+            />
+            <button type="submit" className={btnCls("outline", "sm")}>
+              {t("common.search")}
+            </button>
+            {needle ? (
+              <Link href={`/my-cases?tab=${tab}`} scroll={false} className={btnCls("ghost", "sm")}>
+                {t("history.reset")}
+              </Link>
+            ) : null}
+          </form>
+          {byBranch.size === 0 ? <p className="m-0 text-sm text-muted">{needle ? t("mine.searchEmpty") : t("mine.teamEmpty")}</p> : null}
+          {[...byBranch].map(([branch, rows]) => (
+            <div key={branch} className="flex flex-col gap-1">
+              <span className="px-2 text-[11px] max-sm:text-xs font-extrabold tracking-wide text-muted uppercase">
+                {branch} · {branchTotal.get(branch) ?? rows.length}
+              </span>
+              <div className="flex flex-col divide-y divide-[#EEF4F5]">{rows.map(caseRow)}</div>
             </div>
           ))}
-        </div>
-        <span className="text-xs text-muted">
-          <strong>{t("mine.ruleTitle")}</strong> {t("mine.rule")}
-        </span>
-      </Card>
+          {shown.length < tabAll.length ? (
+            <Link href={tabLink(tab, { all: "1" })} className={btnCls("outline", "sm") + " self-center"}>
+              {t("common.showAll", { n: tabAll.length })}
+            </Link>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {see("mineFrt") ? (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-col">
+            <h2 className="m-0 text-base font-extrabold">{t("mine.frtMineTitle")}</h2>
+            <span className="text-[13px] text-muted">{t("mine.frtMineHint")}</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {[
+              { label: t("mine.myFrt"), v: dur(myFrt), note: t("mine.myCount", { n: mySamples.length, skip: mySkipped }) },
+              { label: t("mine.b2m"), v: dur(myFlow("b2m")), note: t("mine.b2mMine") },
+              { label: t("mine.m2b"), v: dur(myFlow("m2b")), note: t("mine.m2bMine") },
+            ].map((c) => (
+              <div key={c.label} className="flex flex-col gap-0.5 rounded-xl bg-canvas p-3">
+                <span className="text-[13px] font-bold">{c.label}</span>
+                <span className="text-2xl font-extrabold">{c.v}</span>
+                <span className="text-xs text-muted">{c.note}</span>
+              </div>
+            ))}
+          </div>
+          <span className="text-xs text-muted">
+            <strong>{t("mine.ruleTitle")}</strong> {t("mine.rule")}
+          </span>
+        </Card>
+      ) : null}
     </CallOutHost>
   );
 }

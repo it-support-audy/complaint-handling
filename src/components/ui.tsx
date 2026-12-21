@@ -180,3 +180,12 @@ export function ErrorNote({ children }: { children: ReactNode }) {
   if (!children) return null;
   return <p role="alert" className="m-0 rounded-xl bg-special-soft px-3 py-2 text-[13px] font-semibold text-special">{children}</p>;
 }
+
+/** Shown when the menu is open to the role but none of its cards are. */
+export function NoCards({ text }: { text: string }) {
+  return (
+    <Card>
+      <p className="m-0 text-sm text-muted">{text}</p>
+    </Card>
+  );
+}

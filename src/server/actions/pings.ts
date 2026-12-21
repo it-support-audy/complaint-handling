@@ -53,7 +53,7 @@ export async function pingOptionsAction(): Promise<PingOptions | null> {
   for (const p of people) if (p.team === "patrel") add(p.id);
   for (const p of people) add(p.id);
 
-  const cases = can(user.role.permissions, "case", "E")
+  const cases = can(user.role.permissions, "caseMembers", "E")
     ? await db
         .select({ code: complaints.code, summary: complaints.summary })
         .from(complaints)

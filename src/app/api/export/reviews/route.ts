@@ -13,7 +13,8 @@ import { xlsxResponse } from "@/server/xlsx";
 /** Reviews (or, with kind=target, the review-target monitoring table) for the page's year/month/branch filter. */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
-  if (!user || !can(user.role.permissions, "reviews", "X")) return new Response("Forbidden", { status: 403 });
+  const card = request.nextUrl.searchParams.get("kind") === "target" ? "reviewsTarget" : "reviewsList";
+  if (!user || !can(user.role.permissions, card, "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
   const sp = Object.fromEntries(request.nextUrl.searchParams.entries());
   const branchList = await branchesForUser(user);
