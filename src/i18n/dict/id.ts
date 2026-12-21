@@ -1251,6 +1251,8 @@ const id = {
     unseen: "Belum dilihat",
     noneSent: "Anda belum mengirim ping.",
     invited: "Diajak ke kasus",
+    chatOn: "Terhubung ke Google Chat · masuk ke space tim",
+    chatOff: "Google Chat belum terhubung · hanya masuk ke Pings",
     gchatOn: "Ping juga dikirim ke Google Chat.",
     gchatOff: "Google Chat belum disambungkan: ping hanya masuk ke Pings di aplikasi.",
   },

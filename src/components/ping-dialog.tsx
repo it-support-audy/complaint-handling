@@ -112,8 +112,8 @@ export function PingSomeone({ onNavigate }: { onNavigate: () => void }) {
           {t("ping.viewAll")}
         </Link>
       </div>
-      <div className="grid grid-cols-6 gap-1 pb-1">
-        <button type="button" disabled={!opts} onClick={() => setPreset([])} className="flex min-w-0 cursor-pointer flex-col items-center gap-1 disabled:opacity-50">
+      <div role="group" aria-label={t("ping.title")} className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pt-0.5 pb-2 [scrollbar-width:thin]">
+        <button type="button" disabled={!opts} onClick={() => setPreset([])} className="flex w-[58px] flex-none cursor-pointer flex-col items-center gap-1 disabled:opacity-50">
           <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-dashed border-brand text-xl font-bold text-brand">+</span>
           <span className="text-xs font-semibold text-brand-dark">{t("ping.ping")}</span>
         </button>
@@ -122,14 +122,20 @@ export function PingSomeone({ onNavigate }: { onNavigate: () => void }) {
               const p = byId.get(id);
               if (!p) return null;
               return (
-                <button key={id} type="button" title={`${p.name} · ${p.roleName}`} onClick={() => setPreset([id])} className="flex min-w-0 cursor-pointer flex-col items-center gap-1">
+                <button key={id} type="button" title={`${p.name} · ${p.roleName}`} onClick={() => setPreset([id])} className="flex w-[58px] flex-none cursor-pointer flex-col items-center gap-1">
                   <Avatar name={p.name} size={44} />
                   <span className="line-clamp-2 w-full text-center text-xs leading-tight break-words text-soft">{first(p.name)}</span>
                 </button>
               );
             })
-          : Array.from({ length: 5 }, (_, i) => <span key={i} className="mx-auto h-11 w-11 animate-pulse rounded-full bg-chip" />)}
+          : Array.from({ length: 5 }, (_, i) => <span key={i} className="mx-[7px] h-11 w-11 flex-none animate-pulse rounded-full bg-chip" />)}
       </div>
+      {opts ? (
+        <p className="m-0 flex items-center gap-2 text-xs text-muted">
+          <span aria-hidden="true" className={cn("h-2 w-2 flex-none rounded-full", opts.gchat ? "bg-ok" : "bg-line-strong")} />
+          {t(opts.gchat ? "ping.chatOn" : "ping.chatOff")}
+        </p>
+      ) : null}
       {opts && preset ? <PingDialog opts={opts} preset={preset} onClose={() => setPreset(null)} /> : null}
     </div>
   );

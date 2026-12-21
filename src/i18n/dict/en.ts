@@ -1253,6 +1253,8 @@ const en: Dict = {
     unseen: "Not seen yet",
     noneSent: "You have not sent any pings yet.",
     invited: "Asked to join the case",
+    chatOn: "Connected to Google Chat · posted to the team space",
+    chatOff: "Google Chat not connected · stays in Pings",
     gchatOn: "Pings are also sent to Google Chat.",
     gchatOff: "Google Chat is not connected: pings only go to Pings in the app.",
   },

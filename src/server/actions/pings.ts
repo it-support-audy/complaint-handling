@@ -6,16 +6,17 @@ import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { can } from "@/lib/rbac";
-import { sendChatPing } from "@/server/gchat";
+import { gchatEnabled, sendChatPing } from "@/server/gchat";
 import { getCurrentUser, withVisibility } from "@/server/session";
 
 const { users, roles, notifications, complaints } = schema;
 
 export type PingPerson = { id: string; name: string; roleName: string };
 export type PingCase = { code: string; summary: string };
-export type PingOptions = { people: PingPerson[]; quick: string[]; cases: PingCase[] };
+export type PingOptions = { people: PingPerson[]; quick: string[]; cases: PingCase[]; /** Pings are also posted to Google Chat. */ gchat: boolean };
 
-const QUICK = 5;
+/** The row scrolls sideways, so it can hold more than fits. */
+const QUICK = 12;
 
 /**
  * What the "Ping someone" dialog needs, loaded when it is first opened (not on every page):
@@ -65,6 +66,7 @@ export async function pingOptionsAction(): Promise<PingOptions | null> {
     people: people.map(({ id, name, roleName }) => ({ id, name, roleName })),
     quick,
     cases: cases.filter((c): c is PingCase => Boolean(c.code)),
+    gchat: await gchatEnabled(),
   };
 }
 
