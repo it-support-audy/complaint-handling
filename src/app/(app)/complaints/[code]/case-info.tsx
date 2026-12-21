@@ -10,6 +10,7 @@ import { CATEGORIES, FORM_SOURCES, PRIORITIES, SCORE_MAX, SEVERITIES, SLA_DAYS, 
 import { editScoreAction, updateCaseInfoAction, type ScoreInput } from "@/server/actions/complaints";
 
 export type CaseInfo = {
+  summary: string;
   source: Source;
   category: Category;
   priority: Priority;
@@ -39,11 +40,13 @@ export function EditCaseInfo({ code, info, branches, identify }: { code: string;
     setOpen(true);
   };
   const save = () => {
+    if (f.summary.trim().length < 3) return setError(t("caseInfo.errTitle"));
     if (f.patient.name.trim().length < 2 || !f.branchId) return setError(t("log.errRequired"));
     if (f.treatmentDate && (f.treatmentDate < "2000-01-01" || f.treatmentDate > today)) return setError(t("log.errDate"));
     setError("");
     start(async () => {
       const res = await updateCaseInfoAction(code, {
+        summary: f.summary,
         source: f.source,
         category: f.category,
         priority: f.priority,
@@ -67,6 +70,9 @@ export function EditCaseInfo({ code, info, branches, identify }: { code: string;
       {open ? (
         <Modal title={identify ? t("caseInfo.identifyTitle") : t("caseInfo.title")} sub={t("caseInfo.sub")} onClose={() => setOpen(false)} wide>
           <div className="flex flex-col gap-4">
+            <Field label={t("caseInfo.caseTitle")} hint={t("log.summaryHint")} required>
+              <input className={inputCls} value={f.summary} maxLength={200} onChange={(e) => setF({ ...f, summary: e.target.value })} />
+            </Field>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label={t("log.newName")} required>
                 <input className={inputCls} value={f.patient.name} maxLength={120} onChange={(e) => pt("name", e.target.value)} />

@@ -680,6 +680,8 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
 /* ---------------- edit case info / identify patient / score ---------------- */
 
 const caseInfoSchema = z.object({
+  /** Case title (the one-line complaint summary). */
+  summary: z.string().trim().min(3).max(200),
   source: z.enum(SOURCES),
   category: z.enum(CATEGORIES),
   priority: z.enum(PRIORITIES),
@@ -697,7 +699,7 @@ const caseInfoSchema = z.object({
 export type CaseInfoInput = z.input<typeof caseInfoSchema>;
 
 /**
- * Corrects the case header: channel, category, priority, classification (the resolution deadline
+ * Corrects the case header: title, channel, category, priority, classification (the resolution deadline
  * follows it), branch, treatment date and the patient's name / phone / MR number.
  */
 export async function updateCaseInfoAction(code: string, input: CaseInfoInput): Promise<Result> {
@@ -717,6 +719,7 @@ export async function updateCaseInfoAction(code: string, input: CaseInfoInput): 
   const diff = (key: string, before: unknown, after: unknown) => {
     if ((before ?? "") !== (after ?? "")) changed[key] = [before ?? null, after ?? null];
   };
+  diff("summary", c.summary, v.summary);
   diff("source", c.source, v.source);
   diff("category", c.category, v.category);
   diff("priority", c.priority, v.priority);
@@ -739,6 +742,7 @@ export async function updateCaseInfoAction(code: string, input: CaseInfoInput): 
     await tx
       .update(complaints)
       .set({
+        summary: v.summary,
         source: v.source,
         category: v.category,
         priority: v.priority,

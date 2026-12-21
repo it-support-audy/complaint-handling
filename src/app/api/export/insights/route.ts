@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
-import { insightWindow, monthLabel, shiftMonth } from "@/lib/period";
+import { dayKey, insightWindow, monthInWindow, monthLabel, notExcluded, shiftMonth, surveyInWindow } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
 import { nps } from "@/lib/survey";
 import { can } from "@/lib/rbac";
@@ -11,7 +11,7 @@ import { branchesForUser } from "@/server/queries";
 import { getCurrentUser } from "@/server/session";
 import { xlsxResponse } from "@/server/xlsx";
 
-/** Insight exports for the page's period (one month or a month range). */
+/** Insight exports for the page's period (same date filter). */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   const q = request.nextUrl.searchParams;
@@ -20,9 +20,9 @@ export async function GET(request: NextRequest) {
   if (!user || !can(user.role.permissions, card, "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
   const sp = request.nextUrl.searchParams;
-  const win = insightWindow({ per: sp.get("per"), month: sp.get("month"), from: sp.get("from"), to: sp.get("to") });
-  const month = win.to;
-  const label = win.keys.length === 1 ? month : `${win.from}_${win.to}`;
+  const win = insightWindow(Object.fromEntries(sp));
+  const month = win.keys[win.keys.length - 1];
+  const label = win.from === win.to ? win.from : `${win.from}_${win.to}`;
   const type = sp.get("type") === "voucher" ? "voucher" : "refund";
   const allowed = (await branchesForUser(user)).map((b) => b.id);
   const ids = allowed.includes(sp.get("branch") ?? "") ? [sp.get("branch")!] : allowed;
@@ -36,10 +36,10 @@ export async function GET(request: NextRequest) {
     const rows = ids.length
       ? (
           await db
-            .select({ month: surveyResponses.month, doctor: surveyResponses.doctorName, recommend: surveyResponses.recommend, awareness: surveyResponses.awareness })
+            .select({ month: surveyResponses.month, at: surveyResponses.submittedAt, doctor: surveyResponses.doctorName, recommend: surveyResponses.recommend, awareness: surveyResponses.awareness })
             .from(surveyResponses)
-            .where(and(inArray(surveyResponses.branchId, ids), gte(surveyResponses.month, kind === "nps" ? first : win.from), lte(surveyResponses.month, month)))
-        ).filter((r) => !doctor || r.doctor?.toLowerCase() === doctor)
+            .where(and(inArray(surveyResponses.branchId, ids), gte(surveyResponses.month, kind === "nps" ? first : win.keys[0]), lte(surveyResponses.month, month)))
+        ).filter((r) => (!doctor || r.doctor?.toLowerCase() === doctor) && (kind === "nps" ? notExcluded(win, win.exDays.length ? dayKey(r.at) : r.month) : surveyInWindow(win, r)))
       : [];
     if (kind === "soa") {
       const m = new Map<string, number>();
@@ -65,11 +65,12 @@ export async function GET(request: NextRequest) {
 
   if (kind === "sop") {
     const rows = ids.length
-      ? await db
+      ? (await db
           .select({ month: sopViolations.month, doctor: sopViolations.doctorName, kind: sopViolations.kind, amount: sopViolations.amount, branch: branches.name })
           .from(sopViolations)
           .innerJoin(branches, eq(branches.id, sopViolations.branchId))
-          .where(and(inArray(sopViolations.branchId, ids), gte(sopViolations.month, win.from), lte(sopViolations.month, win.to)))
+          .where(and(inArray(sopViolations.branchId, ids), gte(sopViolations.month, win.keys[0]), lte(sopViolations.month, month))))
+          .filter((r) => monthInWindow(win, r.month))
       : [];
     return xlsxResponse(
       `pelanggaran-sop-${label}.xlsx`,
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const rows = (await compensationRows(user, [win.from, win.to], ids)).filter((r) => r.type === type);
+  const rows = (await compensationRows(user, win, ids)).filter((r) => r.type === type);
   return xlsxResponse(
     `${type}-${label}.xlsx`,
     t(type === "refund" ? "insights.rfTitle" : "insights.vcTitle"),

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { and, asc, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { AutoForm } from "@/components/auto-form";
+import { DateFilter } from "@/components/date-filter";
 import { ReportFilters } from "@/components/report-filters";
 import { Donut, GroupedBars, PALETTE, ShareBar } from "@/components/charts";
 import { HeaderTools } from "@/components/header-tools";
@@ -9,7 +9,7 @@ import { Card, Kpi, PageHeader, Pill, btnCls, cn, NoCards } from "@/components/u
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { SPECIALISTS, rupiah, specialistOf } from "@/lib/domain";
-import { insightWindow, monthKey, monthLabel, monthRange, recentMonths, shiftMonth } from "@/lib/period";
+import { dayInWindow, dayKey, insightParams, insightWindow, monthInWindow, monthKey, monthLabel, monthRange, notExcluded, previousWindow, shiftMonth, surveyInWindow } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { SURVEY_TAGS, aspectColors, isAppreciation, isInput, nps } from "@/lib/survey";
@@ -19,7 +19,6 @@ import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
 import { SopDelete, SopForm } from "../performance/perf-client";
 
-const selectCls = "h-11 max-w-52 rounded-full border border-line-strong bg-white px-4 text-sm";
 const COMP_TONE = {
   pending: "warn",
   approved: "mild",
@@ -31,10 +30,11 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   const user = await requirePermission("insights");
   const { t, locale } = await getI18n();
   const sp = await searchParams;
-  // Period: one month (default), last 3 months, this year, all time or a custom month range.
-  const win = insightWindow(sp);
-  const inWin = new Set(win.keys);
-  const month = win.to;
+  // Period in days (default: this month). Trends stay per month, ending with the period's last month.
+  const today = dayKey(new Date());
+  const win = insightWindow(sp, today);
+  const winFirst = win.keys[0];
+  const month = win.keys[win.keys.length - 1];
   const perms = user.role.permissions;
   const see = (card: ModuleKey) => can(perms, card, "V");
   const { completions, taxonomyNodes, taxonomyUnits, surveyResponses, sopViolations, branches } = schema;
@@ -44,7 +44,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   // Trends show the window (at least 6 and at most 12 months, ending with its last month).
   const trendLen = Math.min(12, Math.max(6, win.keys.length));
   const trendFirst = shiftMonth(month, -(trendLen - 1));
-  const first = win.from < trendFirst ? win.from : trendFirst;
+  const first = winFirst < trendFirst ? winFirst : trendFirst;
   const [, monthEnd] = monthRange(month);
   const lastDay = new Date(monthEnd.getTime() - 86_400_000);
   const doctorQ = sp.doctor || undefined;
@@ -61,7 +61,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     to: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(lastDay),
   };
   const months = Array.from({ length: trendLen }, (_, i) => shiftMonth(trendFirst, i));
-  const [all6, doctors, domains, units, survey6, sop, comps, categories] = await Promise.all([
+  const [allCases, doctors, domains, units, allSurveys, sop, comps, categories] = await Promise.all([
     fetchHistory(user, f, 20_000),
     db
       .selectDistinct({ name: completions.doctorName })
@@ -98,20 +98,25 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
           })
           .from(sopViolations)
           .innerJoin(branches, eq(branches.id, sopViolations.branchId))
-          .where(and(inArray(sopViolations.branchId, ids), gte(sopViolations.month, win.from < `${month.slice(0, 4)}-01` ? win.from : `${month.slice(0, 4)}-01`), lte(sopViolations.month, month)))
+          .where(and(inArray(sopViolations.branchId, ids), gte(sopViolations.month, winFirst < `${month.slice(0, 4)}-01` ? winFirst : `${month.slice(0, 4)}-01`), lte(sopViolations.month, month)))
           .orderBy(desc(sopViolations.month), desc(sopViolations.createdAt))
       : [],
-    see("insRefund") || see("insVoucher") ? compensationRows(user, [win.from, win.to], ids) : [],
+    see("insRefund") || see("insVoucher") ? compensationRows(user, win, ids) : [],
     db.select().from(taxonomyNodes).where(eq(taxonomyNodes.level, 2)).orderBy(asc(taxonomyNodes.position)),
   ]);
-  const rows = all6.filter((r) => inWin.has(monthKey(r.createdAt)));
+  // Excluded days and months are left out everywhere, also in the trends.
+  const all6 = allCases.filter((r) => notExcluded(win, dayKey(r.createdAt)));
+  const inWin = (r: { createdAt: Date }) => dayInWindow(win, dayKey(r.createdAt));
+  const rows = all6.filter(inWin);
   const now = new Date();
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : null);
   const doneDecided = rows.filter((r) => r.closedAt || r.resolveDueAt < now);
   const doneOk = doneDecided.filter((r) => r.closedAt && r.closedAt <= r.resolveDueAt).length;
   const scored = rows.filter((r) => r.score !== null);
-  // "vs last month" only when one month is shown.
-  const prevN = win.keys.length === 1 ? all6.filter((r) => monthKey(r.createdAt) === shiftMonth(month, -1)).length : 0;
+  // "vs previous period" only when that period is loaded and no days are left out.
+  const prev = previousWindow(win);
+  const comparable = prev.from >= `${first}-01` && !win.exDays.length && !win.exMonths.length;
+  const prevN = comparable ? all6.filter((r) => dayKey(r.createdAt) >= prev.from && dayKey(r.createdAt) <= prev.to).length : 0;
   const kpis = [
     {
       label: t("insights.k1"),
@@ -132,7 +137,8 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   ];
 
   // PSI per specialist: 100% − complaints as a share of surveyed patients.
-  const surveyM = survey6.filter((s) => inWin.has(s.month) && (!f.doctor || s.doctor?.toLowerCase() === f.doctor.toLowerCase()));
+  const survey6 = allSurveys.filter((s) => notExcluded(win, win.exDays.length ? dayKey(s.at) : s.month) && (!f.doctor || s.doctor?.toLowerCase() === f.doctor.toLowerCase()));
+  const surveyM = survey6.filter((s) => surveyInWindow(win, s, today));
   const dec2 = (n: number) => (locale === "id" ? n.toFixed(2).replace(".", ",") : n.toFixed(2));
   const psi = SPECIALISTS.filter((s) => !f.spec || s === f.spec)
     .map((s) => {
@@ -149,7 +155,8 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
     .map(([k]) => k);
-  const SHADES = ["#C8D4F2", "#9FB4E6", "#7189D3", "#4A67C0", "#2D4BA0", "#1F3A8A"];
+  // Light to dark blue, one shade per month (6 to 12 months).
+  const shade = (i: number) => `hsl(224 55% ${Math.round(86 - (i / Math.max(1, trendLen - 1)) * 54)}%)`;
 
   // Recurring issues: taxonomy category of closed cases; recurring = consecutive months up to this one.
   const issueKey = (r: (typeof all6)[number]) => (r.categoryLabel ? `${r.domainLabel ?? ""} › ${r.categoryLabel}` : null);
@@ -160,7 +167,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   }
   const issues = [...issueMap]
     .map(([k, list]) => {
-      const inMonth = list.filter((r) => inWin.has(monthKey(r.createdAt)));
+      const inMonth = list.filter(inWin);
       let streak = 0;
       for (let m = month; months.includes(m) && list.some((r) => monthKey(r.createdAt) === m); m = shiftMonth(m, -1)) streak++;
       const causes = new Map<string, number>();
@@ -217,7 +224,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
       det: v.filter((x) => x <= 6).length,
     };
   });
-  const npsNow = npsRows[npsRows.length - 1]?.nps ?? null;
+  const npsNow = nps(surveyM.filter((s) => s.recommend !== null).map((s) => s.recommend as number));
   const aspectCount = (kind: (tag: string | null) => boolean) => {
     const m = new Map<string, number>();
     for (const s of surveyM) if (kind(s.tag) && s.aspect) m.set(s.aspect, (m.get(s.aspect) ?? 0) + 1);
@@ -225,7 +232,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   };
   const aprAspects = aspectCount(isAppreciation);
   const mskAspects = aspectCount(isInput);
-  const winQs = { per: win.per, month: win.per === "month" ? month : "", from: win.per === "custom" ? win.from : "", to: win.per === "custom" ? win.to : "" };
+  const winQs = insightParams(win);
   const exportQs = new URLSearchParams(
     Object.entries({
       ...winQs,
@@ -235,7 +242,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   ).toString();
 
   // Pricing SOP.
-  const sopM = sop.filter((s) => inWin.has(s.month));
+  const sopM = sop.filter((s) => monthInWindow(win, s.month));
   const yearCount = new Map<string, number>();
   for (const s of sop.filter((x) => x.month >= `${month.slice(0, 4)}-01`)) yearCount.set(s.doctor, (yearCount.get(s.doctor) ?? 0) + 1);
   const top = (key: (s: (typeof sopM)[number]) => string) => {
@@ -254,32 +261,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
 
       <Card className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
-          <AutoForm action="/insights" className="contents">
-            <select name="per" defaultValue={win.per} aria-label={t("history.fPeriod")} className={selectCls}>
-              {(["month", "3m", "year", "all", "custom"] as const).map((p) => (
-                <option key={p} value={p}>
-                  {t(`insights.per.${p}`)}
-                </option>
-              ))}
-            </select>
-            {win.per === "month" ? (
-              <select name="month" defaultValue={month} aria-label={t("survey.fMonth")} className={selectCls}>
-                {recentMonths(24).map((m) => (
-                  <option key={m} value={m}>
-                    {monthLabel(m, locale)}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            {win.per === "custom" ? (
-              <>
-                <input type="month" name="from" defaultValue={win.from} max={monthKey()} aria-label={t("history.from")} className={selectCls} />
-                <input type="month" name="to" defaultValue={win.to} max={monthKey()} aria-label={t("history.to")} className={selectCls} />
-              </>
-            ) : null}
-            {(["doctor", "spec", "category", "unit"] as const).map((k) => (f[k] ? <input key={k} type="hidden" name={k} value={f[k]} /> : null))}
-            {branchId ? <input type="hidden" name="branch" value={branchId} /> : null}
-          </AutoForm>
+          <DateFilter win={win} today={today} />
           <ReportFilters
             doctor={f.doctor ?? ""}
             spec={f.spec ?? ""}
@@ -296,7 +278,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
             branches={branchList.map((b) => ({ value: b.id, label: b.name }))}
           />
           {filtered ? (
-            <Link href={`/insights?${new URLSearchParams(Object.entries(winQs).filter((x) => x[1])).toString()}`} className={btnCls("ghost", "sm")}>
+            <Link href={`/insights?${new URLSearchParams(winQs).toString()}`} className={btnCls("ghost", "sm")}>
               {t("history.reset")}
             </Link>
           ) : null}
@@ -404,7 +386,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
                   }))}
                   series={months.map((m, i) => ({
                     label: monthLabel(m, locale, true),
-                    color: SHADES[i],
+                    color: shade(i),
                   }))}
                 />
               ) : (

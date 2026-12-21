@@ -123,6 +123,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   const infoBranches = canEditInfo ? (await branchesForUser(user, true)).map((b) => ({ id: b.id, name: b.name })) : [];
   if (canEditInfo && !infoBranches.some((b) => b.id === c.branchId)) infoBranches.push({ id: c.branch.id, name: c.branch.name });
   const caseInfo: CaseInfo = {
+    summary: c.summary,
     source: c.source,
     category: c.category,
     priority: c.priority,
