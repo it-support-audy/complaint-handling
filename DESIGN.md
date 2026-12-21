@@ -1,4 +1,4 @@
-# DESIGN — Complaint Hub (catatan navigasi)
+# DESIGN — PEQM-Portal (catatan navigasi)
 
 Dokumen ringkas untuk pekerjaan tampilan. Token & gaya di aplikasi ini **sudah ada**
 (`src/app/globals.css`, `@theme inline`) dan **tidak diubah** — perubahan terakhir hanya

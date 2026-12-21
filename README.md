@@ -1,4 +1,4 @@
-# Complaint Hub
+# PEQM-Portal
 
 Aplikasi penanganan komplain pasien: catat komplain dari semua channel, tindak lanjuti bersama tim, pantau SLA, dan tutup kasus dengan data yang lengkap.
 
@@ -84,7 +84,7 @@ Tambahkan domain di **Settings → Domains**, lalu di Cloudflare arahkan DNS ke 
 1. Di konsol Amazon SES (pilih satu region, mis. `ap-southeast-1`), verifikasi **domain** pengirim (Verified identities › Create identity › Domain) dan aktifkan Easy DKIM; tambahkan record DNS yang diberikan (CNAME DKIM). Tambahkan juga SPF/DMARC domain bila belum ada.
 2. Ajukan **production access** (Account dashboard › Request production access). Selama masih di sandbox, SES hanya mau mengirim ke alamat yang juga sudah diverifikasi dan maksimal 1 email/detik.
 3. Buat **SMTP credentials** (SMTP settings › Create SMTP credentials). Ini berbeda dari access key IAM; simpan username dan password-nya.
-4. Isi environment variable di Vercel: `SMTP_HOST=email-smtp.<region>.amazonaws.com`, `SMTP_PORT=587`, `SMTP_USER` dan `SMTP_PASS` dari langkah 3, `SMTP_FROM="Patient Complaint Hub <noreply@domain-anda>"` (alamat di domain yang diverifikasi), dan `APP_URL` (alamat publik aplikasi). Redeploy.
+4. Isi environment variable di Vercel: `SMTP_HOST=email-smtp.<region>.amazonaws.com`, `SMTP_PORT=587`, `SMTP_USER` dan `SMTP_PASS` dari langkah 3, `SMTP_FROM="PEQM-Portal <noreply@domain-anda>"` (alamat di domain yang diverifikasi), dan `APP_URL` (alamat publik aplikasi). Redeploy.
 5. Uji: catat komplain dan tambahkan satu orang; bila email tidak sampai, lihat log fungsi di Vercel (`[mail] ... failed`).
 
 ## Hak akses

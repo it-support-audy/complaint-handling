@@ -185,7 +185,7 @@ export async function testChat(webhook: string): Promise<TestState> {
   const r = await call(webhook, {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=UTF-8" },
-    body: JSON.stringify({ text: "✅ Tes koneksi dari Complaint Hub berhasil. Ping akan masuk ke space ini." }),
+    body: JSON.stringify({ text: "✅ Tes koneksi dari PEQM-Portal berhasil. Ping akan masuk ke space ini." }),
   });
   if (isState(r)) return r;
   if (!r.res.ok) {

@@ -37,8 +37,8 @@ export function Sidebar({ user, t, openCount }: { user: CurrentUser; t: T; openC
   const data = DATA.filter((m) => can(perms, m.mod, "V"));
   const brand = (
     <>
-      <Image src="/logo.png" alt="Audy Dental" width={278} height={159} className="h-9 w-auto flex-none lg:h-10" />
-      <span className="truncate border-l border-line pl-2.5 text-[15px] font-extrabold text-navy">{t("common.brand")}</span>
+      <Image src="/logo.png" alt="Audy Dental" width={278} height={159} className="h-9 w-auto flex-none" />
+      <span className="truncate border-l border-line pl-2.5 text-[15px] font-extrabold text-navy lg:text-sm">{t("common.brand")}</span>
     </>
   );
   const links = (

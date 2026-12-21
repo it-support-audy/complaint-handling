@@ -12,7 +12,7 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Complaint Hub",
+  title: "PEQM-Portal",
   description: "Patient complaint handling",
   robots: { index: false, follow: false },
 };

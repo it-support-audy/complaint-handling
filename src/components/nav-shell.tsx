@@ -77,7 +77,7 @@ export function NavShell({
         aria-label="Main"
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-[280px] max-w-[84vw] flex-col gap-1 overflow-y-auto border-r border-line bg-white px-3.5 pt-4 pb-5 transition-[transform,visibility] duration-200 ease-out motion-reduce:transition-none",
-          "lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-[236px] lg:max-w-none lg:translate-x-0 lg:visible lg:overflow-y-auto lg:pt-6 lg:transition-none",
+          "lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-[236px] lg:max-w-none lg:translate-x-0 lg:visible lg:overflow-y-auto lg:pt-6 [scrollbar-width:thin] lg:transition-none",
           open ? "visible translate-x-0" : "invisible -translate-x-full",
         )}
       >

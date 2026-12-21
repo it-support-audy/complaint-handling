@@ -60,7 +60,7 @@ export async function mailCaseMembers(complaintId: string, userIds: string[], ac
     const base = (process.env.APP_URL ?? "").replace(/\/+$/, "");
     const link = base ? `${base}/complaints/${c.code}` : "";
     const lead = kind === "new" ? `${actorName} mencatat komplain baru dan Anda ada di kasusnya.` : `${actorName} menambahkan Anda ke kasus ini.`;
-    const subject = line(`[Complaint Hub] ${c.code} · ${c.summary}`);
+    const subject = line(`[PEQM-Portal] ${c.code} · ${c.summary}`);
     const text = [lead, "", `${c.code} · ${c.branch} · ${c.severity}`, c.summary, "", link ? `Buka kasus: ${link}` : ""].join("\n");
     const html = `<p>${esc(lead)}</p><p><strong>${esc(c.code ?? "")}</strong> · ${esc(c.branch)} · ${esc(c.severity)}<br>${esc(c.summary)}</p>${
       link ? `<p><a href="${esc(link)}">Buka kasus</a></p>` : ""
