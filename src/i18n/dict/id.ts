@@ -78,7 +78,7 @@ const id = {
   enums: {
     rootCause: { people: "People", process: "Process", system: "System", communication: "Komunikasi", environment: "Lingkungan", clinical: "Klinis" },
     contact: { patrel: "Patrel", branch: "SPV Cabang", management: "Manajemen" },
-    source: { pr: "Patient Relation", gr: "Google Review", ots: "On The Spot", email: "E-Mail", sosmed: "Media Sosial", survey: "Link survei", other: "Others" },
+    source: { pr: "Patient Relation", gr: "Google Review", ots: "On The Spot", email: "E-Mail", sosmed: "Media Sosial", survey: "Link survei", other: "Others", audy: "Audy AI Medical" },
     category: { clinical: "Klinis", ops: "Operasional" },
     categoryDesc: {
       clinical: "Keluhan terkait hasil treatment atau tindakan medis/layanan klinis.",
@@ -292,7 +292,7 @@ const id = {
     assign: "Ditugaskan ke / Ping",
     auto: "Otomatis",
     addPerson: "Tambah orang",
-    assignHint: "Tim Patrel otomatis masuk ke setiap kasus. Tambahkan orang lain yang perlu bertindak.",
+    assignHint: "Patrel yang memegang cabang ini (diatur di Pengguna) otomatis masuk; Head of Patrel dan Asisten Manajer hanya untuk kasus Hard/Special atau Critical/High. Tambahkan orang lain yang perlu bertindak.",
     create: "Buat kasus",
     slaCard: "SLA kasus ini",
     slaDone: "Penyelesaian komplain",

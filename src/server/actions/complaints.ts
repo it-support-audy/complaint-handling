@@ -25,6 +25,7 @@ import {
   addDays,
   handlingScore,
   jakartaDay,
+  type Priority,
   type Severity, awayReason } from "@/lib/domain";
 import { SCORE_EDITOR_ROLE, can, type Action, type ModuleKey } from "@/lib/rbac";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
@@ -152,10 +153,10 @@ export async function mergeIntoCaseAction(input: z.input<typeof mergeSchema>): P
   return { ok: true, code: c.code!, canOpen: can(user.role.permissions, "case", "V") };
 }
 
-export async function autoMembersAction(branchId: string) {
+export async function autoMembersAction(branchId: string, severity: Severity, priority: Priority) {
   const user = await userWith("log", "C");
-  if (!user || !uuid.safeParse(branchId).success) return [];
-  const ids = await autoJoinUserIds(branchId);
+  if (!user || !uuid.safeParse(branchId).success || !SEVERITIES.includes(severity) || !PRIORITIES.includes(priority)) return [];
+  const ids = await autoJoinUserIds(branchId, { severity, priority });
   if (!ids.length) return [];
   const [rows, leave] = await Promise.all([
     db.select({ id: users.id, name: users.name, team: users.team, leaveUntil: users.leaveUntil, weeklyOff: users.weeklyOff }).from(users).where(inArray(users.id, ids)).orderBy(users.name),

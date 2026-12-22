@@ -80,7 +80,7 @@ const en: Dict = {
   enums: {
     rootCause: { people: "People", process: "Process", system: "System", communication: "Communication", environment: "Environment", clinical: "Clinical" },
     contact: { patrel: "Patrel", branch: "Branch SPV", management: "Management" },
-    source: { pr: "Patient Relation", gr: "Google Review", ots: "On The Spot", email: "E-Mail", sosmed: "Social Media", survey: "Survey link", other: "Others" },
+    source: { pr: "Patient Relation", gr: "Google Review", ots: "On The Spot", email: "E-Mail", sosmed: "Social Media", survey: "Survey link", other: "Others", audy: "Audy AI Medical" },
     category: { clinical: "Clinical", ops: "Operational" },
     categoryDesc: {
       clinical: "Complaints about treatment results or medical/clinical care.",
@@ -294,7 +294,7 @@ const en: Dict = {
     assign: "Assigned to / Ping",
     auto: "Auto",
     addPerson: "Add person",
-    assignHint: "The Patrel team joins every case automatically. Add anyone else who needs to act.",
+    assignHint: "Patrel members assigned to this branch (in Users) join automatically; Head of Patrel and Asisten Manajer only for Hard/Special or Critical/High cases. Add anyone else who needs to act.",
     create: "Create case",
     slaCard: "SLA for this case",
     slaDone: "Resolve the complaint",

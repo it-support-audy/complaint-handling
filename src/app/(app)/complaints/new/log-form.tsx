@@ -88,15 +88,15 @@ export function LogForm({
     };
   }, [query, mode, patient]);
 
-  // People who join automatically depend on the branch.
+  // People who join automatically depend on the branch, severity and priority.
   useEffect(() => {
     if (!branchId) return;
     let stale = false;
-    autoMembersAction(branchId).then((rows) => !stale && setAutoMembers(rows));
+    autoMembersAction(branchId, severity, priority).then((rows) => !stale && setAutoMembers(rows));
     return () => {
       stale = true;
     };
-  }, [branchId]);
+  }, [branchId, severity, priority]);
 
   const choosePatient = (p: Patient) => {
     setPatient(p);

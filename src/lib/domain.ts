@@ -1,6 +1,7 @@
 import { dtf, nf } from "./intl";
 
-export const SOURCES = ["pr", "gr", "ots", "email", "sosmed", "survey", "other"] as const;
+/** "audy": sent by Audy AI Medical through POST /api/tickets/intake, never picked by hand. */
+export const SOURCES = ["pr", "gr", "ots", "email", "sosmed", "survey", "other", "audy"] as const;
 /** Channels offered in "Log a complaint"; e-mail and survey link stay only for older cases. */
 export const FORM_SOURCES = ["pr", "gr", "ots", "sosmed", "other"] as const;
 export const CATEGORIES = ["clinical", "ops"] as const;

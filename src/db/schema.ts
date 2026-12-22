@@ -20,7 +20,7 @@ import { relations } from "drizzle-orm";
 
 export const scopeEnum = pgEnum("data_scope", ["own", "branch", "area", "all"]);
 export const teamEnum = pgEnum("team", ["patrel", "branch", "management"]);
-export const sourceEnum = pgEnum("complaint_source", ["pr", "gr", "ots", "email", "sosmed", "survey", "other"]);
+export const sourceEnum = pgEnum("complaint_source", ["pr", "gr", "ots", "email", "sosmed", "survey", "other", "audy"]);
 export const categoryEnum = pgEnum("complaint_category", ["clinical", "ops"]);
 export const severityEnum = pgEnum("complaint_severity", ["mild", "hard", "special"]);
 export const priorityEnum = pgEnum("complaint_priority", ["critical", "high", "medium", "low"]);
@@ -387,6 +387,27 @@ export const slaReminders = pgTable(
     sentAt: ts("sent_at").notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.complaintId, t.kind] })],
+);
+
+/**
+ * Tickets sent by another system through POST /api/tickets/intake (Audy AI Medical).
+ * One row per Idempotency-Key: a retry with the same key gets the same ticket number back,
+ * also after the case was deleted (complaint_id then becomes null, ticket_no stays).
+ */
+export const intakeRequests = pgTable(
+  "intake_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    /** Sending system, e.g. "audy-ai-medical". */
+    system: text("system").notNull(),
+    /** The sender's own ID (Audy: visit ID), used to ask the branch for the patient's details. */
+    reference: text("reference").notNull(),
+    complaintId: uuid("complaint_id").references(() => complaints.id, { onDelete: "set null" }),
+    ticketNo: text("ticket_no").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("intake_complaint_idx").on(t.complaintId), index("intake_reference_idx").on(t.reference)],
 );
 
 /* ---------- relations (for db.query.*) ---------- */

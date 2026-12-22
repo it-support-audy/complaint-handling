@@ -22,16 +22,25 @@ export type NewComplaintInput = {
   createdAt?: Date;
 };
 
-/** Users whose role auto-joins every case and whose data scope covers the branch. */
-export async function autoJoinUserIds(branchId: string): Promise<string[]> {
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+/** Runs inside the create transaction: when it throws, the case is not created either. */
+export type InTxHook = (tx: Tx, created: { id: string; code: string }) => Promise<void>;
+
+/**
+ * Users whose role auto-joins cases and who cover the branch: by data scope, except role Patrel,
+ * which joins only the branches assigned to the user (Pengguna › Cabang), and roles Head of Patrel and
+ * Asisten Manajer, which join only Hard/Special or Critical/High cases.
+ */
+export async function autoJoinUserIds(branchId: string, c: Pick<NewComplaintInput, "severity" | "priority">): Promise<string[]> {
   const [branch] = await db.select().from(branches).where(eq(branches.id, branchId));
   if (!branch) return [];
   const rows = await db
-    .select({ id: users.id, scope: roles.scope, areaId: users.areaId })
+    .select({ id: users.id, scope: roles.scope, roleKey: roles.key, areaId: users.areaId })
     .from(users)
     .innerJoin(roles, eq(users.roleId, roles.id))
     .where(and(eq(users.active, true), eq(roles.autoJoin, true)));
-  const branchScoped = rows.filter((r) => r.scope === "branch").map((r) => r.id);
+  const byBranch = (r: (typeof rows)[number]) => r.scope === "branch" || r.roleKey === "patrel";
+  const branchScoped = rows.filter(byBranch).map((r) => r.id);
   const inBranch = branchScoped.length
     ? await db
         .select({ userId: userBranches.userId })
@@ -39,20 +48,20 @@ export async function autoJoinUserIds(branchId: string): Promise<string[]> {
         .where(and(eq(userBranches.branchId, branchId), inArray(userBranches.userId, branchScoped)))
     : [];
   const inBranchSet = new Set(inBranch.map((r) => r.userId));
+  const urgent = c.severity !== "mild" || c.priority === "critical" || c.priority === "high";
   return rows
+    .filter((r) => urgent || (r.roleKey !== "head" && r.roleKey !== "asman"))
     .filter(
       (r) =>
-        r.scope === "all" ||
-        (r.scope === "area" && r.areaId && r.areaId === branch.areaId) ||
-        (r.scope === "branch" && inBranchSet.has(r.id)),
+        byBranch(r) ? inBranchSet.has(r.id) : r.scope === "all" || (r.scope === "area" && r.areaId && r.areaId === branch.areaId),
     )
     .map((r) => r.id);
 }
 
-export async function createComplaintRecord(input: NewComplaintInput) {
+export async function createComplaintRecord(input: NewComplaintInput, inTx?: InTxHook) {
   const now = input.createdAt ?? new Date();
   const due = slaDue(input.severity, now);
-  const autoIds = await autoJoinUserIds(input.branchId);
+  const autoIds = await autoJoinUserIds(input.branchId, input);
   const [branch] = await db.select().from(branches).where(eq(branches.id, input.branchId));
 
   return db.transaction(async (tx) => {
@@ -133,6 +142,7 @@ export async function createComplaintRecord(input: NewComplaintInput) {
         })),
       );
     }
+    if (inTx) await inTx(tx, { id: row.id, code });
     /** notified: members told about the new case (everyone but the creator), e.g. for e-mail. */
     return { id: row.id, code, notified: notify };
   });

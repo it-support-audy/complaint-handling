@@ -48,6 +48,8 @@ Untuk mengulang dari nol: hentikan server, hapus folder `.pglite`, lalu jalankan
 | `LOGIN_IP_HEADER` | Opsional | Isi `cf-connecting-ip` bila domain lewat proxy Cloudflare. Kosong = memakai `x-forwarded-for` dari Vercel. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Opsional | Email ke anggota kasus (kasus baru / ditambahkan ke kasus). Untuk Amazon SES: host `email-smtp.<region>.amazonaws.com`, port 587, kredensial dari *SES → SMTP settings* (bukan IAM access key), pengirim dari identitas yang sudah diverifikasi. Kosongkan `SMTP_HOST` = tanpa email. |
 | `GOOGLE_CHAT_WEBHOOK_URL` | Opsional | Ping juga dikirim ke satu Space Google Chat lewat incoming webhook (Space › Apps & integrations › Webhooks). Isi `APP_URL` agar pesannya bertautan. Kosong = ping hanya di Pings aplikasi. |
+| `AUDY_INTAKE_API_KEY` | Opsional | Kunci untuk API tiket dari Audy AI Medical (`POST /api/tickets/intake`). Kosong = API mati (503). Lihat bagian [API tiket dari Audy AI Medical](#api-tiket-dari-audy-ai-medical). |
+| `AUDY_INTAKE_FALLBACK_BRANCH` | Opsional | Kode cabang (Master data → Cabang) untuk tiket Audy yang `clinic_code`-nya tidak dikenal. Kosong = tiket seperti itu ditolak 422. |
 | `APP_URL` | Ya bila email aktif | Alamat publik aplikasi (mis. `https://complaints.example.com`) untuk tautan di email. |
 
 Jangan isi `SEED_PASSWORD`, `SEED_ADMIN_EMAIL`, `ALLOW_DEMO_SEED`, atau `PGLITE_DIR` di Vercel: semuanya hanya untuk lokal.
@@ -94,7 +96,7 @@ Setiap pengguna punya satu role. Role menentukan:
 - Hak per menu (Lihat / Buat / Ubah / Hapus / Export / Approve). Approve pada Detail kasus berarti boleh menutup kasus. Export = tombol "Export semua (.xlsx)" di Dashboard, Pengguna, dan Cabang.
 - Hak per kartu di dalam menu: klik "kartu" di samping nama menu untuk mengatur tiap kartunya (baris └). Kartu hanya berlaku kalau menunya boleh dilihat. Daftar menu dan kartu ada di `MODULES` (`src/lib/rbac.ts`). Catat komplain, Pengguna, dan Cabang tidak dipecah karena isinya satu form / satu tabel.
 - Cakupan data komplain: kasus sendiri, cabang, area, atau semua cabang. Pengguna selalu bisa melihat kasus yang ia buat atau ia ikuti.
-- Otomatis masuk ke setiap kasus baru dalam cakupannya (mis. Tim Patrel).
+- Otomatis masuk ke setiap kasus baru dalam cakupannya (mis. SPV Patrel), dengan dua pengecualian: role **Patrel** hanya masuk ke kasus cabang yang ditugaskan kepadanya (Pengguna › Cabang), dan **Head of Patrel** serta **Asisten Manajer** hanya masuk ke kasus Hard / Special atau prioritas Critical / High.
 - "Data yang tampil" per menu (Dashboard, Kasus saya, Detail kasus): semua data dalam cakupan, atau data sendiri saja.
 
 Kebijakan perusahaan (bisa dimatikan di Role & hak akses): **komplain terbuka hanya terlihat oleh orang yang di-assign**. Role pengecualian (bawaan: Head of Patrel, SPV Patrel, IT Admin) melihat semua kasus dalam cakupannya; role lain hanya melihat kasus terbuka yang ia ikuti, sedangkan kasus yang sudah ditutup mengikuti cakupan datanya.
@@ -124,6 +126,7 @@ drizzle/              berkas migrasi SQL
 | `npm run dev` | server pengembangan |
 | `npm run build` | build produksi |
 | `npm run typecheck` / `npm run lint` | pemeriksaan kode |
+| `npm test` | tes otomatis (database PGlite di memori, tidak menyentuh `.pglite` atau Neon) |
 | `npm run db:generate` | buat migrasi baru setelah mengubah `src/db/schema.ts` |
 | `npm run db:migrate` | terapkan migrasi |
 | `npm run db:seed` / `npm run db:seed:demo` | data awal / data awal + contoh |
@@ -169,6 +172,39 @@ Integrasi Google Form dan Google Business Profile **belum tersambung lewat API**
 - **Ringkasan AI kasus** (opsional, aktif bila `ANTHROPIC_API_KEY` diisi): tombol di Detail kasus meringkas kronologi, percakapan, kompensasi, dan penyelesaian lewat Claude API (model bawaan `claude-opus-5-5`, ganti dengan `ANTHROPIC_MODEL`). Nama, telepon, No. MR, dan email pasien diganti placeholder sebelum dikirim; nama staf tetap dikirim. Hasil disimpan per kasus dan diberi tanda bila ada post baru sesudahnya.
 - **Pengingat SLA** (opsional, aktif bila `CRON_SECRET` diisi): Vercel Cron memanggil `/api/cron/sla` tiap hari pukul 08.00 WIB (`vercel.json`). Anggota kasus dan pemilik mendapat notifikasi in-app bila SLA solusi / penyelesaian tinggal < 24 jam atau terlewat, dan bila janji telepon balik terlewat. Tiap jenis pengingat dikirim sekali per kasus. Paket Vercel Hobby hanya boleh cron harian; di Pro jadwalnya bisa dibuat per jam.
 
+## API tiket dari Audy AI Medical
+
+Audy AI Medical (portal AI klinik, voice → SOAP) mengirim keluhan layanan yang terdeteksi saat konsultasi sebagai tiket baru. Kontrak lengkap ada di dokumen Audy `docs/API-COMPLAINT-HUB.md`.
+
+**Data pasien.** Database Complaint Hub ada di AS (Neon us-east-1), sedangkan data pasien wajib tinggal di Indonesia. Karena itu Audy hanya mengirim ringkasan yang sudah dianonimkan: tanpa nama, No. RM, kontak, audio, atau transkrip. Untuk menindaklanjuti, petugas memakai **referensi kunjungan** di kronologi kasus dan menanyakan detailnya ke admin medis cabang.
+
+### Mengaktifkan
+
+1. Buat kunci acak panjang, mis. `openssl rand -hex 32` (atau `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
+2. Di Vercel: **Settings → Environment Variables** (scope Production), isi `AUDY_INTAKE_API_KEY` dengan kunci itu. Untuk Preview pakai kunci lain. Redeploy.
+3. Samakan kode cabang: `clinic_code` dari Audy dicocokkan (tanpa beda huruf besar/kecil) dengan **Kode** di Master data → Cabang. Atur kode cabang di Audy (Pengguna & Akses → Cabang) agar sama. Opsional: isi `AUDY_INTAKE_FALLBACK_BRANCH` dengan kode cabang penampung (mis. kantor pusat) agar tiket dari kode yang belum dikenal tetap masuk; kronologinya diberi catatan untuk dipindah ke cabang yang benar.
+4. Berikan ke admin teknis Audy (lewat kanal aman, bukan chat grup): URL `https://<domain>/api/tickets/intake` dan kuncinya. Mereka mengisinya di Audy: **Integrasi CIS → Complaint Hub → Atur koneksi**.
+5. Ganti kunci tanpa downtime: isi dua kunci dipisah koma (`kunci-baru,kunci-lama`), perbarui di Audy, lalu hapus kunci lama.
+
+Lokal: isi `AUDY_INTAKE_API_KEY` di `.env.local`, jalankan `npm run dev`, lalu uji:
+
+```bash
+curl -i http://localhost:3000/api/tickets/intake \
+  -H "Authorization: Bearer $AUDY_INTAKE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: complaint-145494bb-effe-4af9-bb04-00f85396ed8d" \
+  -d '{"reference":"145494bb-effe-4af9-bb04-00f85396ed8d","category":"Waktu tunggu","summary":"Pasien mengeluhkan waktu tunggu hampir satu jam.","quote":"antrenya lama sekali","clinic_code":"KBS","occurred_at":"2027-01-05T10:45:00.000Z","source":"audy-ai-medical"}'
+```
+
+### Perilaku
+
+- `POST /api/tickets/intake`, header `Authorization: Bearer <kunci>` (dibandingkan constant-time), `Idempotency-Key` (wajib, maks. 200 karakter `A–Z a–z 0–9 . _ : -`), body JSON ≤ 16 KB:
+  `reference` (UUID), `category` (`Waktu tunggu`, `Biaya & pembayaran`, `Pelayanan staf`, `Pelayanan dokter`, `Hasil perawatan`, `Fasilitas & kebersihan`, `Lainnya`), `summary` (≤ 2000), `quote` (≤ 500 atau `null`), `clinic_code`, `occurred_at` (ISO 8601 dengan zona waktu), `source` (`audy-ai-medical`).
+- Respon: `201 {"ticket_no":"CMP-27-0123"}` untuk tiket baru; `200` dengan nomor yang sama bila `Idempotency-Key` sudah pernah dipakai (tidak membuat tiket ganda, juga bila dua permintaan datang bersamaan, dan tetap sama walau kasusnya sudah dihapus). Error berupa `{"error":"…"}`: `400` header/JSON salah, `401` kunci salah, `422` field tidak valid atau `clinic_code` tidak dikenal, `503` API belum diaktifkan, `500` gagal sementara (Audy mencoba ulang).
+- Tiket masuk ke alur biasa: sumber **Audy AI Medical** (tidak bisa dipilih di form Catat komplain), kategori *Klinis* untuk `Pelayanan dokter` / `Hasil perawatan` dan *Operasional* untuk lainnya, klasifikasi Mild, prioritas Medium, tanggal perawatan = tanggal kunjungan (WIB), pasien **belum teridentifikasi** (dilengkapi lewat *Identifikasi pasien* bila perlu). Judul kasus = baris pertama ringkasan; kronologi berisi kategori Audy, waktu kunjungan, ringkasan, kutipan, dan referensi kunjungan. Anggota otomatis, pemilik (PIC cabang), notifikasi, dan email berjalan seperti kasus biasa.
+- Kasus dibuat atas nama pengguna **Audy AI Medical** (`audy-ai-medical@integrasi.invalid`, role *Integrasi sistem* tanpa hak akses, tidak aktif, tidak bisa login), yang dibuat otomatis pada tiket pertama. Jangan dihapus atau diaktifkan.
+- Setiap tiket dicatat di tabel `intake_requests` (kunci idempotensi, referensi, nomor tiket) dan di audit log (`intake`).
+
 ## Belum termasuk
 
-Sinkron otomatis Google Form / Google Business Profile dan CIS (sengaja dilewati; data masuk lewat import CSV atau input manual).
+Sinkron otomatis Google Form / Google Business Profile dan CIS (sengaja dilewati, kecuali API tiket dari Audy AI Medical di atas; data masuk lewat import CSV atau input manual).

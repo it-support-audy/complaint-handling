@@ -13,6 +13,7 @@
     "db:admin": "tsx src/db/create-admin.ts",
     "db:setup": "npm run db:migrate && npm run db:seed",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "db:seed:demo": "tsx src/db/seed.ts --demo",
     "vercel-build": "npm run db:migrate && next build"
   },
