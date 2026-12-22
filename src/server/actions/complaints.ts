@@ -734,8 +734,21 @@ export async function updateCaseInfoAction(code: string, input: CaseInfoInput): 
   if (identify) changed.identified = [false, true];
   if (!Object.keys(changed).length) return { ok: true };
 
+  // A new branch, severity or priority can bring in people who auto-join (e.g. Head of Patrel for a case raised to Hard).
+  const rejoin = c.status === "open" && ("severity" in changed || "priority" in changed || "branchId" in changed);
+  const autoIds = rejoin ? await autoJoinUserIds(v.branchId, v) : [];
+  let newly: string[] = [];
   const now = new Date();
   await db.transaction(async (tx) => {
+    if (autoIds.length) {
+      const added = await tx
+        .insert(complaintMembers)
+        .values(autoIds.map((userId) => ({ complaintId: c.id, userId, auto: true, addedById: user.id, createdAt: now })))
+        .onConflictDoNothing()
+        .returning({ userId: complaintMembers.userId });
+      newly = added.map((a) => a.userId).filter((id) => id !== user.id);
+      if (newly.length) await tx.insert(notifications).values(newly.map((userId) => ({ userId, complaintId: c.id, kind: "assigned" as const, actorId: user.id, createdAt: now })));
+    }
     await tx
       .update(patients)
       .set({ name: v.patient.name, phone: v.patient.phone || null, mrNumber: v.patient.mrNumber || null, ...(identify ? { unidentified: false } : {}) })
@@ -758,6 +771,7 @@ export async function updateCaseInfoAction(code: string, input: CaseInfoInput): 
     await tx.insert(complaintPosts).values({ complaintId: c.id, authorId: user.id, kind: "system", body: `${identify ? "identified" : "edited"}:${user.name}`, createdAt: now });
     await tx.insert(auditLog).values({ userId: user.id, action: identify ? "identify" : "edit", entity: "complaint", entityId: c.code, detail: changed });
   });
+  if (newly.length) after(() => mailCaseMembers(c.id, newly, user.name, "added"));
   touch(c.code);
   return { ok: true };
 }
