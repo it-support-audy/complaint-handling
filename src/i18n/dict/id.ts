@@ -369,6 +369,8 @@ const id = {
     system: "Sistem",
     summary: "Ringkasan keluhan",
     chronology: "Konteks Keluhan / Kronologi",
+    editedBy: "Diubah oleh {name} · {time}",
+    edited: "diubah {time}",
     slaDone: "SLA penyelesaian ({sev} · {n} hari)",
     dueOn: "Batas {date}",
     conv: "Percakapan",

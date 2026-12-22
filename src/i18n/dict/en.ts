@@ -371,6 +371,8 @@ const en: Dict = {
     system: "System",
     summary: "Complaint summary",
     chronology: "Complaint context / Chronology",
+    editedBy: "Edited by {name} · {time}",
+    edited: "edited {time}",
     slaDone: "Resolution SLA ({sev} · {n} days)",
     dueOn: "Due {date}",
     conv: "Conversation",

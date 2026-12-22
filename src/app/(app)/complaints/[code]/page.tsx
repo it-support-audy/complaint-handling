@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
-import { RichText } from "@/components/rich-text";
 import { JoinCaseButton } from "@/components/call-out";
 import { AttachmentList } from "@/components/file-attach";
 import { Card, PRIORITY_TONE, Pill, SLA_TONE, HeaderToolsRow } from "@/components/ui";
@@ -15,13 +14,13 @@ import { docImageIds, type RichNode } from "@/lib/rich";
 import { doctorNames, activeUsers, branchesForUser } from "@/server/queries";
 import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
-import { CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
+import { ChronologyCard, CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
 import { CompensationCard, type CompItem } from "./compensation";
 import { EditCaseInfo, EditScore, type CaseInfo } from "./case-info";
 import { AiSummaryCard, type AiSummaryData } from "./ai-summary";
 import { aiEnabled } from "@/server/ai-summary";
 
-const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, compensations, caseSummaries } = schema;
+const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, compensations, caseSummaries, auditLog } = schema;
 
 /** What was filled in when the case was completed: taxonomy, chronology and solution, at a glance. */
 async function CompletionSummary({ k }: { k: typeof schema.completions.$inferSelect }) {
@@ -244,6 +243,7 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
       author: p.author?.name ?? t("case.system"),
       mine: p.author?.id === user.id,
       time: fmtDate(p.createdAt, locale, true),
+      edited: p.editedAt ? fmtDate(p.editedAt, locale, true) : null,
       body: p.kind === "system" ? systemText(p.body) : p.body,
       tag: p.tag,
       quote: parent ? { author: parent.author?.name ?? "", body: parent.body.slice(0, 160) } : null,
@@ -301,6 +301,15 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
     canFinish: x.status === "approved" && user.role.key === COMP_HANDLER_ROLE[x.type],
   }));
   const caseFiles = files.filter((f) => !f.postId && !inlineIds.has(f.id));
+  const chronoEdits = see("caseChrono")
+    ? await db
+        .select({ at: auditLog.createdAt, name: users.name })
+        .from(auditLog)
+        .leftJoin(users, eq(users.id, auditLog.userId))
+        .where(and(eq(auditLog.entityId, c.code!), eq(auditLog.entity, "complaint"), eq(auditLog.action, "edit_chronology")))
+        .orderBy(desc(auditLog.createdAt))
+        .limit(20)
+    : [];
   const tagged = (tag: "chronology" | "solution") =>
     c.posts
       .filter((p) => p.tag === tag && p.kind === "post")
@@ -416,12 +425,16 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
 
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_340px]">
         <div className="flex min-w-0 flex-col gap-4">
-          {!see("caseChrono") ? null : c.chronology ? (
-            <Card className="flex flex-col gap-2">
-              <h2 className="m-0 text-base font-extrabold">{t("case.chronology")}</h2>
-              <RichText doc={c.chronology as RichNode} />
+          {!see("caseChrono") ? null : c.chronology || c.chronologyText ? (
+            <ChronologyCard
+              code={c.code!}
+              doc={(c.chronology as RichNode | null) ?? null}
+              text={c.chronologyText}
+              canEdit={canEditInfo}
+              edits={chronoEdits.map((e) => ({ name: e.name ?? t("case.system"), time: fmtDate(e.at, locale, true) }))}
+            >
               <AttachmentList files={caseFiles} />
-            </Card>
+            </ChronologyCard>
           ) : caseFiles.length ? (
             <Card className="flex flex-col gap-2">
               <h2 className="m-0 text-base font-extrabold">{t("files.title")}</h2>

@@ -395,6 +395,50 @@ export async function setPostTagAction(postId: string, tag: "chronology" | "solu
   return { ok: true };
 }
 
+/** Edits the case's chronology. Every edit is kept in the audit log (who, when, the text before). */
+export async function editChronologyAction(code: string, input: unknown): Promise<Result> {
+  const user = await userWith("case", "E");
+  if (!user) return fail("common.forbidden");
+  const c = await visibleCase(user, code);
+  if (!c || (c.status !== "open" && user.team !== "patrel")) return fail("common.forbidden");
+  const doc = sanitizeDoc(input);
+  const text = docToText(doc).trim();
+  const imageIds = docImageIds(doc);
+  if (!text && !imageIds.length) return fail("log.errRequired");
+  if (JSON.stringify(doc) === JSON.stringify(c.chronology)) return { ok: true };
+  await db.transaction(async (tx) => {
+    await tx.update(complaints).set({ chronology: doc, chronologyText: text, updatedAt: new Date() }).where(eq(complaints.id, c.id));
+    await linkAttachments(tx, user.id, imageIds, { complaintId: c.id }, 30);
+    await tx.insert(auditLog).values({ userId: user.id, action: "edit_chronology", entity: "complaint", entityId: c.code, detail: { before: c.chronologyText } });
+  });
+  touch(c.code);
+  return { ok: true };
+}
+
+/** The author edits their own post while the case is open; the post shows "edited" with the time. */
+export async function editPostAction(postId: string, input: unknown): Promise<Result> {
+  const user = await userWith("caseThread", "V");
+  if (!user || !uuid.safeParse(postId).success) return fail("common.forbidden");
+  const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
+  if (!post || post.kind !== "post" || post.authorId !== user.id) return fail("common.forbidden");
+  const [c] = await db.select().from(complaints).where(withVisibility(user, "case", eq(complaints.id, post.complaintId)));
+  if (!c || c.status !== "open") return fail("common.forbidden");
+  const doc = sanitizeDoc(input);
+  const body = docToText(doc).trim().slice(0, 5000);
+  const imageIds = docImageIds(doc);
+  if (!body && !imageIds.length) return fail("common.failed");
+  await db.transaction(async (tx) => {
+    await tx
+      .update(complaintPosts)
+      .set({ body, doc: doc && (imageIds.length || hasFormatting(doc)) ? doc : null, editedAt: new Date() })
+      .where(eq(complaintPosts.id, post.id));
+    await linkAttachments(tx, user.id, imageIds, { complaintId: c.id, postId: post.id }, 30);
+    await tx.insert(auditLog).values({ userId: user.id, action: "edit_post", entity: "complaint", entityId: c.code, detail: { postId: post.id, before: post.body } });
+  });
+  touch(c.code);
+  return { ok: true };
+}
+
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** True when the document uses anything plain text cannot show (formatting, lists, tables…). */

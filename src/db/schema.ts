@@ -262,6 +262,8 @@ export const complaintPosts = pgTable(
     tag: postTagEnum("tag"),
     replyToId: uuid("reply_to_id").references((): AnyPgColumn => complaintPosts.id),
     createdAt: ts("created_at").notNull().defaultNow(),
+    /** Last time the author edited the post (each edit is also in the audit log). */
+    editedAt: ts("edited_at"),
   },
   (t) => [index("complaint_posts_complaint_idx").on(t.complaintId, t.createdAt)],
 );
@@ -353,7 +355,7 @@ export const auditLog = pgTable(
     detail: jsonb("detail"),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [index("audit_created_idx").on(t.createdAt)],
+  (t) => [index("audit_created_idx").on(t.createdAt), index("audit_entity_idx").on(t.entityId)],
 );
 
 /** Failed sign-ins per key ("email:…" / "ip:…") for login rate limiting. */

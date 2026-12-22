@@ -7,7 +7,8 @@ import { CallOutHost, CallOutTrigger } from "@/components/call-out";
 import { AttachmentList, FileAttach, type Attachment } from "@/components/file-attach";
 import { RichEditor, type RichEditorHandle } from "@/components/rich-editor";
 import { RichText } from "@/components/rich-text";
-import { docIsEmpty, type RichNode } from "@/lib/rich";
+import { docIsEmpty, textToDoc, type RichNode } from "@/lib/rich";
+import { ChronologyEditor } from "@/components/chronology-editor";
 import { Avatar, Button, Card, ErrorNote, Field, FieldError, Modal, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { CLASSIFICATIONS, FORM_SOURCES, PAYMENT_METHODS, PRIORITIES, ROOT_CAUSE_CATEGORIES, SEVERITY_LABEL, SOLUTION_TYPES, type Priority, type Severity, type Source } from "@/lib/domain";
@@ -18,6 +19,8 @@ import { draftRootCauseAction } from "@/server/actions/ai";
 import {
   addPostAction,
   completeCaseAction,
+  editChronologyAction,
+  editPostAction,
   handoverAction,
   removeMemberAction,
   setPostTagAction,
@@ -44,6 +47,52 @@ function useAction() {
       router.refresh();
     });
   return { pending, run };
+}
+
+/* ---------------- chronology ---------------- */
+
+export function ChronologyCard({ code, doc, text, canEdit, edits, children }: { code: string; doc: RichNode | null; text: string; canEdit: boolean; edits: { name: string; time: string }[]; children: ReactNode }) {
+  const { t } = useI18n();
+  const { pending, run } = useAction();
+  const [draft, setDraft] = useState<RichNode | null>(null);
+  const [editing, setEditing] = useState(false);
+  return (
+    <Card className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="m-0 text-base font-extrabold">{t("case.chronology")}</h2>
+        {canEdit && !editing ? (
+          <Button variant="outline" size="sm" onClick={() => (setDraft(null), setEditing(true))}>
+            {t("common.edit")}
+          </Button>
+        ) : null}
+      </div>
+      {editing ? (
+        <>
+          <ChronologyEditor initial={doc ?? textToDoc(text)} onChange={setDraft} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setEditing(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button disabled={pending || !draft || docIsEmpty(draft)} onClick={() => run(() => editChronologyAction(code, draft), () => setEditing(false))}>
+              {t("common.save")}
+            </Button>
+          </div>
+        </>
+      ) : doc ? (
+        <RichText doc={doc} />
+      ) : (
+        <p className="m-0 text-sm leading-relaxed whitespace-pre-wrap">{text}</p>
+      )}
+      {children}
+      {edits.length ? (
+        <ul className="m-0 flex list-none flex-col gap-0.5 border-t border-line p-0 pt-2 text-xs text-muted">
+          {edits.map((e, i) => (
+            <li key={i}>{t("case.editedBy", e)}</li>
+          ))}
+        </ul>
+      ) : null}
+    </Card>
+  );
 }
 
 /* ---------------- members ---------------- */
@@ -212,6 +261,8 @@ export type ThreadPost = {
   author: string;
   mine: boolean;
   time: string;
+  /** When the author last edited it, formatted. */
+  edited: string | null;
   body: string;
   doc: RichNode | null;
   tag: "chronology" | "solution" | null;
@@ -227,7 +278,7 @@ function escapeRegExp(s: string) {
 }
 
 /** Emoji picker and the "⋯" menu of one post. */
-function PostActions({ post, canPost, canTag, onReply, run }: { post: ThreadPost; canPost: boolean; canTag: boolean; onReply: () => void; run: (fn: () => Promise<Result>) => void }) {
+function PostActions({ post, canPost, canTag, onReply, onEdit, run }: { post: ThreadPost; canPost: boolean; canTag: boolean; onReply: () => void; onEdit?: () => void; run: (fn: () => Promise<Result>) => void }) {
   const { t } = useI18n();
   const [menu, setMenu] = useState<"" | "emoji" | "more">("");
   const close = () => setMenu("");
@@ -272,6 +323,11 @@ function PostActions({ post, canPost, canTag, onReply, run }: { post: ThreadPost
           {t("case.reply")}
         </button>
       ) : null}
+      {onEdit ? (
+        <button type="button" className="inline-flex min-h-8 cursor-pointer items-center px-2 text-brand" onClick={onEdit}>
+          {t("common.edit")}
+        </button>
+      ) : null}
       {canPost && canTag ? (
         <span className="relative">
           <button type="button" title={t("case.moreActions")} aria-label={t("case.moreActions")} onClick={() => setMenu(menu === "more" ? "" : "more")} className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-base font-extrabold text-muted hover:bg-chip">
@@ -313,6 +369,7 @@ export function Thread({ code, posts, members, canPost, canTag }: { code: string
   const [replyTo, setReplyTo] = useState<ThreadPost | null>(null);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [editorKey, setEditorKey] = useState(0);
+  const [editing, setEditing] = useState<{ id: string; doc: RichNode | null } | null>(null);
   const box = useRef<RichEditorHandle>(null);
   const empty = docIsEmpty(doc) && !files.length;
 
@@ -366,7 +423,10 @@ export function Thread({ code, posts, members, canPost, canTag }: { code: string
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold">{p.author}</span>
-                  <span className="text-xs text-muted">{p.time}</span>
+                  <span className="text-xs text-muted">
+                    {p.time}
+                    {p.edited ? ` · ${t("case.edited", { time: p.edited })}` : null}
+                  </span>
                   {p.tag ? <Pill tone={p.tag === "chronology" ? "purple" : "ok"} className="!py-0.5 !text-[11px] max-sm:!text-xs">{p.tag === "chronology" ? t("case.tagChrono") : t("case.tagSol")}</Pill> : null}
                 </div>
                 {p.quote ? (
@@ -374,7 +434,19 @@ export function Thread({ code, posts, members, canPost, canTag }: { code: string
                     <strong>{p.quote.author}</strong>: {p.quote.body}
                   </div>
                 ) : null}
-                {p.doc ? (
+                {editing?.id === p.id ? (
+                  <div className="flex flex-col gap-2">
+                    <RichEditor label={t("common.edit")} minHeight={90} initial={p.doc ?? textToDoc(p.body)} onChange={(doc) => setEditing({ id: p.id, doc })} />
+                    <div className="flex justify-end gap-2">
+                      <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
+                        {t("common.cancel")}
+                      </Button>
+                      <Button size="sm" disabled={pending || !editing.doc || docIsEmpty(editing.doc)} onClick={() => run(() => editPostAction(p.id, editing.doc), () => setEditing(null))}>
+                        {t("common.save")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : p.doc ? (
                   <RichText doc={p.doc} highlight={withMentions} className="rich text-sm leading-relaxed break-words" />
                 ) : p.body ? (
                   <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-wrap">{withMentions(p.body)}</p>
@@ -385,6 +457,7 @@ export function Thread({ code, posts, members, canPost, canTag }: { code: string
                   canPost={canPost}
                   canTag={canTag}
                   run={run}
+                  onEdit={p.mine && canPost && !editing ? () => setEditing({ id: p.id, doc: null }) : undefined}
                   onReply={() => {
                     setReplyTo(p);
                     box.current?.focus();
