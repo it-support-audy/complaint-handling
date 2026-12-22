@@ -193,15 +193,9 @@ const newComplaintSchema = z.object({
   origin: z.object({ kind: z.enum(["survey", "review"]), id: uuid }).nullable().optional(),
   extraMemberIds: z.array(uuid).max(30),
   attachmentIds: z.array(uuid).max(5).optional().default([]),
-  /** "Call back today before 17:00" was promised to the patient. */
-  callback: z.boolean().optional().default(false),
+  /** What was promised to the patient about calling back, in free text. */
+  callback: z.string().trim().max(300).optional().default(""),
 });
-
-/** Today 17:00 in Jakarta. */
-function callbackDeadline(now = new Date()) {
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(now);
-  return new Date(`${day}T17:00:00+07:00`);
-}
 
 export async function createComplaintAction(input: z.input<typeof newComplaintSchema>): Promise<Result<{ code: string; canOpen: boolean }>> {
   const user = await userWith("log", "C");
@@ -253,7 +247,7 @@ export async function createComplaintAction(input: z.input<typeof newComplaintSc
   await linkAttachments(db, user.id, v.attachmentIds, { complaintId: id });
   // Images pasted into the chronology belong to the case too (not listed as separate files).
   await linkAttachments(db, user.id, docImageIds(doc), { complaintId: id }, 30);
-  if (v.callback) await db.update(complaints).set({ callbackDueAt: callbackDeadline() }).where(eq(complaints.id, id));
+  if (v.callback) await db.update(complaints).set({ callbackNote: v.callback }).where(eq(complaints.id, id));
   touch(code);
   return { ok: true, code, canOpen: can(user.role.permissions, "case", "V") };
 }

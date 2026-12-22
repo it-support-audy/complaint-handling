@@ -112,6 +112,8 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
       </Card>
     );
   }
+  // Older cases got a copy of the logged chronology as the reporter's first post; the chronology card already shows it.
+  c.posts = c.posts.filter((p) => !(p.tag === "chronology" && p.authorId === c.createdById && p.createdAt.getTime() === c.createdAt.getTime()));
 
   const perms = user.role.permissions;
   const open = c.status === "open";
@@ -387,6 +389,11 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
         <Card className="flex flex-wrap items-center gap-2 !bg-[#FFF8E8] !py-3 text-sm">
           <strong>📞 {t("case.callbackDue", { time: fmtDate(c.callbackDueAt, locale, true) })}</strong>
           {c.callbackDueAt < now ? <Pill tone="breach">{t("case.callbackLate")}</Pill> : null}
+        </Card>
+      ) : null}
+      {open && c.callbackNote && c.stage === 0 ? (
+        <Card className="!bg-[#FFF8E8] !py-3 text-sm">
+          <strong>📞 {t("case.callbackNote")}</strong> <span className="whitespace-pre-wrap">{c.callbackNote}</span>
         </Card>
       ) : null}
 

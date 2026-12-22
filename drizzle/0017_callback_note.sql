@@ -1,0 +1,1 @@
+ALTER TABLE "complaints" ADD COLUMN "callback_note" text;

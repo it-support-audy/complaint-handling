@@ -208,8 +208,10 @@ export const complaints = pgTable(
       .references(() => users.id),
     resolveDueAt: ts("resolve_due_at").notNull(),
     closedAt: ts("closed_at"),
-    /** "Call back today before 17:00" promised to the patient while logging. */
+    /** Older cases: "call back today before 17:00" promised while logging (drives the cbLate reminder). */
     callbackDueAt: ts("callback_due_at"),
+    /** Call-back promise to the patient, free text, entered while logging. */
+    callbackNote: text("callback_note"),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },

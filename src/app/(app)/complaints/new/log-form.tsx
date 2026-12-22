@@ -71,7 +71,7 @@ export function LogForm({
 
   const [autoMembers, setAutoMembers] = useState<{ id: string; name: string; away: "leave" | "dayoff" | null }[]>([]);
   const [files, setFiles] = useState<Attachment[]>([]);
-  const [callback, setCallback] = useState(false);
+  const [callback, setCallback] = useState("");
   const [extra, setExtra] = useState<string[]>([]);
 
   // Patient search, debounced.
@@ -347,13 +347,9 @@ export function LogForm({
           ) : null}
         </Group>
 
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-canvas p-3 text-sm">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--color-brand)]" checked={callback} onChange={(e) => setCallback(e.target.checked)} />
-          <span className="flex flex-col">
-            <span className="font-bold">{t("log.callback")}</span>
-            <span className="text-xs text-muted">{t("log.callbackHint")}</span>
-          </span>
-        </label>
+        <Field label={t("log.callback")} hint={t("log.callbackHint")}>
+          <input className={inputCls} value={callback} maxLength={300} placeholder={t("log.callbackPh")} onChange={(e) => setCallback(e.target.value)} />
+        </Field>
 
         <ErrorNote>{error}</ErrorNote>
         <div className="flex justify-end gap-2">

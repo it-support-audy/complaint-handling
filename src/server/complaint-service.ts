@@ -2,7 +2,7 @@ import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { slaDue, type Category, type Priority, type Severity, type Source } from "@/lib/domain";
 
-const { complaints, complaintMembers, complaintPosts, stageLog, notifications, patients, branches, users, roles, userBranches } =
+const { complaints, complaintMembers, stageLog, notifications, patients, branches, users, roles, userBranches } =
   schema;
 
 export type NewComplaintInput = {
@@ -121,15 +121,6 @@ export async function createComplaintRecord(input: NewComplaintInput, inTx?: InT
       })),
     );
     await tx.insert(stageLog).values({ complaintId: row.id, stage: 0, byUserId: input.createdById, createdAt: now });
-    if (input.chronologyText.trim()) {
-      await tx.insert(complaintPosts).values({
-        complaintId: row.id,
-        authorId: input.createdById,
-        body: input.chronologyText.trim(),
-        tag: "chronology",
-        createdAt: now,
-      });
-    }
     const notify = [...memberIds.keys()].filter((id) => id !== input.createdById);
     if (notify.length) {
       await tx.insert(notifications).values(

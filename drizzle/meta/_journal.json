@@ -120,6 +120,13 @@
       "when": 1797924766668,
       "tag": "0016_asman_auto_join",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797928491846,
+      "tag": "0017_callback_note",
+      "breakpoints": true
     }
   ]
 }
