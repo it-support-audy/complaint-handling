@@ -102,3 +102,37 @@ test("a case renumbered by hand does not stop new cases, and does not count for 
     assert.equal((await create()).code, next(2 + i));
   }
 });
+
+test("deleting a complaint removes all of it, keeps a patient with other cases, and retires its number", async () => {
+  const { db, schema } = await import("@/db");
+  const { createComplaintRecord, deleteComplaintRecord } = await import("./complaint-service");
+  const { eq } = await import("drizzle-orm");
+  const create = (patient: { id: string } | { name: string; phone: null; mrNumber: null }) =>
+    createComplaintRecord({ source: "gr", category: "ops", severity: "mild", priority: "low", summary: "Dihapus", chronology: null, chronologyText: "", branchId: ids.kemang, treatmentDate: null, patient, extraMemberIds: [ids.akmal], createdById: ids.spv });
+  const patientOf = async (id: string) => (await db.select().from(schema.complaints).where(eq(schema.complaints.id, id)))[0].patientId;
+  const patientExists = async (id: string) => (await db.select().from(schema.patients).where(eq(schema.patients.id, id))).length === 1;
+
+  const a = await create({ name: "Dua kasus", phone: null, mrNumber: null });
+  const patientId = await patientOf(a.id);
+  const b = await create({ id: patientId });
+  const [post] = await db.insert(schema.complaintPosts).values({ complaintId: b.id, authorId: ids.spv, body: "x" }).returning();
+  await db.insert(schema.complaintPosts).values({ complaintId: b.id, authorId: ids.akmal, body: "y", replyToId: post.id });
+  await db.insert(schema.attachments).values({ complaintId: b.id, postId: post.id, name: "a.png", mime: "image/png", size: 1, data: Buffer.from("x"), uploadedById: ids.spv });
+  const [review] = await db.insert(schema.googleReviews).values({ branchId: ids.kemang, author: "R", rating: 1, reviewedAt: new Date(), complaintId: b.id }).returning();
+
+  await deleteComplaintRecord(b.id, ids.spv);
+  for (const table of [schema.complaintMembers, schema.complaintPosts, schema.stageLog, schema.notifications, schema.attachments]) {
+    assert.equal((await db.select().from(table).where(eq(table.complaintId, b.id))).length, 0);
+  }
+  assert.equal(await patientExists(patientId), true, "the patient still has case A");
+  const [kept] = await db.select().from(schema.googleReviews).where(eq(schema.googleReviews.id, review.id));
+  assert.equal(kept.complaintId, null, "the review stays and can be raised again");
+  const [log] = await db.select().from(schema.auditLog).where(eq(schema.auditLog.entityId, b.code));
+  assert.equal(log.action, "delete");
+  assert.equal(log.userId, ids.spv);
+
+  await deleteComplaintRecord(a.id, ids.spv);
+  assert.equal(await patientExists(patientId), false, "no case left");
+  const c = await create({ name: "Baru", phone: null, mrNumber: null });
+  assert.equal(Number(c.code.slice(7)), Number(b.code.slice(7)) + 1, "the number of a deleted case is not used again");
+});

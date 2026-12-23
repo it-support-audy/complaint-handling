@@ -9,7 +9,7 @@ import { Card, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { SEVERITIES } from "@/lib/domain";
 import { monthKey, monthLabel, monthsBetween } from "@/lib/period";
-import { can, hasCards, type ModuleKey } from "@/lib/rbac";
+import { COMPLAINT_DELETE_ROLE, can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { fetchHistory, handledBy, historyQuery, historyStatus, isUnobjective, readHistoryFilter } from "@/server/history";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
@@ -209,7 +209,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       {see("historyList") ? (
         <Card className="flex flex-col gap-3">
           <h2 className="m-0 text-base font-extrabold">{t(f.unobjective ? "history.listUnobjective" : "history.listTitle")}</h2>
-          <HistoryTable items={items} canEdit={can(perms, "perfTax", "E")} />
+          <HistoryTable items={items} canEdit={can(perms, "perfTax", "E")} canDelete={user.role.key === COMPLAINT_DELETE_ROLE} />
         </Card>
       ) : null}
     </>

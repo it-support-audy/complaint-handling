@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useState } from "react";
-import { Pill, btnCls, cn } from "@/components/ui";
+import { useRouter } from "next/navigation";
+import { Fragment, useState, useTransition } from "react";
+import { Button, ErrorNote, Modal, Pill, btnCls, cn } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { fmtDate } from "@/i18n/shared";
 import { rupiah } from "@/lib/domain";
+import { deleteComplaintAction } from "@/server/actions/complaints";
 
 export type HistoryItem = {
   code: string;
@@ -36,10 +38,11 @@ const STATUS_TONE = { done: "ok", running: "mild", overdue: "breach" } as const;
 const CLASS_TONE: Record<string, "mild" | "hard" | "special"> = { Mild: "mild", Hard: "hard", "Special Case": "special" };
 const PAGE = 50;
 
-export function HistoryTable({ items, canEdit }: { items: HistoryItem[]; canEdit: boolean }) {
+export function HistoryTable({ items, canEdit, canDelete }: { items: HistoryItem[]; canEdit: boolean; canDelete: boolean }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
+  const [deleting, setDeleting] = useState<HistoryItem | null>(null);
   if (!items.length) return <p className="m-0 text-sm text-muted">{t("history.empty")}</p>;
   const cols = ["thInput", "thId", "thTreatDate", "thSource", "thPatient", "thBranch", "thDoctor", "thSpec", "thType", "thClass", "thUnit", "thDomain", "thCat", "thStatus", "thScore", "thTrx", "thFeedback", ""];
   return (
@@ -91,6 +94,11 @@ export function HistoryTable({ items, canEdit }: { items: HistoryItem[]; canEdit
                         {t("perf.change")}
                       </Link>
                     ) : null}
+                    {canDelete ? (
+                      <button type="button" className={cn(btnCls("outline", "sm"), "ml-2 !text-special")} aria-label={t("history.deleteOf", { code: r.code })} onClick={() => setDeleting(r)}>
+                        {t("common.delete")}
+                      </button>
+                    ) : null}
                   </td>
                 </tr>
                 {open === r.code ? (
@@ -115,7 +123,47 @@ export function HistoryTable({ items, canEdit }: { items: HistoryItem[]; canEdit
           {t("history.more", { n: items.length - shown })}
         </button>
       ) : null}
+      {deleting ? <DeleteDialog item={deleting} onClose={() => setDeleting(null)} /> : null}
     </div>
+  );
+}
+
+/** Rows look alike and there is no undo, so the dialog names the case before it is deleted. */
+function DeleteDialog({ item, onClose }: { item: HistoryItem; onClose: () => void }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [error, setError] = useState("");
+  return (
+    <Modal title={t("history.deleteTitle", { code: item.code })} onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-0.5 rounded-xl bg-canvas p-3 text-sm">
+          <strong>{item.summary}</strong>
+          <span className="text-soft">{[item.patient, item.branch].join(" · ")}</span>
+        </div>
+        <p className="m-0 text-sm">{t("history.deleteText")}</p>
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() =>
+              start(async () => {
+                const res = await deleteComplaintAction(item.code);
+                if (!res.ok) return setError(t(res.error));
+                onClose();
+                router.refresh();
+              })
+            }
+          >
+            {t("history.deleteYes")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

@@ -27,11 +27,11 @@ import {
   jakartaDay,
   type Priority,
   type Severity, awayReason } from "@/lib/domain";
-import { SCORE_EDITOR_ROLE, can, type Action, type ModuleKey } from "@/lib/rbac";
+import { COMPLAINT_DELETE_ROLE, SCORE_EDITOR_ROLE, can, type Action, type ModuleKey } from "@/lib/rbac";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
 import { guarded } from "@/server/guard";
-import { autoJoinUserIds, createComplaintRecord } from "@/server/complaint-service";
+import { autoJoinUserIds, createComplaintRecord, deleteComplaintRecord } from "@/server/complaint-service";
 import { branchesForUser } from "@/server/queries";
 import { getCurrentUser, withVisibility, type CurrentUser } from "@/server/session";
 
@@ -1015,4 +1015,19 @@ async function editScore(code: string, input: ScoreInput): Promise<Result<{ tota
   touch(c.code);
   revalidatePath("/performance");
   return { ok: true, total };
+}
+
+/* ---------------- delete a complaint ---------------- */
+
+/** IT Admin only: deletes a complaint and everything in it for good. */
+export async function deleteComplaintAction(code: string): Promise<Result> {
+  return guarded(async () => {
+    const user = await getCurrentUser();
+    if (!user || user.role.key !== COMPLAINT_DELETE_ROLE) return fail("common.forbidden");
+    const c = await visibleCase(user, code);
+    if (!c) return fail("case.notFound");
+    await deleteComplaintRecord(c.id, user.id);
+    touch(c.code);
+    return { ok: true };
+  });
 }

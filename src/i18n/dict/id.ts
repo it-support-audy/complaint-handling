@@ -897,6 +897,10 @@ const id = {
     rRoot: "Root cause",
     notClosed: "Kasus belum diselesaikan.",
     more: "Tampilkan lebih banyak ({n} lagi)",
+    deleteOf: "Hapus {code}",
+    deleteTitle: "Hapus kasus {code}?",
+    deleteText: "Kasus dihapus permanen beserta percakapan, lampiran, kompensasi, dan laporan penutupannya. Data pasien ikut dihapus bila tidak punya kasus lain. Tindakan ini tidak bisa dibatalkan.",
+    deleteYes: "Hapus permanen",
   },
   survey: {
     sheetBranchHint: "Pilih cabang bila sheet ini khusus satu cabang (semua baris masuk ke cabang itu). Kosongkan bila satu sheet untuk semua cabang dan cabang dibaca dari kolom Cabang.",
