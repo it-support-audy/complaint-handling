@@ -15,12 +15,13 @@ import {
   type PlaceHit,
   type TestState,
 } from "@/server/integrations";
+import { checkDrive, moveFiles } from "@/server/drive";
 import { refreshLocations, saveLocationBranches, type SyncCode } from "@/server/review-sync";
 import { hint, open, seal } from "@/server/secret-box";
 import { getCurrentUser, type CurrentUser } from "@/server/session";
 
 /** Integrations hold company-wide credentials: each one is managed only by roles that were given its card. */
-const CARD = { chat: "integChat", places: "integPlaces", gbp: "integGbp" } as const;
+const CARD = { chat: "integChat", places: "integPlaces", gbp: "integGbp", drive: "integGbp" } as const;
 async function admin(which: keyof typeof CARD): Promise<CurrentUser | null> {
   const user = await getCurrentUser();
   return user && can(user.role.permissions, CARD[which], "V") ? user : null;
@@ -101,6 +102,7 @@ async function doSaveGbp(input: z.input<typeof gbpSchema>): Promise<Res<{ test?:
   if (!clientId || !secret) return { ok: false, error: "integ.errEmpty" };
   // A different OAuth client invalidates the old token: it was issued to the old client.
   const sameClient = s.gbp?.clientId === clientId;
+  if (!sameClient && s.drive?.refreshToken) return { ok: false, error: "integ.errDriveFirst" };
   const token = v.data.refreshToken || (sameClient ? open(s.gbp?.refreshToken) : null) || "";
   let test: TestState | undefined;
   let summary: GbpSummary | undefined;
@@ -185,6 +187,46 @@ async function doSaveLocations(input: z.input<typeof pairsSchema>): Promise<Res>
   return { ok: true };
 }
 
+/* ---------------- Google Drive ---------------- */
+
+export async function testDriveAction(): Promise<Res<{ test: TestState }>> {
+  return guarded(async () => {
+    if (!(await admin("drive"))) return forbidden;
+    const test = await checkDrive();
+    if (!test) return { ok: false as const, error: "integ.errNotConnected" };
+    done();
+    return { ok: true as const, test };
+  });
+}
+
+/** Moves files uploaded before Drive was connected; the page calls again while some are `left`. */
+export async function moveFilesAction(): Promise<Res<{ moved: number; left: number; test: TestState | null }>> {
+  return guarded(async () => {
+    const user = await admin("drive");
+    if (!user) return forbidden;
+    const r = await moveFiles({ all: true, budgetMs: 25_000 });
+    if (!r) return { ok: false as const, error: "integ.errNotConnected" };
+    if (r.moved) await audit(user, "integration.move_files", "drive", null, { moved: r.moved, left: r.left });
+    done();
+    return { ok: true as const, moved: r.moved, left: r.left, test: r.error };
+  });
+}
+
+/** Forgets the Google account. The files stay in its Drive and open again once it is reconnected. */
+export async function disconnectDriveAction(): Promise<Res> {
+  return guarded(async () => {
+    const user = await admin("drive");
+    if (!user) return forbidden;
+    const s = await getIntegrations();
+    if (s.drive) {
+      await saveIntegrations({ ...s, drive: { email: s.drive.email, folderId: s.drive.folderId } });
+      await audit(user, "integration.disconnect", "drive", null);
+    }
+    done();
+    return { ok: true as const };
+  });
+}
+
 /* ---------------- Google Chat ---------------- */
 
 /** Sends a test message to the pasted webhook (or the saved one) and saves it when it works. */
@@ -218,6 +260,7 @@ async function doRemoveIntegration(which: "places" | "gbp" | "chat"): Promise<Re
   const user = await admin(which);
   if (!user) return forbidden;
   const s = await getIntegrations();
+  if (which === "gbp" && s.drive?.refreshToken) return { ok: false, error: "integ.errDriveFirst" };
   delete s[which];
   await saveIntegrations(s);
   await audit(user, "integration.remove", which, null);

@@ -16,6 +16,9 @@ export type TestCode =
   | "invalidGrant"
   | "denied"
   | "badWebhook"
+  | "driveFull"
+  | "driveScope"
+  | "driveAccount"
   | "network"
   | "http";
 export type TestState = { ok: boolean; code: TestCode; detail: string; at: string };
@@ -25,6 +28,8 @@ export type Integrations = {
   places?: { key: string; hint: string; test?: TestState };
   gbp?: { clientId: string; clientSecret: string; secretHint: string; refreshToken?: string; email?: string; connectedAt?: string; test?: TestState };
   chat?: { webhook: string; hint: string; test?: TestState };
+  /** Uses the OAuth client of `gbp`. E-mail and folder are kept after disconnecting: the files are still there. */
+  drive?: { refreshToken?: string; email?: string; folderId?: string; connectedAt?: string; test?: TestState };
 };
 
 export async function getIntegrations(): Promise<Integrations> {

@@ -30,6 +30,7 @@ import {
 import { COMPLAINT_DELETE_ROLE, SCORE_EDITOR_ROLE, can, type Action, type ModuleKey } from "@/lib/rbac";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
+import { moveFiles, removeFromDrive } from "@/server/drive";
 import { guarded } from "@/server/guard";
 import { autoJoinUserIds, createComplaintRecord, deleteComplaintRecord } from "@/server/complaint-service";
 import { branchesForUser } from "@/server/queries";
@@ -67,6 +68,11 @@ async function systemPost(complaintId: string, authorId: string, key: string, ar
 function touch(code: string | null) {
   revalidatePath("/", "layout");
   if (code) revalidatePath(`/complaints/${code}`);
+}
+
+/** Files just linked to a case go to Google Drive once the answer is sent; without Drive nothing happens. */
+function storeFiles(...ids: string[][]) {
+  if (ids.some((x) => x.length)) after(() => moveFiles());
 }
 
 /* ---------------- log a complaint ---------------- */
@@ -154,6 +160,7 @@ async function mergeIntoCase(input: z.input<typeof mergeSchema>): Promise<Result
       await tx.insert(notifications).values(others.map((m) => ({ userId: m.userId, complaintId: c.id, kind: "merged" as const, actorId: user.id })));
     }
   });
+  storeFiles(docImageIds(mergedDoc));
   touch(c.code);
   return { ok: true, code: c.code!, canOpen: can(user.role.permissions, "case", "V") };
 }
@@ -256,6 +263,7 @@ async function createComplaint(input: z.input<typeof newComplaintSchema>): Promi
   await linkAttachments(db, user.id, v.attachmentIds, { complaintId: id });
   // Images pasted into the chronology belong to the case too (not listed as separate files).
   await linkAttachments(db, user.id, docImageIds(doc), { complaintId: id }, 30);
+  storeFiles(v.attachmentIds, docImageIds(doc));
   if (v.callback) await db.update(complaints).set({ callbackNote: v.callback }).where(eq(complaints.id, id));
   touch(code);
   return { ok: true, code, canOpen: can(user.role.permissions, "case", "V") };
@@ -369,6 +377,7 @@ async function addPost(input: z.input<typeof postSchema>): Promise<Result> {
       await tx.insert(notifications).values(mentioned.map((m) => ({ userId: m.id, complaintId: c.id, kind: "mention" as const, actorId: user.id })));
     }
   });
+  storeFiles(v.attachmentIds, imageIds);
   touch(c.code);
   return { ok: true };
 }
@@ -436,6 +445,7 @@ async function editChronology(code: string, input: unknown): Promise<Result> {
     await linkAttachments(tx, user.id, imageIds, { complaintId: c.id }, 30);
     await tx.insert(auditLog).values({ userId: user.id, action: "edit_chronology", entity: "complaint", entityId: c.code, detail: { before: c.chronologyText } });
   });
+  storeFiles(imageIds);
   touch(c.code);
   return { ok: true };
 }
@@ -464,6 +474,7 @@ async function editPost(postId: string, input: unknown): Promise<Result> {
     await linkAttachments(tx, user.id, imageIds, { complaintId: c.id, postId: post.id }, 30);
     await tx.insert(auditLog).values({ userId: user.id, action: "edit_post", entity: "complaint", entityId: c.code, detail: { postId: post.id, before: post.body } });
   });
+  storeFiles(imageIds);
   touch(c.code);
   return { ok: true };
 }
@@ -1026,7 +1037,8 @@ export async function deleteComplaintAction(code: string): Promise<Result> {
     if (!user || user.role.key !== COMPLAINT_DELETE_ROLE) return fail("common.forbidden");
     const c = await visibleCase(user, code);
     if (!c) return fail("case.notFound");
-    await deleteComplaintRecord(c.id, user.id);
+    const driveIds = await deleteComplaintRecord(c.id, user.id);
+    if (driveIds.length) after(() => removeFromDrive(driveIds, c.code, user.id));
     touch(c.code);
     return { ok: true };
   });

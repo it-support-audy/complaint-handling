@@ -3,18 +3,23 @@
 import { useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, ErrorNote, Field, Pill, btnCls, cn, inputCls } from "@/components/ui";
+import { fmtSize } from "@/components/file-attach";
 import { useI18n } from "@/i18n/client";
 import { fmtDate } from "@/i18n/shared";
 import { copyText } from "@/lib/clipboard";
 import {
+  disconnectDriveAction,
   disconnectGbpAction,
+  moveFilesAction,
   removeIntegrationAction,
   saveChatAction,
   saveGbpAction,
   savePlacesAction,
+  testDriveAction,
   testGbpAction,
   testPlacesAction,
 } from "@/server/actions/integrations";
+import type { DriveFiles } from "@/server/drive";
 import type { GbpSummary, PlaceHit, TestState } from "@/server/integrations";
 import type { LocationView } from "@/server/review-sync";
 import { GbpLocations } from "./gbp-locations";
@@ -24,6 +29,7 @@ export type IntegView = {
   show: { chat: boolean; places: boolean; gbp: boolean };
   places: { hint: string; test: TestState | null } | null;
   gbp: { clientId: string; secretHint: string; connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null } | null;
+  drive: { connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null; files: DriveFiles } | null;
   locations: LocationView[];
   branches: { id: string; name: string }[];
   chat: { hint: string; test: TestState | null } | null;
@@ -31,6 +37,7 @@ export type IntegView = {
   redirectUri: string;
   oauthPossible: boolean;
   notice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | null;
+  driveNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "account" | null;
 };
 
 const PLAYGROUND = "https://developers.google.com/oauthplayground";
@@ -114,10 +121,16 @@ export function IntegrationsClient({ view }: { view: IntegView }) {
           <ErrorNote>{t(`integ.notice.${view.notice}`)}</ErrorNote>
         )
       ) : null}
+      {view.driveNotice === "connected" ? (
+        <p className="m-0 rounded-xl bg-ok-soft px-3 py-2 text-[13px] font-semibold text-ok">{t("integ.drive.connected")}</p>
+      ) : view.driveNotice ? (
+        <ErrorNote>{view.driveNotice === "account" ? t("integ.code.driveAccount") : view.driveNotice === "failed" ? t("integ.drive.failed") : t(`integ.notice.${view.driveNotice}`)}</ErrorNote>
+      ) : null}
       <p className="m-0 text-[13px] text-muted">{t("integ.secretNote")}</p>
       {view.show.chat ? <ChatSection view={view} /> : null}
       {view.show.places ? <PlacesSection view={view} /> : null}
       {view.show.gbp ? <GbpSection view={view} /> : null}
+      {view.drive ? <DriveSection view={view} drive={view.drive} /> : null}
     </div>
   );
 }
@@ -385,6 +398,104 @@ function GbpSection({ view }: { view: IntegView }) {
   );
 }
 
+/* ---------------- Google Drive ---------------- */
+
+function DriveSection({ view, drive }: { view: IntegView; drive: NonNullable<IntegView["drive"]> }) {
+  const { t, locale } = useI18n();
+  const router = useRouter();
+  const [err, setErr] = useState("");
+  const [progress, setProgress] = useState<number | null>(null);
+  const [pending, start] = useTransition();
+  const { files } = drive;
+  const move = () =>
+    start(async () => {
+      setErr("");
+      let total = 0;
+      setProgress(0);
+      // Each call moves files for up to 25 seconds; go on until none is left or none could be moved.
+      for (;;) {
+        const r = await moveFilesAction().catch(() => null);
+        if (!r?.ok) setErr(t(r?.error ?? "common.failed"));
+        else setProgress((total += r.moved));
+        if (!r?.ok || r.test || !r.left || !r.moved) break;
+      }
+      setProgress(null);
+      router.refresh();
+    });
+  return (
+    <Section id="drive" title={t("integ.drive.title")} sub={t("integ.drive.sub")} status={<Status configured={drive.connected || Boolean(drive.test)} test={drive.test} />}>
+      <Steps title={t("integ.drive.howTo")}>
+        <li>{t("integ.drive.s1")}</li>
+        <li>{t("integ.drive.s2")}</li>
+        <li>{t("integ.drive.s3")}</li>
+        <li>{t("integ.drive.s4")}</li>
+        <li>
+          {t("integ.drive.s5")}
+          <CopyField value={view.redirectUri} />
+        </li>
+        <li>{t("integ.drive.s6")}</li>
+      </Steps>
+      {drive.connected ? (
+        <p className="m-0 text-[13px] text-soft">
+          {drive.email ? t("integ.gbpAs", { email: drive.email }) : t("integ.stOk")}
+          {drive.connectedAt ? ` · ${fmtDate(drive.connectedAt, locale, true)}` : ""}
+        </p>
+      ) : drive.email && files.moved ? (
+        <ErrorNote>{t("integ.drive.lost", { n: files.moved, email: drive.email })}</ErrorNote>
+      ) : null}
+      <p className="m-0 text-[13px]">
+        {t("integ.drive.count", { moved: files.moved, waiting: files.waiting, size: files.waiting ? fmtSize(files.waitingBytes) : "0 KB" })}
+      </p>
+      <TestNote test={drive.test} />
+      <ErrorNote>{err}</ErrorNote>
+      <div className="flex flex-wrap items-center gap-2">
+        {view.gbp && view.oauthPossible ? (
+          <a href="/api/integrations/google/start?for=drive" className={cn(btnCls("primary"), "!bg-navy")}>
+            {drive.connected ? t("integ.gbpReconnect") : t("integ.drive.connect")}
+          </a>
+        ) : null}
+        {drive.connected ? (
+          <>
+            {files.waiting ? (
+              <Button disabled={pending} onClick={move}>
+                {progress === null ? t("integ.drive.move", { n: files.waiting }) : t("integ.drive.moving", { n: progress })}
+              </Button>
+            ) : null}
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() =>
+                start(async () => {
+                  setErr("");
+                  const r = await testDriveAction();
+                  if (!r.ok) return setErr(t(r.error));
+                  router.refresh();
+                })
+              }
+            >
+              {t("integ.test")}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={pending}
+              onClick={() =>
+                window.confirm(t(files.moved ? "integ.drive.disconnectFiles" : "integ.drive.disconnectConfirm", { n: files.moved })) &&
+                start(async () => {
+                  await disconnectDriveAction();
+                  router.refresh();
+                })
+              }
+            >
+              {t("integ.disconnect")}
+            </Button>
+          </>
+        ) : null}
+      </div>
+      {!view.gbp ? <p className="m-0 text-xs text-muted">{t("integ.drive.needClient")}</p> : !view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.drive.needHttps")}</p> : null}
+    </Section>
+  );
+}
+
 function RemoveButton({ which }: { which: "places" | "gbp" | "chat" }) {
   const { t } = useI18n();
   const router = useRouter();
@@ -397,7 +508,8 @@ function RemoveButton({ which }: { which: "places" | "gbp" | "chat" }) {
       onClick={() =>
         window.confirm(t("integ.removeConfirm")) &&
         start(async () => {
-          await removeIntegrationAction(which);
+          const r = await removeIntegrationAction(which);
+          if (!r.ok) return window.alert(t(r.error));
           router.refresh();
         })
       }

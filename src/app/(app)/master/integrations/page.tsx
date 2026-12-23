@@ -3,10 +3,14 @@ import { HeaderTools } from "@/components/header-tools";
 import { NoCards, PageHeader } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { can, hasCards } from "@/lib/rbac";
+import { driveFiles } from "@/server/drive";
 import { appBase, gbpRedirectUri, getIntegrations, isChatWebhook, oauthPossible } from "@/server/integrations";
 import { activeBranches, locationViews } from "@/server/review-sync";
 import { requirePermission } from "@/server/session";
 import { IntegrationsClient, type IntegView } from "./integrations-client";
+
+/** Moving files to Google Drive (a server action of this page) works for up to 25 seconds at a time. */
+export const maxDuration = 60;
 
 /** Master data › Google integrations: paste credentials, test the connection, connect. */
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -18,6 +22,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const s = await getIntegrations();
   const base = appBase(await headers());
   const [locations, branches] = show.gbp && s.gbp?.refreshToken ? await Promise.all([locationViews(), activeBranches()]) : [[], []];
+  const files = show.gbp ? await driveFiles() : null;
   // Only what the page needs to show: never a secret, only its last four characters.
   const view: IntegView = {
     show,
@@ -32,6 +37,9 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           test: s.gbp.test ?? null,
         }
       : null,
+    drive: files
+      ? { connected: Boolean(s.drive?.refreshToken), email: s.drive?.email ?? null, connectedAt: s.drive?.connectedAt ?? null, test: s.drive?.test ?? null, files }
+      : null,
     locations,
     branches: branches.map((b) => ({ id: b.id, name: b.name })),
     chat: show.chat && s.chat ? { hint: s.chat.hint, test: s.chat.test ?? null } : null,
@@ -39,6 +47,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     redirectUri: gbpRedirectUri(base),
     oauthPossible: oauthPossible(base),
     notice: ["connected", "failed", "denied", "state", "noclient", "nohttps"].includes(sp.gbp ?? "") ? (sp.gbp as IntegView["notice"]) : null,
+    driveNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "account"].includes(sp.drive ?? "") ? (sp.drive as IntegView["driveNotice"]) : null,
   };
   return (
     <>

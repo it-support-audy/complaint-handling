@@ -524,7 +524,9 @@ export const attachments = pgTable(
     name: text("name").notNull(),
     mime: text("mime").notNull(),
     size: integer("size").notNull(),
-    data: bytea("data").notNull(),
+    /** The file itself; null once it is in Google Drive. Every row has data or a driveId. */
+    data: bytea("data"),
+    driveId: text("drive_id"),
     uploadedById: uuid("uploaded_by_id")
       .notNull()
       .references(() => users.id),

@@ -1,8 +1,8 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { slaDue, type Category, type Priority, type Severity, type Source } from "@/lib/domain";
 
-const { complaints, complaintMembers, stageLog, notifications, patients, branches, users, roles, userBranches, auditLog } =
+const { complaints, complaintMembers, stageLog, notifications, patients, branches, users, roles, userBranches, auditLog, attachments } =
   schema;
 
 export type NewComplaintInput = {
@@ -150,11 +150,16 @@ export async function createComplaintRecord(input: NewComplaintInput, inTx?: InT
  * Deletes a complaint for good, with everything that belongs to it (posts, files, compensations, closing
  * report, notifications; the database cascades). The patient goes too when this was their only complaint, as
  * no menu lists patients on their own. A review or survey answer behind the case stays and can be raised again.
+ * Returns the ids of its files in Google Drive, which the caller removes there.
  */
-export async function deleteComplaintRecord(id: string, byUserId: string) {
-  await db.transaction(async (tx) => {
+export async function deleteComplaintRecord(id: string, byUserId: string): Promise<string[]> {
+  return db.transaction(async (tx) => {
+    const files = await tx
+      .select({ driveId: attachments.driveId })
+      .from(attachments)
+      .where(and(eq(attachments.complaintId, id), isNotNull(attachments.driveId)));
     const [c] = await tx.delete(complaints).where(eq(complaints.id, id)).returning();
-    if (!c) return;
+    if (!c) return [];
     const [patient] = await tx
       .delete(patients)
       .where(and(eq(patients.id, c.patientId), sql`not exists (select 1 from ${complaints} where ${complaints.patientId} = ${c.patientId})`))
@@ -167,5 +172,6 @@ export async function deleteComplaintRecord(id: string, byUserId: string) {
       // Enough to tell which case it was, without keeping the patient's details.
       detail: { summary: c.summary, status: c.status, severity: c.severity, source: c.source, branchId: c.branchId, createdAt: c.createdAt, closedAt: c.closedAt, patientDeleted: Boolean(patient) },
     });
+    return files.map((f) => f.driveId!);
   });
 }

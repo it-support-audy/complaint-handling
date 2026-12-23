@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { can } from "@/lib/rbac";
+import { openFromDrive } from "@/server/drive";
 import { getCurrentUser, withVisibility } from "@/server/session";
 
 const { attachments, complaints } = schema;
@@ -25,8 +26,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return new Response("Not found", { status: 404 });
   }
 
+  // Files in Drive are passed on through here, so they follow the same access rules and never get a public link.
+  const body = file.data ? new Uint8Array(file.data) : file.driveId ? await openFromDrive(file.driveId) : null;
+  if (!body) return new Response("The file could not be read from Google Drive", { status: 502, headers: { "Cache-Control": "no-store" } });
+
   const inline = file.mime.startsWith("image/");
-  return new Response(new Uint8Array(file.data), {
+  return new Response(body, {
     headers: {
       "Content-Type": file.mime,
       "Content-Length": String(file.size),

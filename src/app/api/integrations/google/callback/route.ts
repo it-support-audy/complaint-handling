@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { can } from "@/lib/rbac";
+import { connectDrive } from "@/server/drive";
 import { audit } from "@/server/guard";
 import { appBase, gbpExchangeCode, gbpRedirectUri, getIntegrations, saveIntegrations, testGbp } from "@/server/integrations";
 import { open, seal } from "@/server/secret-box";
@@ -17,11 +18,12 @@ const same = (a: string, b: string) => a.length > 0 && a.length === b.length && 
 export async function GET(request: Request) {
   const base = appBase(request.headers);
   const clear = `${STATE_COOKIE}=; Path=/api/integrations/google; HttpOnly; SameSite=Lax; Max-Age=0`;
-  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?gbp=${q}`, "Set-Cookie": clear } });
+  const params = new URL(request.url).searchParams;
+  const drive = (params.get("state") ?? "").startsWith("drive.");
+  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?${drive ? "drive" : "gbp"}=${q}`, "Set-Cookie": clear } });
 
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "integGbp", "V")) return new Response("Forbidden", { status: 403 });
-  const params = new URL(request.url).searchParams;
   if (!same(params.get("state") ?? "", cookie(request, STATE_COOKIE))) return back("state");
   if (params.get("error")) return back("denied");
   const code = params.get("code");
@@ -30,6 +32,12 @@ export async function GET(request: Request) {
   if (!code || !s.gbp?.clientId || !secret) return back("noclient");
 
   const r = await gbpExchangeCode(s.gbp.clientId, secret, code, gbpRedirectUri(base));
+  if (drive) {
+    const test = "code" in r ? r : await connectDrive(r.refreshToken, r.email);
+    if ("code" in r && !s.drive?.refreshToken) await saveIntegrations({ ...s, drive: { ...s.drive, test: r } });
+    await audit(user, "integration.connect", "drive", null, { email: "code" in r ? null : (r.email ?? null), ok: test.ok, code: test.code });
+    return back(test.ok ? "connected" : test.code === "driveAccount" ? "account" : "failed");
+  }
   if ("code" in r) {
     await saveIntegrations({ ...s, gbp: { ...s.gbp, test: r } });
     return back("failed");
