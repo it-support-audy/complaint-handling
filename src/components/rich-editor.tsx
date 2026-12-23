@@ -8,7 +8,7 @@ import TextAlign from "@tiptap/extension-text-align";
 import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { useI18n } from "@/i18n/client";
-import { FONT_SIZES, TEXT_COLORS, type RichNode } from "@/lib/rich";
+import { FONT_SIZES, TEXT_COLORS, plainDoc, type RichNode } from "@/lib/rich";
 import { cn } from "./ui";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -307,7 +307,7 @@ export const RichEditor = forwardRef<
         return true;
       },
     },
-    onUpdate: ({ editor: e }) => onChange(e.getJSON() as RichNode),
+    onUpdate: ({ editor: e }) => onChange(plainDoc(e.getJSON())),
   });
   useEffect(() => {
     editorRef.current = editor;

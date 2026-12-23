@@ -152,6 +152,13 @@ export function docImageIds(doc: RichNode | null): string[] {
 /** A document is empty when it has no text and no image. */
 export const docIsEmpty = (doc: RichNode | null) => !docToText(doc).trim();
 
+/**
+ * The editor's document as plain objects, ready to send to a server action. The editor keeps `attrs`
+ * in objects without a prototype, which React does not send: the server gets a stand-in it cannot
+ * read. Images, links, text size, colour and alignment were lost that way, or the save failed.
+ */
+export const plainDoc = (doc: unknown): RichNode => JSON.parse(JSON.stringify(doc)) as RichNode;
+
 /** A plain-text body as a document, one paragraph per line. */
 export function textToDoc(text: string): RichNode {
   return {
