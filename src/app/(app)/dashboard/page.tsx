@@ -37,6 +37,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const [rows, [me]] = await Promise.all([
     fetchComplaints(user, {
       mod: "dash",
+      counted: true,
       status: status === "all" ? undefined : status,
       branchIds: per.pickedBranches,
       from: per.range?.[0],

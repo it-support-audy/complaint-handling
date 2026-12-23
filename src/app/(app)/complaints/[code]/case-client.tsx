@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Choice } from "@/components/choice";
 import { CallOutHost, CallOutTrigger } from "@/components/call-out";
@@ -29,6 +29,43 @@ import {
   type CompleteInput,
   type Result,
 } from "@/server/actions/complaints";
+import { markCaseReadAction } from "@/server/actions/app";
+import { verifyCaseAction } from "@/server/actions/reports";
+
+/** Opening a case reads its notifications: no separate "mark as read" needed. Rendered only while some are unread. */
+export function MarkCaseRead({ complaintId }: { complaintId: string }) {
+  useEffect(() => {
+    // Not worth an error message: they simply stay unread until the next visit.
+    markCaseReadAction(complaintId).catch(() => {});
+  }, [complaintId]);
+  return null;
+}
+
+/** Approves a closing report; the case then moves to Riwayat komplain. */
+export function VerifyButton({ complaintId }: { complaintId: string }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [error, setError] = useState("");
+  return (
+    <>
+      <Button
+        size="sm"
+        disabled={busy}
+        onClick={() =>
+          start(async () => {
+            const res = await verifyCaseAction(complaintId);
+            setError(res.ok ? "" : t(res.error));
+            router.refresh();
+          })
+        }
+      >
+        {t("perf.verify")}
+      </Button>
+      <ErrorNote>{error}</ErrorNote>
+    </>
+  );
+}
 
 type Person = { id: string; name: string; roleName: string };
 type Member = { id: string; name: string; auto: boolean; pending: boolean; note: string | null };

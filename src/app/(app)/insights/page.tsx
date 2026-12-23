@@ -13,7 +13,7 @@ import { dayInWindow, dayKey, insightParams, insightWindow, monthInWindow, month
 import { SOP_KINDS } from "@/lib/raport";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { SURVEY_TAGS, aspectColors, isAppreciation, isInput, nps } from "@/lib/survey";
-import { fetchHistory, type HistoryFilter } from "@/server/history";
+import { fetchHistory, isUnobjective, type HistoryFilter } from "@/server/history";
 import { compensationRows } from "@/server/insights";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
@@ -62,7 +62,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   };
   const months = Array.from({ length: trendLen }, (_, i) => shiftMonth(trendFirst, i));
   const [allCases, doctors, domains, units, allSurveys, sop, comps, categories] = await Promise.all([
-    fetchHistory(user, f, 20_000),
+    fetchHistory(user, f, { limit: 20_000 }),
     db
       .selectDistinct({ name: completions.doctorName })
       .from(completions)
@@ -104,8 +104,8 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     see("insRefund") || see("insVoucher") ? compensationRows(user, win, ids) : [],
     db.select().from(taxonomyNodes).where(eq(taxonomyNodes.level, 2)).orderBy(asc(taxonomyNodes.position)),
   ]);
-  // Excluded days and months are left out everywhere, also in the trends.
-  const all6 = allCases.filter((r) => notExcluded(win, dayKey(r.createdAt)));
+  // Excluded days and months are left out everywhere, also in the trends; so are unobjective complaints.
+  const all6 = allCases.filter((r) => !isUnobjective(r) && notExcluded(win, dayKey(r.createdAt)));
   const inWin = (r: { createdAt: Date }) => dayInWindow(win, dayKey(r.createdAt));
   const rows = all6.filter(inWin);
   const now = new Date();

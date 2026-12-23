@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { AuthError, CredentialsSignin } from "next-auth";
 import { and, eq, isNull } from "drizzle-orm";
+import { z } from "zod";
 import { signIn, signOut } from "@/auth";
 import { db, schema } from "@/db";
 import { LOCALE_COOKIE, type Locale } from "@/i18n/shared";
@@ -49,6 +50,17 @@ export async function markNotificationsReadAction() {
     .update(schema.notifications)
     .set({ readAt: new Date() })
     .where(and(eq(schema.notifications.userId, user.id), isNull(schema.notifications.readAt)));
+  revalidatePath("/", "layout");
+}
+
+/** Marks the user's own notifications about one case as read; called when they open it. */
+export async function markCaseReadAction(complaintId: string) {
+  const user = await getCurrentUser();
+  if (!user || !z.uuid().safeParse(complaintId).success) return;
+  await db
+    .update(schema.notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(schema.notifications.userId, user.id), eq(schema.notifications.complaintId, complaintId), isNull(schema.notifications.readAt)));
   revalidatePath("/", "layout");
 }
 

@@ -12,7 +12,6 @@ import {
   importSopAction,
   saveSamplesAction,
   savePerfNoteAction,
-  verifyTaxonomyAction,
 } from "@/server/actions/reports";
 
 export function NoteInput({ userId, month, value }: { userId: string; month: string; value: string }) {
@@ -41,27 +40,6 @@ export function NoteInput({ userId, month, value }: { userId: string; month: str
       onBlur={save}
       onKeyDown={(e) => e.key === "Enter" && save()}
     />
-  );
-}
-
-export function VerifyButton({ complaintId }: { complaintId: string }) {
-  const { t } = useI18n();
-  const router = useRouter();
-  const [busy, start] = useTransition();
-  return (
-    <button
-      type="button"
-      className={btnCls("primary", "sm")}
-      disabled={busy}
-      onClick={() =>
-        start(async () => {
-          await verifyTaxonomyAction(complaintId);
-          router.refresh();
-        })
-      }
-    >
-      {t("perf.verify")}
-    </button>
   );
 }
 

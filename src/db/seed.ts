@@ -383,6 +383,8 @@ async function seedPhase2(u: Record<string, string>, ids: Record<string, string>
       scoreTotal: sc.total,
       completedById: u[by],
       completedAt: closedAt,
+      // One case still waits for SPV Patrel, so the queue is not empty.
+      ...(summary.startsWith("Tagihan") ? {} : { verifiedById: u.annisa, verifiedAt: closedAt }),
     });
   }
 

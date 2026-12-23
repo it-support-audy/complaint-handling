@@ -3,6 +3,7 @@ import { db, schema } from "@/db";
 import { monthRange } from "@/lib/period";
 import { LINK_TARGET, psiOf, psiPoints } from "@/lib/raport";
 import { avgScore } from "@/lib/survey";
+import { countsAsComplaint } from "./history";
 
 const { branches, surveyResponses, raportInputs, complaints, completions, users, stageLog } = schema;
 
@@ -20,12 +21,12 @@ export async function raportRows(month: string, branchIds: string[]) {
       .select({ id: complaints.branchId, v: avg(completions.scoreTotal) })
       .from(completions)
       .innerJoin(complaints, eq(complaints.id, completions.complaintId))
-      .where(and(inArray(complaints.branchId, branchIds), gte(completions.completedAt, from), lt(completions.completedAt, to)))
+      .where(and(inArray(complaints.branchId, branchIds), gte(completions.completedAt, from), lt(completions.completedAt, to), countsAsComplaint(complaints.id)))
       .groupBy(complaints.branchId),
     db
       .select({ id: complaints.branchId, n: count() })
       .from(complaints)
-      .where(and(inArray(complaints.branchId, branchIds), gte(complaints.createdAt, from), lt(complaints.createdAt, to)))
+      .where(and(inArray(complaints.branchId, branchIds), gte(complaints.createdAt, from), lt(complaints.createdAt, to), countsAsComplaint(complaints.id)))
       .groupBy(complaints.branchId),
   ]);
   const get = <T extends { id: string }>(xs: T[], id: string) => xs.find((x) => x.id === id);
@@ -123,16 +124,16 @@ export async function spvBoards(month: string | string[], branchIds: string[]) {
     db
       .select({ branchId: complaints.branchId, closedAt: complaints.closedAt, due: complaints.resolveDueAt })
       .from(complaints)
-      .where(and(inArray(complaints.branchId, branchIds), gte(complaints.createdAt, from), lt(complaints.createdAt, to), inMonths(complaints.createdAt, keys))),
+      .where(and(inArray(complaints.branchId, branchIds), gte(complaints.createdAt, from), lt(complaints.createdAt, to), inMonths(complaints.createdAt, keys), countsAsComplaint(complaints.id))),
     db
       .select({ id: complaints.createdById, n: count() })
       .from(complaints)
-      .where(and(inArray(complaints.createdById, ids), eq(complaints.source, "ots"), gte(complaints.createdAt, from), lt(complaints.createdAt, to), inMonths(complaints.createdAt, keys)))
+      .where(and(inArray(complaints.createdById, ids), eq(complaints.source, "ots"), gte(complaints.createdAt, from), lt(complaints.createdAt, to), inMonths(complaints.createdAt, keys), countsAsComplaint(complaints.id)))
       .groupBy(complaints.createdById),
     db
       .select({ id: stageLog.byUserId, n: sql<number>`count(distinct ${stageLog.complaintId})::int` })
       .from(stageLog)
-      .where(and(inArray(stageLog.byUserId, ids), eq(stageLog.stage, 2), gte(stageLog.createdAt, from), lt(stageLog.createdAt, to), inMonths(stageLog.createdAt, keys)))
+      .where(and(inArray(stageLog.byUserId, ids), eq(stageLog.stage, 2), gte(stageLog.createdAt, from), lt(stageLog.createdAt, to), inMonths(stageLog.createdAt, keys), countsAsComplaint(stageLog.complaintId)))
       .groupBy(stageLog.byUserId),
   ]);
   const now = new Date();

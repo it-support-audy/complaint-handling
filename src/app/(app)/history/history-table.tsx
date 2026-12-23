@@ -17,6 +17,8 @@ export type HistoryItem = {
   doctor: string;
   specialist: string;
   category: string;
+  /** Mild, Hard, Special Case, Unobjective or Unidentified, from the closing report. */
+  classification: string;
   unit: string;
   domain: string;
   taxCategory: string;
@@ -31,6 +33,7 @@ export type HistoryItem = {
 };
 
 const STATUS_TONE = { done: "ok", running: "mild", overdue: "breach" } as const;
+const CLASS_TONE: Record<string, "mild" | "hard" | "special"> = { Mild: "mild", Hard: "hard", "Special Case": "special" };
 const PAGE = 50;
 
 export function HistoryTable({ items, canEdit }: { items: HistoryItem[]; canEdit: boolean }) {
@@ -38,11 +41,11 @@ export function HistoryTable({ items, canEdit }: { items: HistoryItem[]; canEdit
   const [open, setOpen] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
   if (!items.length) return <p className="m-0 text-sm text-muted">{t("history.empty")}</p>;
-  const cols = ["thInput", "thId", "thTreatDate", "thSource", "thPatient", "thBranch", "thDoctor", "thSpec", "thType", "thUnit", "thDomain", "thCat", "thStatus", "thScore", "thTrx", "thFeedback", ""];
+  const cols = ["thInput", "thId", "thTreatDate", "thSource", "thPatient", "thBranch", "thDoctor", "thSpec", "thType", "thClass", "thUnit", "thDomain", "thCat", "thStatus", "thScore", "thTrx", "thFeedback", ""];
   return (
     <div className="flex flex-col gap-3">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1400px] border-collapse text-[13px]">
+        <table className="w-full min-w-[1520px] border-collapse text-[13px]">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
               {cols.map((c, i) => (
@@ -69,6 +72,7 @@ export function HistoryTable({ items, canEdit }: { items: HistoryItem[]; canEdit
                   <td className="px-2 py-2">{r.doctor || "—"}</td>
                   <td className="px-2 py-2">{r.specialist || "—"}</td>
                   <td className="px-2 py-2">{r.category}</td>
+                  <td className="px-2 py-2">{r.classification ? <Pill tone={CLASS_TONE[r.classification]}>{r.classification}</Pill> : "—"}</td>
                   <td className="px-2 py-2">{r.unit || "—"}</td>
                   <td className="px-2 py-2">{r.domain || "—"}</td>
                   <td className="px-2 py-2">{r.taxCategory || "—"}</td>

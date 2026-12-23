@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, asc, avg, count, desc, eq, gte, inArray, isNull, lt, lte, sql, sum } from "drizzle-orm";
+import { and, asc, avg, count, eq, gte, inArray, isNull, lt, lte, sql, sum } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
@@ -10,13 +10,15 @@ import { jakartaDay } from "@/lib/domain";
 import { DAY_RE, dayStart, monthKey, shiftMonth } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { avg as avgMs, frtStats } from "@/server/frt";
+import { countsAsComplaint } from "@/server/history";
 import { completionInput, doctorNames } from "@/server/queries";
 import { aiEnabled } from "@/server/ai-summary";
 import { requirePermission } from "@/server/session";
-import { DailyReport, NoteInput, SampleTable, VerifyButton } from "./perf-client";
-import { CompleteCase } from "../complaints/[code]/case-client";
+import { DailyReport, NoteInput, SampleTable } from "./perf-client";
+import { CompleteCase, VerifyButton } from "../complaints/[code]/case-client";
 
 const PERIODS = ["day", "month", "quarter"] as const;
+const QUEUE_ROWS = 50;
 
 export default async function PerformancePage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("perf");
@@ -46,7 +48,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const creator = alias(users, "creator");
   const dom = alias(taxonomyNodes, "dom");
   const cat = alias(taxonomyNodes, "cat");
-  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, accSamples, surveyCount, frtCases] = await Promise.all([
+  const [stats, samples, notes, rangeSamples, daySamples, cases, queue, accSamples, surveyCount, frtCases, waiting] = await Promise.all([
     see.team && teamIds.length
       ? db
           .select({
@@ -95,7 +97,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           .innerJoin(patients, eq(patients.id, complaints.patientId))
           .innerJoin(creator, eq(creator.id, complaints.createdById))
           .leftJoin(completions, eq(completions.complaintId, complaints.id))
-          .where(and(gte(complaints.createdAt, dayStart(rFrom)), lt(complaints.createdAt, new Date(dayStart(rTo).getTime() + 86_400_000))))
+          .where(and(gte(complaints.createdAt, dayStart(rFrom)), lt(complaints.createdAt, new Date(dayStart(rTo).getTime() + 86_400_000)), countsAsComplaint(complaints.id)))
           .orderBy(asc(complaints.createdAt))
           .limit(200)
       : [],
@@ -126,8 +128,9 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           .leftJoin(dom, eq(dom.id, completions.domainId))
           .leftJoin(cat, eq(cat.id, completions.categoryId))
           .where(isNull(completions.verifiedAt))
-          .orderBy(desc(completions.completedAt))
-          .limit(30)
+          // Longest waiting first: a case reaches Riwayat komplain only once it is verified.
+          .orderBy(asc(completions.completedAt))
+          .limit(QUEUE_ROWS)
       : [],
     see.daily && teamIds.length
       ? db
@@ -151,6 +154,13 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           .where(gte(complaints.createdAt, new Date(dayStart(today).getTime() - 30 * 86_400_000)))
           .limit(3000)
       : [],
+    see.tax
+      ? db
+          .select({ n: count() })
+          .from(completions)
+          .where(isNull(completions.verifiedAt))
+          .then((r) => r[0]?.n ?? 0)
+      : 0,
   ]);
   const [frt, taxNodes, taxUnits, responders, doctors] = await Promise.all([
     frtStats(frtCases.map((c) => c.id)),
@@ -381,8 +391,13 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       {see.tax ? (
         <Card className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("perf.queueTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("perf.queueSub")}</span>
+            <h2 className="m-0 text-base font-extrabold">
+              {t("perf.queueTitle")} <span className="text-sm font-semibold text-muted">· {waiting}</span>
+            </h2>
+            <span className="text-[13px] text-muted">
+              {t("perf.queueSub")}
+              {waiting > queue.length ? ` ${t("perf.queueMore", { n: queue.length })}` : ""}
+            </span>
           </div>
           {queue.length ? (
             <div className="overflow-x-auto">
@@ -391,6 +406,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   <tr className="border-b border-line text-left text-xs text-muted">
                     <th className="px-2 py-2 font-bold">{t("perf.qCase")}</th>
                     <th className="px-2 py-2 font-bold">{t("perf.qClosed")}</th>
+                    <th className="px-2 py-2 font-bold">{t("history.thClass")}</th>
                     <th className="px-2 py-2 font-bold">{t("perf.qTax")}</th>
                     <th className="px-2 py-2 font-bold" />
                   </tr>
@@ -407,6 +423,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                         </span>
                       </td>
                       <td className="px-2 py-2 whitespace-nowrap">{fmtDate(q.at, locale)}</td>
+                      <td className="px-2 py-2">{q.k.classification}</td>
                       <td className="px-2 py-2">{[q.unit, q.dom, q.cat].filter(Boolean).join(" › ") || "—"}</td>
                       <td className="px-2 py-2 text-right whitespace-nowrap">
                         <Link href={`/complaints/${q.code}`} className={btnCls("ghost", "sm")}>

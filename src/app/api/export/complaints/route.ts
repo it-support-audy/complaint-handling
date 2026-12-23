@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
   const rows = (
     await fetchComplaints(user, {
       mod: "dash",
+      counted: true,
       status: status === "all" ? undefined : (status as "open" | "closed"),
       branchIds: per.pickedBranches,
       from: per.range?.[0],

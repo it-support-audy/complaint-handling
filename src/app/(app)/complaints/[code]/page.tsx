@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
 import { JoinCaseButton } from "@/components/call-out";
@@ -14,13 +14,13 @@ import { docImageIds, type RichNode } from "@/lib/rich";
 import { completionInput, doctorNames, activeUsers, branchesForUser } from "@/server/queries";
 import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
-import { ChronologyCard, CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
+import { ChronologyCard, CompleteCase, MarkCaseRead, MembersBar, ProgressBar, Thread, VerifyButton, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
 import { CompensationCard, type CompItem } from "./compensation";
 import { EditCaseInfo, EditScore, type CaseInfo } from "./case-info";
 import { AiSummaryCard, type AiSummaryData } from "./ai-summary";
 import { aiEnabled } from "@/server/ai-summary";
 
-const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, compensations, caseSummaries, auditLog } = schema;
+const { complaints, complaintPosts, stageLog, taxonomyUnits, taxonomyNodes, attachments, postBoosts, users, compensations, caseSummaries, auditLog, notifications } = schema;
 
 /** What was filled in when the case was completed: taxonomy, chronology and solution, at a glance. */
 async function CompletionSummary({ k }: { k: typeof schema.completions.$inferSelect }) {
@@ -225,6 +225,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
     if (key === "left") return t("case.left", { name: arg });
     if (key === "handover") return t("case.handedOver", { name: arg });
     if (key === "closed") return t("case.closedPost", { score: arg });
+    if (key === "verified") return t("case.verifiedPost", { name: arg });
     if (key === "edited") return t("caseInfo.editedPost", { name: arg });
     if (key === "identified") return t("caseInfo.identifiedPost", { name: arg });
     if (key === "score") {
@@ -255,7 +256,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
     };
   });
 
-  const [doctors, people, units, nodes, leave, urgent, summaryRow] = await Promise.all([
+  const [doctors, people, units, nodes, leave, urgent, summaryRow, unread] = await Promise.all([
     canClose || canEditReport ? doctorNames() : Promise.resolve([]),
     canMembers ? activeUsers() : Promise.resolve([]),
     canClose || canEditReport ? db.select().from(taxonomyUnits).where(eq(taxonomyUnits.active, true)).orderBy(asc(taxonomyUnits.position)) : Promise.resolve([]),
@@ -269,6 +270,11 @@ export default async function CasePage({ params, searchParams }: { params: Promi
       .leftJoin(users, eq(users.id, caseSummaries.generatedById))
       .where(eq(caseSummaries.complaintId, c.id))
       .then((r) => r[0]),
+    db
+      .select({ n: count() })
+      .from(notifications)
+      .where(and(eq(notifications.userId, user.id), eq(notifications.complaintId, c.id), isNull(notifications.readAt)))
+      .then((r) => r[0].n),
   ]);
   const aiData: AiSummaryData = summaryRow
     ? {
@@ -321,6 +327,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
 
   return (
     <>
+      {unread ? <MarkCaseRead complaintId={c.id} /> : null}
       <div className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
         <div className="flex min-w-0 flex-col gap-2">
           <span className="text-[13px] font-bold text-muted">
@@ -468,7 +475,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           ))}
           {see("caseScore") && c.completion ? <CompletionSummary k={c.completion} /> : null}
           {canEditReport && c.completion ? (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {c.completion.verifiedAt ? null : <VerifyButton complaintId={c.id} />}
               <CompleteCase
                 code={c.code!}
                 doctors={doctors}

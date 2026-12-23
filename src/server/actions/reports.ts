@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { parseCsv, headerKey } from "@/lib/csv";
@@ -11,7 +11,7 @@ import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
 import { actionUser } from "@/server/session";
 
-const { raportInputs, perfNotes, surveySamples, completions, sopViolations, notifications, branches, users } = schema;
+const { raportInputs, perfNotes, surveySamples, completions, sopViolations, notifications, branches, users, complaints, complaintPosts, auditLog } = schema;
 const uuid = z.uuid();
 const month = z.string().regex(MONTH_RE);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -124,11 +124,27 @@ export async function saveSamplesAction(d: string, rows: { userId: string; sampl
   });
 }
 
-export async function verifyTaxonomyAction(complaintId: string): Promise<ActionResult> {
+/** SPV Patrel approves the closing report; only then does the case appear in Riwayat komplain. */
+export async function verifyCaseAction(complaintId: string): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("perfTax", "E");
-    await db.update(completions).set({ verifiedById: me.id, verifiedAt: new Date() }).where(eq(completions.complaintId, uuid.parse(complaintId)));
+    const id = uuid.parse(complaintId);
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      // A second click (or a second checker) keeps the first verification.
+      const [done] = await tx
+        .update(completions)
+        .set({ verifiedById: me.id, verifiedAt: now })
+        .where(and(eq(completions.complaintId, id), isNull(completions.verifiedAt)))
+        .returning({ classification: completions.classification });
+      if (!done) return;
+      const [c] = await tx.select({ code: complaints.code }).from(complaints).where(eq(complaints.id, id));
+      await tx.insert(complaintPosts).values({ complaintId: id, authorId: me.id, kind: "system", body: `verified:${me.name}`, createdAt: now });
+      await tx.insert(auditLog).values({ userId: me.id, action: "verify", entity: "complaint", entityId: c.code, detail: done });
+    });
     revalidatePath("/performance");
+    revalidatePath("/history");
+    revalidatePath("/complaints/[code]", "page");
     return { ok: true };
   });
 }

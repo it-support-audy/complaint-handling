@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, ilike, lt, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, isNotNull, lt, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
-import { specialistOf } from "@/lib/domain";
+import { UNOBJECTIVE, specialistOf } from "@/lib/domain";
 import { DAY_RE, dayStart, monthKey, shiftMonth } from "@/lib/period";
 import { visibleComplaints, type CurrentUser } from "./session";
 
@@ -18,6 +18,8 @@ export type HistoryFilter = {
   period: "3m" | "year" | "custom";
   from: string;
   to: string;
+  /** The separate list of unobjective complaints. */
+  unobjective?: boolean;
 };
 
 /** Reads the filter from query parameters; dates are YYYY-MM-DD in Jakarta time. */
@@ -37,18 +39,29 @@ export function readHistoryFilter(get: (k: string) => string | null | undefined)
   // A chosen doctor decides the specialist.
   const doctor = s("doctor");
   const spec = doctor ? specialistOf(doctor) || undefined : s("spec");
-  return { doctor, spec, domain: s("domain"), category: s("category"), unit: s("unit"), branch: s("branch"), period, from, to };
+  return { doctor, spec, domain: s("domain"), category: s("category"), unit: s("unit"), branch: s("branch"), period, from, to, unobjective: get("list") === "unobjective" };
 }
 
 export function historyQuery(f: HistoryFilter) {
   return new URLSearchParams(
-    Object.entries({ doctor: f.doctor, spec: f.spec, domain: f.domain, category: f.category, unit: f.unit, branch: f.branch, period: f.period, ...(f.period === "custom" ? { from: f.from, to: f.to } : {}) }).filter(
+    Object.entries({ doctor: f.doctor, spec: f.spec, domain: f.domain, category: f.category, unit: f.unit, branch: f.branch, period: f.period, ...(f.period === "custom" ? { from: f.from, to: f.to } : {}), list: f.unobjective ? "unobjective" : "" }).filter(
       (e): e is [string, string] => Boolean(e[1]),
     ),
   ).toString();
 }
 
-export async function fetchHistory(user: CurrentUser, f: HistoryFilter, limit = 2000) {
+/**
+ * Condition for queries that count complaints: one closed as Unobjective is left out. `complaintId`
+ * is the column holding the complaint's id in the outer query.
+ */
+export const countsAsComplaint = (complaintId: AnyColumn) =>
+  sql`not exists (select 1 from ${completions} as uo where uo.complaint_id = ${complaintId} and uo.classification = ${UNOBJECTIVE})`;
+
+/** The same rule for rows that are already loaded. */
+export const isUnobjective = (r: { classification: string | null }) => r.classification === UNOBJECTIVE;
+
+/** Complaints with their closing report. `verified`: only the ones checked by SPV Patrel, which is what Riwayat komplain holds. */
+export async function fetchHistory(user: CurrentUser, f: HistoryFilter, { limit = 2000, verified = false }: { limit?: number; verified?: boolean } = {}) {
   const domain = alias(taxonomyNodes, "domain");
   const cat = alias(taxonomyNodes, "cat");
   const treat = alias(taxonomyNodes, "treat");
@@ -57,6 +70,7 @@ export async function fetchHistory(user: CurrentUser, f: HistoryFilter, limit = 
   const end = new Date(dayStart(f.to).getTime() + 86_400_000);
   const conds: (SQL | undefined)[] = [
     visibleComplaints(user, "dash"),
+    verified ? isNotNull(completions.verifiedAt) : undefined,
     gte(complaints.createdAt, dayStart(f.from)),
     lt(complaints.createdAt, end),
     f.branch ? eq(complaints.branchId, f.branch) : undefined,
@@ -80,6 +94,7 @@ export async function fetchHistory(user: CurrentUser, f: HistoryFilter, limit = 
       chronologyText: complaints.chronologyText,
       resolveDueAt: complaints.resolveDueAt,
       closedAt: complaints.closedAt,
+      classification: completions.classification,
       rootCauseCategory: completions.rootCauseCategory,
       branchId: complaints.branchId,
       branchName: branches.name,

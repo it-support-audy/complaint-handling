@@ -44,6 +44,8 @@ export const STAGE_CLOSED = 3;
 export const ROOT_CAUSE_CATEGORIES = ["people", "process", "system", "communication", "environment", "clinical"] as const;
 
 export const CLASSIFICATIONS = ["Mild", "Hard", "Special Case", "Unobjective", "Unidentified"] as const;
+/** Classification of a complaint found to be unfounded: kept in its own history list, never counted. */
+export const UNOBJECTIVE = "Unobjective" satisfies (typeof CLASSIFICATIONS)[number];
 /** Payment method asked when completing a case. Older cases may still hold card / cash / transfer / instalment / other. */
 export const PAYMENT_METHODS = ["insurance", "non_insurance"] as const;
 export const LEGACY_PAYMENT_METHODS = ["card", "cash", "transfer", "instalment", "other"] as const;

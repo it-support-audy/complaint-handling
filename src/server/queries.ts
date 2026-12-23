@@ -5,6 +5,7 @@ import { slaState, type Priority, type SlaState, type Source } from "@/lib/domai
 import type { CompleteInput } from "@/server/actions/complaints";
 import { fmtDuration, type T } from "@/i18n/shared";
 import type { DataViewModule } from "@/lib/rbac";
+import { countsAsComplaint } from "./history";
 import { withVisibility, type CurrentUser } from "./session";
 
 const { complaints, complaintMembers, complaintPosts, patients, branches, users, areas } = schema;
@@ -22,6 +23,8 @@ export type ComplaintFilter = {
   to?: Date;
   /** Only cases the user is a member of. */
   mine?: boolean;
+  /** Leave out unobjective complaints, for pages that count. */
+  counted?: boolean;
   limit?: number;
   order?: "newest" | "due";
 };
@@ -33,6 +36,7 @@ export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
     f.branchId ? eq(complaints.branchId, f.branchId) : f.branchIds ? inArray(complaints.branchId, f.branchIds.length ? f.branchIds : [NIL_UUID]) : undefined,
     f.from ? gte(complaints.createdAt, f.from) : undefined,
     f.to ? lt(complaints.createdAt, f.to) : undefined,
+    f.counted ? countsAsComplaint(complaints.id) : undefined,
     f.mine
       ? sql`exists (select 1 from ${complaintMembers} where ${complaintMembers.complaintId} = ${complaints.id} and ${complaintMembers.userId} = ${user.id} and ${complaintMembers.pending} = false)`
       : undefined,

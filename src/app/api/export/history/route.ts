@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { getI18n } from "@/i18n/server";
 import { csvResponse } from "@/lib/csv";
 import { can } from "@/lib/rbac";
-import { fetchHistory, historyStatus, readHistoryFilter } from "@/server/history";
+import { fetchHistory, historyStatus, isUnobjective, readHistoryFilter } from "@/server/history";
 import { getCurrentUser } from "@/server/session";
 import { stamp, xlsxResponse } from "@/server/xlsx";
 
@@ -13,9 +13,9 @@ export async function GET(request: NextRequest) {
   const { t } = await getI18n();
   const sp = request.nextUrl.searchParams;
   const f = readHistoryFilter((k) => sp.get(k));
-  const rows = await fetchHistory(user, f, 20_000);
+  const rows = (await fetchHistory(user, f, { limit: 20_000, verified: true })).filter((r) => isUnobjective(r) === f.unobjective);
   const now = new Date();
-  const header = ["thInput", "thId", "thTreatDate", "thSource", "thPatient", "thBranch", "thDoctor", "thSpec", "thType", "thUnit", "thDomain", "thCat", "thTreatment", "thSev", "thStatus", "thScore", "thTrx", "thFeedback", "rSummary", "rChronology", "rSolution", "rRoot"].map((k) =>
+  const header = ["thInput", "thId", "thTreatDate", "thSource", "thPatient", "thBranch", "thDoctor", "thSpec", "thType", "thClass", "thUnit", "thDomain", "thCat", "thTreatment", "thSev", "thStatus", "thScore", "thTrx", "thFeedback", "rSummary", "rChronology", "rSolution", "rRoot"].map((k) =>
     t(`history.${k}`),
   );
   const data = rows.map((r) => [
@@ -28,6 +28,7 @@ export async function GET(request: NextRequest) {
     r.doctorName,
     r.specialist,
     t(`enums.category.${r.category}`),
+    r.classification,
     r.unitName,
     r.domainLabel,
     r.categoryLabel,
@@ -42,7 +43,7 @@ export async function GET(request: NextRequest) {
     r.solutionText,
     r.rootCause,
   ]);
-  const name = `riwayat-komplain-${stamp()}`;
+  const name = `riwayat-komplain-${f.unobjective ? "unobjective-" : ""}${stamp()}`;
   if (sp.get("fmt") === "csv") return csvResponse(`${name}.csv`, [header, ...data.map((r) => r.map((v) => (v instanceof Date ? v.toISOString() : v)))]);
   return xlsxResponse(`${name}.xlsx`, t("history.title"), header, data);
 }
