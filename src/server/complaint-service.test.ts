@@ -73,3 +73,32 @@ test("Head of Patrel and Asisten Manajer join only Hard/Special or Critical/High
   assert.equal(await has("mild", "low"), false);
   assert.ok((await autoJoinUserIds(ids.kemang, { severity: "mild", priority: "low" })).includes(ids.spv), "other roles are unaffected");
 });
+
+test("a case renumbered by hand does not stop new cases, and does not count for the next number", async () => {
+  const { db, schema } = await import("@/db");
+  const { createComplaintRecord } = await import("./complaint-service");
+  const { eq } = await import("drizzle-orm");
+  const create = () =>
+    createComplaintRecord({
+      source: "pr",
+      category: "ops",
+      severity: "mild",
+      priority: "low",
+      summary: "Janji temu mundur",
+      chronology: null,
+      chronologyText: "",
+      branchId: ids.cipete,
+      treatmentDate: null,
+      patient: { name: "Pasien Uji", phone: null, mrNumber: null },
+      extraMemberIds: [],
+      createdById: ids.akmal,
+    });
+  const first = await create();
+  const next = (n: number) => first.code.slice(0, 7) + String(n).padStart(4, "0");
+  assert.equal(first.code, next(1));
+  for (const [i, odd] of ["TEST", "0007-A", "20261223001"].entries()) {
+    const { id } = await create();
+    await db.update(schema.complaints).set({ code: first.code.slice(0, 7) + odd }).where(eq(schema.complaints.id, id));
+    assert.equal((await create()).code, next(2 + i));
+  }
+});

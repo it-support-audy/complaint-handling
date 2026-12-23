@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { slaDue, type Category, type Priority, type Severity, type Source } from "@/lib/domain";
 
@@ -72,7 +72,9 @@ export async function createComplaintRecord(input: NewComplaintInput, inTx?: InT
     const [{ last }] = await tx
       .select({ last: sql<number>`coalesce(max(substring(${complaints.code} from 8)::int), 0)::int` })
       .from(complaints)
-      .where(like(complaints.code, `${prefix}%`));
+      // Only regular numbers count: a case renumbered by hand in the database (say CMP-26-0007-A)
+      // would otherwise make the cast above fail, and with it every new case.
+      .where(sql`${complaints.code} ~ ${`^${prefix}[0-9]{1,6}$`}`);
     const code = `${prefix}${String(last + 1).padStart(4, "0")}`;
 
     let patientId: string;

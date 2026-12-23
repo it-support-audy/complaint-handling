@@ -40,6 +40,8 @@ const en: Dict = {
     none: "—",
     saved: "Saved.",
     failed: "Could not save. Check the form and try again.",
+    failedServer: "Could not save because of a server error, not because of your input. Send this code to the IT Admin: {code}",
+    dbFull: "Could not save because the database storage is full. Contact the IT Admin.",
     offline: "The connection to the server was lost. Check whether your data was saved, then try again.",
     errTitle: "This page could not be loaded",
     errText: "Usually the connection to the server dropped for a moment. Try again. If it keeps happening, send the code below to the IT Admin.",

@@ -38,6 +38,8 @@ const id = {
     none: "—",
     saved: "Tersimpan.",
     failed: "Gagal menyimpan. Periksa isian lalu coba lagi.",
+    failedServer: "Gagal menyimpan karena error di server, bukan karena isian Anda. Kirim kode ini ke IT Admin: {code}",
+    dbFull: "Gagal menyimpan karena penyimpanan database penuh. Hubungi IT Admin.",
     offline: "Koneksi ke server terputus. Cek dulu apakah data sudah tersimpan, lalu coba lagi.",
     errTitle: "Halaman ini gagal dimuat",
     errText: "Biasanya karena koneksi ke server terputus sebentar. Coba lagi. Kalau masih muncul, kirim kode di bawah ke IT Admin.",
