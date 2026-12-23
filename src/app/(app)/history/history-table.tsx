@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useState } from "react";
-import { Pill, btnCls } from "@/components/ui";
+import { Pill, btnCls, cn } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { fmtDate } from "@/i18n/shared";
 import { rupiah } from "@/lib/domain";
@@ -33,7 +33,7 @@ export type HistoryItem = {
 const STATUS_TONE = { done: "ok", running: "mild", overdue: "breach" } as const;
 const PAGE = 50;
 
-export function HistoryTable({ items }: { items: HistoryItem[] }) {
+export function HistoryTable({ items, canEdit }: { items: HistoryItem[]; canEdit: boolean }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
@@ -78,10 +78,15 @@ export function HistoryTable({ items }: { items: HistoryItem[] }) {
                   <td className="px-2 py-2 font-extrabold">{r.score ?? "—"}</td>
                   <td className="px-2 py-2 whitespace-nowrap">{r.trx ? rupiah(r.trx) : "—"}</td>
                   <td className="px-2 py-2">{r.feedback ? <Pill tone={r.feedback === "pos" ? "ok" : "breach"}>{r.feedback === "pos" ? "Positive" : "Negative"}</Pill> : "—"}</td>
-                  <td className="px-2 py-2">
+                  <td className="px-2 py-2 whitespace-nowrap">
                     <button type="button" className={btnCls("ghost", "sm")} aria-expanded={open === r.code} onClick={() => setOpen(open === r.code ? null : r.code)}>
                       {open === r.code ? t("history.hideReport") : t("history.showReport")}
                     </button>
+                    {canEdit && r.status === "done" ? (
+                      <Link href={`/complaints/${r.code}?ubah=1`} className={cn(btnCls("outline", "sm"), "ml-2")}>
+                        {t("perf.change")}
+                      </Link>
+                    ) : null}
                   </td>
                 </tr>
                 {open === r.code ? (

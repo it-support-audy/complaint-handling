@@ -189,7 +189,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       {see("historyList") ? (
         <Card className="flex flex-col gap-3">
           <h2 className="m-0 text-base font-extrabold">{t("history.listTitle")}</h2>
-          <HistoryTable items={items} />
+          <HistoryTable items={items} canEdit={can(perms, "perfTax", "E")} />
         </Card>
       ) : null}
     </>

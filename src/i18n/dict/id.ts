@@ -397,6 +397,8 @@ const id = {
     notFound: "Kasus tidak ditemukan atau di luar cakupan akses Anda.",
     formTitle: "Selesaikan kasus",
     formSub: "Isi semua yang bertanda *. Data ini masuk ke riwayat komplain.",
+    editReportTitle: "Ubah laporan penutupan",
+    editReportSub: "Isiannya sama dengan form Selesaikan kasus. Skor ikut dihitung ulang, kecuali skor yang sudah diubah Head of Patrel. Perubahan dicatat di audit log.",
     fSource: "Sumber / masuk lewat",
     fClass: "Klasifikasi komplain",
     fPriority: "Prioritas",
@@ -1107,8 +1109,6 @@ const id = {
   },
   perf: {
     responder: "Yang merespons pasien",
-    editSub: "Isiannya sama dengan form Selesaikan kasus, ditambah siapa yang merespons pasien. Perubahan dicatat di audit log.",
-    editTitle: "Ubah taksonomi & penanggap",
     openCase: "Buka kasus",
     cSol: "Kecepatan solusi",
     sub: "Skor handling per anggota Patrel, laporan harian, dan verifikasi taksonomi",

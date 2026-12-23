@@ -77,19 +77,16 @@ export const SCORE_MAX = { solution: 40, feedback: 10, completeness: 30, resolve
 
 /**
  * Handling score (100): solution speed 40 · patient feedback 10 · completeness of chronology &
- * resolution 30 · resolved / patient back on time 20.
+ * resolution 30 · resolved / patient back on time 20. IC / IO are recorded but do not change the score.
  */
 export function handlingScore(i: {
-  hasIc: boolean;
-  hasIo: boolean;
   hasChronology: boolean;
   hasSolution: boolean;
   solutionOnTime: boolean;
   resolvedOnTime: boolean;
   positiveResponse: boolean;
 }): Scores {
-  const both = i.hasChronology && i.hasSolution;
-  const completeness = both && i.hasIc && i.hasIo ? 30 : both ? 20 : 10;
+  const completeness = i.hasChronology && i.hasSolution ? 30 : 10;
   const solution = i.solutionOnTime ? 40 : 0;
   const resolved = i.resolvedOnTime ? 20 : 0;
   const feedback = i.positiveResponse ? 10 : 0;

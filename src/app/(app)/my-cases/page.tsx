@@ -8,6 +8,7 @@ import { Avatar, AvatarStack, Card, Kpi, PageHeader, Pill, PRIORITY_TONE, SLA_TO
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { rupiah } from "@/lib/domain";
+import { dtf } from "@/lib/intl";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { activeUsers, fetchComplaints, slaInfo, type ComplaintRow } from "@/server/queries";
 import { avg, frtStats, type FrtFlow } from "@/server/frt";
@@ -109,9 +110,12 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
     const body = (
       <>
         <span className="flex min-w-[220px] flex-1 flex-col">
-          <span className="text-sm font-bold">{r.summary}</span>
+          <span className="text-sm font-bold">
+            {dtf(locale === "id" ? "id-ID" : "en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(r.createdAt)} - {r.patientName}
+          </span>
+          <span className="text-sm">{r.summary}</span>
           <span className="text-xs text-muted">
-            {r.code} · {r.patientName} · {r.branchName} · {t(`enums.source.${r.source}`)}
+            {r.code} · {r.branchName} · {t(`enums.source.${r.source}`)}
           </span>
         </span>
         <Pill tone={r.severity}>{t(`enums.severity.${r.severity}`)}</Pill>

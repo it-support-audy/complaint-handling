@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
-import { slaState, type SlaState } from "@/lib/domain";
+import { slaState, type Priority, type SlaState, type Source } from "@/lib/domain";
+import type { CompleteInput } from "@/server/actions/complaints";
 import { fmtDuration, type T } from "@/i18n/shared";
 import type { DataViewModule } from "@/lib/rbac";
 import { withVisibility, type CurrentUser } from "./session";
@@ -150,4 +151,35 @@ export async function doctorNames(): Promise<string[]> {
       .limit(300),
   ]);
   return [...new Set([...a, ...b].map((d) => d.name!.trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+}
+
+/** The closing form filled with a closed case's report, to edit it. */
+export function completionInput(k: typeof schema.completions.$inferSelect, c: { source: Source; priority: Priority; treatmentDate: string | null }): CompleteInput {
+  type V = CompleteInput;
+  return {
+    source: c.source,
+    classification: k.classification as V["classification"],
+    priority: c.priority,
+    treatmentDate: c.treatmentDate ?? "",
+    // Older reports hold card / cash / transfer / instalment / other: all paid without insurance.
+    paymentMethod: k.paymentMethod === "insurance" ? "insurance" : "non_insurance",
+    patientType: k.patientType as V["patientType"],
+    patientResponse: k.patientResponse as V["patientResponse"],
+    unitId: k.unitId ?? "",
+    doctorName: k.doctorName ?? "",
+    specialist: k.specialist ?? "",
+    transactionValue: k.transactionValue,
+    domainId: k.domainId ?? "",
+    categoryId: k.categoryId ?? "",
+    treatmentId: k.treatmentId ?? "",
+    subTreatmentId: k.subTreatmentId ?? "",
+    hasIc: k.hasInformedConsent,
+    hasIo: k.hasInformedOption,
+    chronologyText: k.chronologyText,
+    solutionType: k.solutionType as V["solutionType"],
+    solutionDate: k.solutionDate,
+    solutionText: k.solutionText,
+    rootCauseCategory: (k.rootCauseCategory ?? "") as V["rootCauseCategory"],
+    rootCause: k.rootCause ?? "",
+  };
 }

@@ -11,7 +11,7 @@ import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/doma
 import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, SCORE_EDITOR_ROLE, can, type ModuleKey } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
 import { docImageIds, type RichNode } from "@/lib/rich";
-import { doctorNames, activeUsers, branchesForUser } from "@/server/queries";
+import { completionInput, doctorNames, activeUsers, branchesForUser } from "@/server/queries";
 import { getEmergency, onLeaveIds } from "@/server/away";
 import { requirePermission, withVisibility } from "@/server/session";
 import { ChronologyCard, CompleteCase, MembersBar, ProgressBar, Thread, type ProgressControl, type StageInfo, type ThreadPost } from "./case-client";
@@ -73,7 +73,7 @@ async function CompletionSummary({ k }: { k: typeof schema.completions.$inferSel
   );
 }
 
-export default async function CasePage({ params }: { params: Promise<{ code: string }> }) {
+export default async function CasePage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("case", "V");
   const { t, locale, dict } = await getI18n();
   const { code } = await params;
@@ -119,6 +119,8 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   const see = (card: ModuleKey) => can(perms, card, "V");
   const canMembers = open && can(perms, "caseMembers", "E");
   const canClose = open && can(perms, "case", "A");
+  // Fixing the closing report of a closed case (same right as the verification queue).
+  const canEditReport = !open && !!c.completion && can(perms, "perfTax", "E");
   // Header corrections: anyone who may edit the case while it is open; Patrel also after closing.
   const canEditInfo = can(perms, "case", "E") && (open || user.team === "patrel");
   const infoBranches = canEditInfo ? (await branchesForUser(user, true)).map((b) => ({ id: b.id, name: b.name })) : [];
@@ -254,10 +256,11 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
   });
 
   const [doctors, people, units, nodes, leave, urgent, summaryRow] = await Promise.all([
-    canClose ? doctorNames() : Promise.resolve([]),
+    canClose || canEditReport ? doctorNames() : Promise.resolve([]),
     canMembers ? activeUsers() : Promise.resolve([]),
-    canClose ? db.select().from(taxonomyUnits).where(eq(taxonomyUnits.active, true)).orderBy(asc(taxonomyUnits.position)) : Promise.resolve([]),
-    canClose ? db.select().from(taxonomyNodes).where(eq(taxonomyNodes.active, true)).orderBy(asc(taxonomyNodes.level), asc(taxonomyNodes.position)) : Promise.resolve([]),
+    canClose || canEditReport ? db.select().from(taxonomyUnits).where(eq(taxonomyUnits.active, true)).orderBy(asc(taxonomyUnits.position)) : Promise.resolve([]),
+    // Retired nodes too: CompleteCase keeps only the ones the report already uses.
+    canClose || canEditReport ? db.select().from(taxonomyNodes).orderBy(asc(taxonomyNodes.level), asc(taxonomyNodes.position)) : Promise.resolve([]),
     onLeaveIds(),
     getEmergency(),
     db
@@ -464,6 +467,19 @@ export default async function CasePage({ params }: { params: Promise<{ code: str
             </Card>
           ))}
           {see("caseScore") && c.completion ? <CompletionSummary k={c.completion} /> : null}
+          {canEditReport && c.completion ? (
+            <div className="flex justify-end">
+              <CompleteCase
+                code={c.code!}
+                doctors={doctors}
+                units={units.map((u) => ({ id: u.id, name: u.name }))}
+                nodes={nodes.map((n) => ({ id: n.id, parentId: n.parentId, level: n.level, label: n.label, position: n.position, active: n.active }))}
+                initial={{ source: c.source, severity: c.severity, priority: c.priority, treatmentDate: c.treatmentDate ?? "", chronologyText: "", solutionText: "", compTotal: c.compensations.filter((x) => x.status !== "rejected").reduce((sum, x) => sum + x.total, 0) }}
+                edit={{ value: completionInput(c.completion, c), openNow: (await searchParams).ubah === "1" }}
+                aiOn={aiEnabled()}
+              />
+            </div>
+          ) : null}
           {see("caseComp") ? <CompensationCard code={c.code!} items={compItems} canRequest={open && can(perms, "caseComp", "E")} /> : null}
           {canClose ? (
             <CompleteCase

@@ -6,13 +6,15 @@ import { HeaderTools } from "@/components/header-tools";
 import { Avatar, Card, NoCards, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration } from "@/i18n/shared";
-import { jakartaDay, specialistOf } from "@/lib/domain";
+import { jakartaDay } from "@/lib/domain";
 import { DAY_RE, dayStart, monthKey, shiftMonth } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { avg as avgMs, frtStats } from "@/server/frt";
-import { doctorNames } from "@/server/queries";
+import { completionInput, doctorNames } from "@/server/queries";
+import { aiEnabled } from "@/server/ai-summary";
 import { requirePermission } from "@/server/session";
-import { DailyReport, EditVerification, NoteInput, SampleTable, VerifyButton } from "./perf-client";
+import { DailyReport, NoteInput, SampleTable, VerifyButton } from "./perf-client";
+import { CompleteCase } from "../complaints/[code]/case-client";
 
 const PERIODS = ["day", "month", "quarter"] as const;
 
@@ -108,14 +110,12 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             dom: dom.label,
             cat: cat.label,
             at: completions.completedAt,
-            unitId: completions.unitId,
-            doctorName: completions.doctorName,
-            transactionValue: completions.transactionValue,
+            k: completions,
+            source: complaints.source,
+            priority: complaints.priority,
+            severity: complaints.severity,
+            treatmentDate: complaints.treatmentDate,
             compTotal: sql<number>`(select coalesce(sum(${compensations.total}), 0) from ${compensations} where ${compensations.complaintId} = ${complaints.id} and ${compensations.status} <> 'rejected')`.mapWith(Number),
-            domainId: completions.domainId,
-            categoryId: completions.categoryId,
-            treatmentId: completions.treatmentId,
-            subTreatmentId: completions.subTreatmentId,
             // Who responded to the patient (stage "Direspons").
             contactedById: sql<string | null>`(select ${stageLog.contactedById} from ${stageLog} where ${stageLog.complaintId} = ${complaints.id} and ${stageLog.stage} = 1 order by ${stageLog.createdAt} limit 1)`,
           })
@@ -414,24 +414,14 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                         </Link>{" "}
                         {edit.tax ? (
                           <>
-                            <EditVerification
-                              complaintId={q.id}
-                              value={{
-                                unitId: q.unitId ?? "",
-                                doctorName: q.doctorName ?? "",
-                                specialist: specialistOf(q.doctorName ?? ""),
-                                transactionValue: q.transactionValue,
-                                domainId: q.domainId ?? "",
-                                categoryId: q.categoryId ?? "",
-                                treatmentId: q.treatmentId ?? "",
-                                subTreatmentId: q.subTreatmentId ?? "",
-                                contactedById: q.contactedById ?? "",
-                              }}
+                            <CompleteCase
+                              code={q.code!}
+                              edit={{ value: completionInput(q.k, q), people: responders.map((p) => ({ ...p, hint: p.hint ?? undefined })), contactedById: q.contactedById ?? "" }}
+                              initial={{ source: q.source, severity: q.severity, priority: q.priority, treatmentDate: q.treatmentDate ?? "", chronologyText: "", solutionText: "", compTotal: q.compTotal }}
                               nodes={taxNodes}
                               units={taxUnits}
-                              people={responders}
                               doctors={doctors}
-                              compTotal={q.compTotal}
+                              aiOn={aiEnabled()}
                             />{" "}
                             <VerifyButton complaintId={q.id} />
                           </>

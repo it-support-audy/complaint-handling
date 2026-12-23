@@ -349,8 +349,6 @@ async function seedPhase2(u: Record<string, string>, ids: Record<string, string>
     const closedAt = new Date(Math.min(now - 3_600_000, c.createdAt.getTime() + 2 * 86_400_000));
     await db.update(complaints).set({ status: "closed", stage: 3, closedAt }).where(eq(complaints.id, id));
     const sc = handlingScore({
-      hasIc: true,
-      hasIo: true,
       hasChronology: true,
       hasSolution: true,
       solutionOnTime: new Date(`${jakartaDay(closedAt)}T00:00:00+07:00`).getTime() <= addDays(c.createdAt, SOLUTION_DAYS[c.severity]).getTime(),

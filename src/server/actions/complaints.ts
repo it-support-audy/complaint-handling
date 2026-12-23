@@ -631,8 +631,6 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
 
   const now = new Date();
   const scores = handlingScore({
-    hasIc: v.hasIc,
-    hasIo: v.hasIo,
     hasChronology: true,
     hasSolution: true,
     // Solution speed: the solution date (start of that day, Jakarta) within the solution target.
@@ -714,6 +712,98 @@ export async function completeCaseAction(code: string, input: CompleteInput): Pr
   });
   touch(c.code);
   return { ok: true, score: scores.total };
+}
+
+const editCompletionSchema = completeSchema.extend({ contactedById: optUuid.optional() });
+export type EditCompletionInput = z.input<typeof editCompletionSchema>;
+
+/** Fix the closing report of a closed case with the same fields as the closing form (verification queue, history). */
+export async function editCompletionAction(code: string, input: EditCompletionInput): Promise<Result> {
+  const user = await userWith("perfTax", "E");
+  if (!user) return fail("common.forbidden");
+  const parsed = editCompletionSchema.safeParse(input);
+  if (!parsed.success) return fail("case.errComplete");
+  const v = parsed.data;
+  const c = await visibleCase(user, code);
+  if (!c || c.status !== "closed") return fail("common.forbidden");
+  const [k] = await db.select().from(completions).where(eq(completions.complaintId, c.id));
+  if (!k) return fail("common.forbidden");
+
+  if (!(await validTaxonomyChain(v))) return fail("case.errComplete");
+  const [unit] = await db.select().from(taxonomyUnits).where(eq(taxonomyUnits.id, v.unitId));
+  if (!unit) return fail("case.errComplete");
+  const isDoctor = /dokter gigi/i.test(unit.name);
+  if (isDoctor && !v.doctorName) return fail("case.errComplete");
+  if (v.contactedById) {
+    const [contact] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, v.contactedById), eq(users.active, true), ne(users.team, "management")));
+    if (!contact) return fail("common.failed");
+  }
+
+  const severity = SEVERITY_OF[v.classification] ?? c.severity;
+  // A score Head of Patrel set by hand stays; otherwise it follows the edited answers.
+  const scores = k.scoreEditedAt
+    ? null
+    : handlingScore({
+        hasChronology: true,
+        hasSolution: true,
+        solutionOnTime: new Date(`${v.solutionDate}T00:00:00+07:00`).getTime() <= addDays(c.createdAt, SOLUTION_DAYS[severity]).getTime(),
+        resolvedOnTime: k.scoreResolved > 0,
+        positiveResponse: v.patientResponse === "pos",
+      });
+  const fields = {
+    classification: v.classification,
+    paymentMethod: v.paymentMethod,
+    patientType: v.patientType,
+    patientResponse: v.patientResponse,
+    unitId: v.unitId,
+    doctorName: isDoctor ? v.doctorName : null,
+    specialist: isDoctor && v.specialist ? v.specialist : null,
+    transactionValue: v.transactionValue,
+    domainId: v.domainId,
+    categoryId: v.categoryId,
+    treatmentId: v.treatmentId,
+    subTreatmentId: v.subTreatmentId,
+    hasInformedConsent: v.hasIc,
+    hasInformedOption: v.hasIo,
+    chronologyText: v.chronologyText,
+    solutionType: v.solutionType,
+    solutionDate: v.solutionDate,
+    solutionText: v.solutionText,
+    rootCauseCategory: v.rootCauseCategory,
+    rootCause: v.rootCause || null,
+  };
+  await db.transaction(async (tx) => {
+    await tx
+      .update(completions)
+      .set({
+        ...fields,
+        ...(scores
+          ? { scoreSolution: scores.solution, scoreFeedback: scores.feedback, scoreCompleteness: scores.completeness, scoreResolved: scores.resolved, scoreTotal: scores.total }
+          : {}),
+      })
+      .where(eq(completions.complaintId, c.id));
+    await tx
+      .update(complaints)
+      .set({ source: v.source, severity, priority: v.priority, treatmentDate: v.treatmentDate, updatedAt: new Date() })
+      .where(eq(complaints.id, c.id));
+    if (v.contactedById) await tx.update(stageLog).set({ contactedById: v.contactedById }).where(and(eq(stageLog.complaintId, c.id), eq(stageLog.stage, 1)));
+    const before = Object.fromEntries(Object.keys(fields).map((key) => [key, k[key as keyof typeof fields]]));
+    await tx.insert(auditLog).values({
+      userId: user.id,
+      action: "completion.edit",
+      entity: "complaint",
+      entityId: c.code,
+      detail: { before: { ...before, source: c.source, severity: c.severity, priority: c.priority, treatmentDate: c.treatmentDate, total: k.scoreTotal }, after: { ...fields, source: v.source, severity, priority: v.priority, treatmentDate: v.treatmentDate, total: scores?.total ?? k.scoreTotal } },
+    });
+  });
+  touch(c.code);
+  revalidatePath("/performance");
+  revalidatePath("/history");
+  revalidatePath("/insights");
+  return { ok: true };
 }
 
 /* ---------------- edit case info / identify patient / score ---------------- */

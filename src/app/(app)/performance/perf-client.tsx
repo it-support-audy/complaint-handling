@@ -2,22 +2,17 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import { SearchSelect } from "@/components/search-select";
-import { TaxonomyFields, focusFirstInvalid, missingTaxonomy, type TaxonomyValue } from "@/components/taxonomy-fields";
-import { ErrorNote, Field, Modal, btnCls, cn, inputCls } from "@/components/ui";
+import { ErrorNote, Field, btnCls, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { copyText } from "@/lib/clipboard";
 import { SOP_KINDS } from "@/lib/raport";
-import type { TaxNode } from "@/lib/taxonomy";
 import {
   addSopAction,
   deleteSopAction,
-  editVerificationAction,
   importSopAction,
   saveSamplesAction,
   savePerfNoteAction,
   verifyTaxonomyAction,
-  type VerifyEditInput,
 } from "@/server/actions/reports";
 
 export function NoteInput({ userId, month, value }: { userId: string; month: string; value: string }) {
@@ -342,86 +337,5 @@ export function SopDelete({ id }: { id: string }) {
     >
       {t("common.delete")}
     </button>
-  );
-}
-
-type VerifyValues = TaxonomyValue & { contactedById: string };
-
-/** "Ubah" in the verification queue: the taxonomy block of the closing form plus who responded, without opening the case. */
-export function EditVerification({
-  complaintId,
-  value,
-  nodes,
-  units,
-  people,
-  doctors,
-  compTotal,
-}: {
-  complaintId: string;
-  value: VerifyValues;
-  nodes: TaxNode[];
-  units: { id: string; name: string }[];
-  people: { id: string; name: string; hint?: string }[];
-  doctors: string[];
-  compTotal: number;
-}) {
-  const { t } = useI18n();
-  const router = useRouter();
-  const [busy, start] = useTransition();
-  const [open, setOpen] = useState(false);
-  const [f, setF] = useState<VerifyValues>(value);
-  const [err, setErr] = useState("");
-  const [tried, setTried] = useState(false);
-  const form = useRef<HTMLDivElement>(null);
-  // Retired nodes stay visible only where this case already uses them.
-  const usable = nodes.filter((n) => n.active || [value.domainId, value.categoryId, value.treatmentId, value.subTreatmentId].includes(n.id));
-  const missing = missingTaxonomy(f, units, usable);
-  const marked: ReadonlySet<string> = tried ? missing : new Set<string>();
-  const save = () => {
-    setTried(true);
-    setErr("");
-    if (missing.size) return focusFirstInvalid(form.current);
-    start(async () => {
-      const { unitId, doctorName, transactionValue, domainId, categoryId, treatmentId, subTreatmentId, contactedById } = f;
-      const input: VerifyEditInput = { unitId, doctorName, transactionValue, domainId, categoryId, treatmentId, subTreatmentId, contactedById };
-      const res = await editVerificationAction(complaintId, input);
-      if (!res.ok) return setErr(t(res.error));
-      setOpen(false);
-      router.refresh();
-    });
-  };
-  return (
-    <>
-      <button type="button" className={btnCls("ghost", "sm")} onClick={() => (setF(value), setErr(""), setTried(false), setOpen(true))}>
-        {t("perf.change")}
-      </button>
-      {open ? (
-        // The button sits in a right-aligned, no-wrap table cell; the dialog must not inherit that.
-        <div className="text-left whitespace-normal">
-          <Modal wide title={t("perf.editTitle")} sub={t("perf.editSub")} onClose={() => setOpen(false)}>
-            <div ref={form} className="flex flex-col gap-4">
-              <TaxonomyFields value={f} onChange={(patch) => setF((cur) => ({ ...cur, ...patch }))} units={units} nodes={usable} doctors={doctors} compTotal={compTotal} missing={marked} />
-              <Field label={t("perf.responder")}>
-                <SearchSelect
-                  label={t("perf.responder")}
-                  value={f.contactedById}
-                  onChange={(v) => setF((cur) => ({ ...cur, contactedById: v }))}
-                  options={people.map((p) => ({ value: p.id, label: p.name, hint: p.hint }))}
-                />
-              </Field>
-              <ErrorNote>{marked.size ? t("common.fillMarked", { n: marked.size }) : err}</ErrorNote>
-              <div className="flex justify-end gap-2">
-                <button type="button" className={btnCls("outline")} onClick={() => setOpen(false)}>
-                  {t("common.cancel")}
-                </button>
-                <button type="button" className={btnCls("primary")} disabled={busy} onClick={save}>
-                  {t("common.save")}
-                </button>
-              </div>
-            </div>
-          </Modal>
-        </div>
-      ) : null}
-    </>
   );
 }

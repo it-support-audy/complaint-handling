@@ -399,6 +399,8 @@ const en: Dict = {
     notFound: "Case not found, or outside your access scope.",
     formTitle: "Complete this case",
     formSub: "Fill everything marked *. These fields feed the complaint history.",
+    editReportTitle: "Edit closing report",
+    editReportSub: "Same fields as the form that closes a case. The score is recalculated, unless Head of Patrel already changed it by hand. Changes are written to the audit log.",
     fSource: "Source / came in by",
     fClass: "Complaint classification",
     fPriority: "Priority",
@@ -1109,8 +1111,6 @@ const en: Dict = {
   },
   perf: {
     responder: "Responded to the patient",
-    editSub: "Same fields as the form that closes a case, plus who responded to the patient. Changes are written to the audit log.",
-    editTitle: "Edit taxonomy & responder",
     openCase: "Open case",
     cSol: "Solution speed",
     sub: "Handling score per Patrel member, daily report and taxonomy checks",

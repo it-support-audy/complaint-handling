@@ -19,6 +19,7 @@ import { draftRootCauseAction } from "@/server/actions/ai";
 import {
   addPostAction,
   completeCaseAction,
+  editCompletionAction,
   editChronologyAction,
   editPostAction,
   handoverAction,
@@ -529,6 +530,7 @@ export function CompleteCase({
   initial,
   doctors,
   aiOn,
+  edit,
 }: {
   code: string;
   doctors: string[];
@@ -536,13 +538,16 @@ export function CompleteCase({
   units: { id: string; name: string }[];
   nodes: TaxNode[];
   initial: { source: Source; severity: Severity; priority: Priority; treatmentDate: string; chronologyText: string; solutionText: string; compTotal: number };
+  /** Edit the report of a closed case instead of closing it; people adds "who responded to the patient". */
+  edit?: { value: CompleteInput; people?: { id: string; name: string; hint?: string }[]; contactedById?: string; openNow?: boolean };
 }) {
   const { t } = useI18n();
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(edit?.openNow ?? false);
+  const [contactedById, setContactedById] = useState(edit?.contactedById ?? "");
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
-  const [f, setF] = useState<CompleteInput>(() => ({
+  const [f, setF] = useState<CompleteInput>(() => edit?.value ?? {
     source: initial.source,
     classification: SEVERITY_LABEL[initial.severity] as CompleteInput["classification"],
     priority: initial.priority,
@@ -566,7 +571,7 @@ export function CompleteCase({
     solutionText: initial.solutionText,
     rootCauseCategory: "" as CompleteInput["rootCauseCategory"],
     rootCause: "",
-  }));
+  });
   const set = <K extends keyof CompleteInput>(k: K, v: CompleteInput[K]) => setF((cur) => ({ ...cur, [k]: v }));
 
   const [rootEditing, setRootEditing] = useState(false);
@@ -576,6 +581,9 @@ export function CompleteCase({
   const [tried, setTried] = useState(false);
   const form = useRef<HTMLDivElement>(null);
   const tax = f as TaxonomyValue;
+  // Retired nodes stay visible only where this report already uses them.
+  const used = [edit?.value.domainId, edit?.value.categoryId, edit?.value.treatmentId, edit?.value.subTreatmentId];
+  const usable = nodes.filter((n) => n.active || used.includes(n.id));
   const labelOf = (id: unknown) => nodes.find((n) => n.id === id)?.label ?? "";
   const draftRoot = () => {
     setAiError("");
@@ -594,7 +602,7 @@ export function CompleteCase({
       setRootEditing(false);
     });
   };
-  const missing = new Set<string>(missingTaxonomy(tax, units, nodes));
+  const missing = new Set<string>(missingTaxonomy(tax, units, usable));
   if (!f.treatmentDate) missing.add("treatmentDate");
   if (!f.chronologyText.trim()) missing.add("chronologyText");
   if (!f.solutionDate) missing.add("solutionDate");
@@ -611,7 +619,7 @@ export function CompleteCase({
     }
     setError("");
     start(async () => {
-      const res = await completeCaseAction(code, f);
+      const res = edit ? await editCompletionAction(code, { ...f, contactedById }) : await completeCaseAction(code, f);
       if (!res.ok) return setError(t(res.error));
       setOpen(false);
       router.refresh();
@@ -620,11 +628,19 @@ export function CompleteCase({
 
   return (
     <>
-      <Button className="w-full" onClick={() => setOpen(true)}>
-        {t("case.complete")}
-      </Button>
+      {edit ? (
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+          {t("perf.change")}
+        </Button>
+      ) : (
+        <Button className="w-full" onClick={() => setOpen(true)}>
+          {t("case.complete")}
+        </Button>
+      )}
       {open ? (
-        <Modal wide title={t("case.formTitle")} sub={t("case.formSub")} onClose={() => setOpen(false)}>
+        // In a right-aligned, no-wrap table cell the dialog must not inherit that.
+        <div className="text-left whitespace-normal">
+        <Modal wide title={edit ? t("case.editReportTitle") : t("case.formTitle")} sub={edit ? t("case.editReportSub") : t("case.formSub")} onClose={() => setOpen(false)}>
           <div ref={form} className="flex flex-col gap-4">
             <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               <Field label={t("case.fSource")} required>
@@ -678,7 +694,7 @@ export function CompleteCase({
               </div>
             </div>
 
-            <TaxonomyFields value={tax} onChange={(patch) => setF((cur) => ({ ...cur, ...patch }))} units={units} nodes={nodes} doctors={doctors} compTotal={initial.compTotal} missing={marked} />
+            <TaxonomyFields value={tax} onChange={(patch) => setF((cur) => ({ ...cur, ...patch }))} units={units} nodes={usable} doctors={doctors} compTotal={initial.compTotal} missing={marked} />
 
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-bold text-soft">{t("case.fFiles")}</span>
@@ -745,6 +761,11 @@ export function CompleteCase({
               )}
               {aiError ? <ErrorNote>{aiError}</ErrorNote> : <span className="text-xs text-muted">{t("case.rootCauseHint")}</span>}
             </div>
+            {edit?.people ? (
+              <Field label={t("perf.responder")}>
+                <SearchSelect label={t("perf.responder")} value={contactedById} onChange={setContactedById} options={edit.people.map((p) => ({ value: p.id, label: p.name, hint: p.hint }))} />
+              </Field>
+            ) : null}
 
             <ErrorNote>{marked.size ? t("common.fillMarked", { n: marked.size }) : error}</ErrorNote>
             <div className="flex justify-end gap-2">
@@ -752,11 +773,12 @@ export function CompleteCase({
                 {t("common.cancel")}
               </Button>
               <Button onClick={submit} disabled={pending}>
-                {t("case.submit")}
+                {edit ? t("common.save") : t("case.submit")}
               </Button>
             </div>
           </div>
         </Modal>
+        </div>
       ) : null}
     </>
   );
