@@ -899,6 +899,10 @@ const en: Dict = {
     rRoot: "Root cause",
     notClosed: "The case is not closed yet.",
     more: "Show more ({n} left)",
+    deleteOf: "Delete {code}",
+    deleteTitle: "Delete case {code}?",
+    deleteText: "The case is deleted for good, with its conversation, files, compensations and closing report. The patient is deleted too when they have no other case. This cannot be undone.",
+    deleteYes: "Delete for good",
   },
   survey: {
     sheetBranchHint: "Pick a branch when this sheet belongs to one branch (every row goes to that branch). Leave empty when one sheet holds all branches and the branch is read from the Branch column.",

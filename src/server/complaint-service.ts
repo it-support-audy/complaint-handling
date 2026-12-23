@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { slaDue, type Category, type Priority, type Severity, type Source } from "@/lib/domain";
 
-const { complaints, complaintMembers, stageLog, notifications, patients, branches, users, roles, userBranches } =
+const { complaints, complaintMembers, stageLog, notifications, patients, branches, users, roles, userBranches, auditLog } =
   schema;
 
 export type NewComplaintInput = {
@@ -69,12 +69,17 @@ export async function createComplaintRecord(input: NewComplaintInput, inTx?: InT
     // instead of picking the same number (the serial column can skip values, so it is not used).
     await tx.execute(sql`select pg_advisory_xact_lock(7260001)`);
     const prefix = `CMP-${String(now.getFullYear()).slice(2)}-`;
-    const [{ last }] = await tx
-      .select({ last: sql<number>`coalesce(max(substring(${complaints.code} from 8)::int), 0)::int` })
-      .from(complaints)
-      // Only regular numbers count: a case renumbered by hand in the database (say CMP-26-0007-A)
-      // would otherwise make the cast above fail, and with it every new case.
-      .where(sql`${complaints.code} ~ ${`^${prefix}[0-9]{1,6}$`}`);
+    // Only regular numbers count: a case renumbered by hand in the database (say CMP-26-0007-A)
+    // would otherwise make the cast fail, and with it every new case.
+    const regular = `^${prefix}[0-9]{1,6}$`;
+    const highest = { last: sql<number>`coalesce(max(substring(code from 8)::int), 0)::int` };
+    const used = tx.select({ code: complaints.code }).from(complaints).where(sql`${complaints.code} ~ ${regular}`);
+    // The number of a deleted case is not given out again: pings, chats and the audit log still name the old case.
+    const deleted = tx
+      .select({ code: auditLog.entityId })
+      .from(auditLog)
+      .where(and(eq(auditLog.entity, "complaint"), eq(auditLog.action, "delete"), sql`${auditLog.entityId} ~ ${regular}`));
+    const [{ last }] = await tx.select(highest).from(used.unionAll(deleted).as("codes"));
     const code = `${prefix}${String(last + 1).padStart(4, "0")}`;
 
     let patientId: string;
@@ -138,5 +143,29 @@ export async function createComplaintRecord(input: NewComplaintInput, inTx?: InT
     if (inTx) await inTx(tx, { id: row.id, code });
     /** notified: members told about the new case (everyone but the creator), e.g. for e-mail. */
     return { id: row.id, code, notified: notify };
+  });
+}
+
+/**
+ * Deletes a complaint for good, with everything that belongs to it (posts, files, compensations, closing
+ * report, notifications; the database cascades). The patient goes too when this was their only complaint, as
+ * no menu lists patients on their own. A review or survey answer behind the case stays and can be raised again.
+ */
+export async function deleteComplaintRecord(id: string, byUserId: string) {
+  await db.transaction(async (tx) => {
+    const [c] = await tx.delete(complaints).where(eq(complaints.id, id)).returning();
+    if (!c) return;
+    const [patient] = await tx
+      .delete(patients)
+      .where(and(eq(patients.id, c.patientId), sql`not exists (select 1 from ${complaints} where ${complaints.patientId} = ${c.patientId})`))
+      .returning({ id: patients.id });
+    await tx.insert(auditLog).values({
+      userId: byUserId,
+      action: "delete",
+      entity: "complaint",
+      entityId: c.code,
+      // Enough to tell which case it was, without keeping the patient's details.
+      detail: { summary: c.summary, status: c.status, severity: c.severity, source: c.source, branchId: c.branchId, createdAt: c.createdAt, closedAt: c.closedAt, patientDeleted: Boolean(patient) },
+    });
   });
 }

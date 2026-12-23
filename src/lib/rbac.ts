@@ -183,3 +183,6 @@ export function approverFor(total: number): keyof typeof COMP_APPROVER_ROLE {
 
 /** Only this role may correct a handling score by hand. */
 export const SCORE_EDITOR_ROLE = "head";
+
+/** Only this role may delete a complaint. */
+export const COMPLAINT_DELETE_ROLE = "it";
