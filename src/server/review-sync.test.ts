@@ -26,18 +26,29 @@ const google = {
   reviews: {} as Record<string, Rev[]>,
   fail: null as null | ((url: URL) => Response | null),
   calls: [] as string[],
+  puts: [] as string[],
+  moderation: {} as { reviewReplyState?: string },
 };
 const err = (status: number, code: string, reason?: string) => Response.json({ error: { status: code, message: code, details: reason ? [{ reason }] : [] } }, { status });
 
-globalThis.fetch = (async (input: string | URL) => {
+globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   google.calls.push(url.hostname.split(".")[0] + url.pathname);
+  if (init?.method === "PUT") google.puts.push(url.pathname);
   const failed = google.fail?.(url);
   if (failed) return failed;
   if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "token" });
   if (url.pathname === "/v1/accounts") return Response.json({ accounts: [{ name: "accounts/1" }, { name: "accounts/2" }] });
   // Both accounts list the same locations, as Google does for a personal account and a group.
   if (url.pathname.endsWith("/locations")) return Response.json({ locations: google.locations });
+  const single = url.pathname.match(/^\/v4\/accounts\/1\/(locations\/\w+)\/reviews\/([^/]+)(\/reply)?$/);
+  if (single) {
+    const r = google.reviews[single[1]]?.find((x) => x.reviewId === single[2]);
+    if (!r) return err(404, "NOT_FOUND");
+    if (!single[3]) return Response.json(r);
+    r.reviewReply = { ...JSON.parse(String(init?.body)), updateTime: new Date().toISOString(), ...google.moderation };
+    return Response.json(r.reviewReply);
+  }
   const name = url.pathname.match(/(locations\/\w+)\/reviews$/)?.[1];
   assert.ok(name, `unexpected call ${url}`);
   const list = [...(google.reviews[name] ?? [])].sort((a, b) => b.updateTime.localeCompare(a.updateTime));
@@ -85,6 +96,8 @@ beforeEach(async () => {
     reviews: {},
     fail: null,
     calls: [],
+    puts: [],
+    moderation: {},
   });
 });
 
@@ -240,5 +253,115 @@ describe("problems", () => {
     await m.refreshLocations();
     const r = await sync({ budgetMs: 0 });
     assert.deepEqual([r.ok, r.synced, r.remaining], [true, 0, 1]);
+  });
+});
+
+describe("replies", () => {
+  let userId: string;
+  let reply: typeof import("./review-reply");
+  let rules: typeof import("@/lib/reviews");
+  before(async () => {
+    const { db, schema } = dbMod;
+    reply = await import("./review-reply");
+    rules = await import("@/lib/reviews");
+    const [role] = await db.insert(schema.roles).values({ key: "reply", name: "R", scope: "all", permissions: {} }).returning();
+    [{ id: userId }] = await db.insert(schema.users).values({ name: "Dewi", email: "dewi@reply.test", passwordHash: "x", roleId: role.id }).returning();
+  });
+  const send = async (id: string, text: string) => reply.sendReply((await one(id))!, text, userId);
+  const saveInApp = (id: string, text: string, at = new Date()) =>
+    dbMod.db.update(dbMod.schema.googleReviews).set({ reply: text, repliedAt: at, repliedById: userId, replyState: null }).where(orm.eq(dbMod.schema.googleReviews.externalId, id));
+  const atGoogle = (id: string) => (google.reviews["locations/btr"].find((r) => r.reviewId === id)?.reviewReply as { comment?: string } | undefined)?.comment;
+  const state = async (id: string) => {
+    const r = (await one(id))!;
+    return [rules.replyState(r), rules.reviewStatus({ ...r, appreciation: false })];
+  };
+
+  test("a sent reply is at Google, counts as replied, and the next sync leaves it alone", async () => {
+    google.reviews["locations/btr"] = [rev("a", 1)];
+    await sync();
+    assert.deepEqual(await state("a"), [null, "noreply"]);
+    assert.deepEqual(await send("a", "Terima kasih"), { ok: true, already: false });
+    assert.deepEqual([atGoogle("a"), google.puts], ["Terima kasih", ["/v4/accounts/1/locations/btr/reviews/a/reply"]]);
+    assert.deepEqual(await state("a"), ["google", "replied"]);
+    assert.equal((await sync()).updated, 0);
+    assert.equal((await one("a"))?.repliedById, userId);
+  });
+
+  test("a reply written in Google Maps meanwhile is shown, never overwritten", async () => {
+    google.reviews["locations/btr"] = [rev("a", 1)];
+    await sync();
+    google.reviews["locations/btr"][0].reviewReply = { comment: "Dari Maps", updateTime: ago(0) };
+    assert.deepEqual(await send("a", "Dari aplikasi"), { ok: false, code: "replied" });
+    assert.deepEqual([atGoogle("a"), google.puts.length, (await one("a"))?.reply, (await one("a"))?.repliedById], ["Dari Maps", 0, "Dari Maps", null]);
+  });
+
+  test("a reply that only exists in the app is open until it is at Google, and a sync never sends it", async () => {
+    google.reviews["locations/btr"] = [rev("a", 1), rev("b", 1), rev("c", 1)];
+    await sync();
+    for (const id of ["a", "b", "c"]) await saveInApp(id, "Mohon  maaf\nya");
+    await sync();
+    assert.deepEqual([google.puts.length, await state("a")], [0, ["unsent", "noreply"]]);
+    // Pasted by hand earlier than it was saved here: the sync recognises it.
+    google.reviews["locations/btr"][0].reviewReply = { comment: "Mohon maaf ya", updateTime: ago(0.5) };
+    await sync();
+    assert.deepEqual([await state("a"), (await one("a"))?.repliedById], [["google", "replied"], userId]);
+    // Pasted by hand and not synced yet: found when someone presses send.
+    google.reviews["locations/btr"][1].reviewReply = { comment: "Mohon maaf ya", updateTime: ago(0) };
+    assert.deepEqual([await send("b", "Mohon maaf ya"), google.puts.length], [{ ok: true, already: true }, 0]);
+    assert.deepEqual([await send("c", "Mohon maaf ya"), google.puts.length], [{ ok: true, already: false }, 1]);
+  });
+
+  test("a reply Google rejects is open again and can be replaced", async () => {
+    google.reviews["locations/btr"] = [rev("a", 1)];
+    await sync();
+    google.moderation = { reviewReplyState: "PENDING" };
+    await send("a", "Hubungi 0800");
+    assert.deepEqual(await state("a"), ["pending", "replied"]);
+    Object.assign(google.reviews["locations/btr"][0].reviewReply as object, { reviewReplyState: "REJECTED" });
+    await sync();
+    assert.deepEqual(await state("a"), ["rejected", "noreply"]);
+    google.moderation = { reviewReplyState: "APPROVED" };
+    assert.deepEqual(await send("a", "Terima kasih"), { ok: true, already: false });
+    assert.deepEqual([atGoogle("a"), await state("a")], ["Terima kasih", ["google", "replied"]]);
+  });
+
+  test("Google's list may lag behind a reply just sent; a reply removed in Google Maps goes", async () => {
+    google.reviews["locations/btr"] = [rev("a", 1)];
+    await sync();
+    await send("a", "Terima kasih");
+    delete google.reviews["locations/btr"][0].reviewReply;
+    await sync();
+    assert.equal((await one("a"))?.reply, "Terima kasih");
+    await dbMod.db.update(dbMod.schema.googleReviews).set({ repliedAt: new Date(Date.now() - 2 * 3_600_000) });
+    await sync();
+    assert.deepEqual([(await one("a"))?.reply, await state("a")], [null, [null, "noreply"]]);
+  });
+
+  test("nothing is stored as replied when Google does not take it", async () => {
+    google.reviews["locations/btr"] = [rev("a", 1)];
+    await sync();
+    const put = (r: Response) => (u: URL) => (u.pathname.endsWith("/reply") ? r : null);
+    google.fail = put(err(403, "PERMISSION_DENIED"));
+    assert.deepEqual(await send("a", "x"), { ok: false, code: "denied" });
+    google.fail = put(err(400, "INVALID_ARGUMENT"));
+    assert.deepEqual(await send("a", "x"), { ok: false, code: "refused", reason: "HTTP 400 · INVALID_ARGUMENT" });
+    google.fail = (u) => (u.hostname === "oauth2.googleapis.com" ? Response.json({ error: "invalid_grant" }, { status: 400 }) : null);
+    assert.deepEqual(await send("a", "x"), { ok: false, code: "connection", reason: "invalidGrant" });
+    google.fail = (u) => {
+      if (u.pathname.endsWith("/reply")) throw new Error("socket hang up");
+      return null;
+    };
+    assert.deepEqual(await send("a", "x"), { ok: false, code: "connection", reason: "network" });
+    google.fail = null;
+    google.reviews["locations/btr"] = [];
+    assert.deepEqual(await send("a", "x"), { ok: false, code: "gone" });
+    assert.deepEqual(await state("a"), [null, "noreply"]);
+  });
+
+  test("a branch without a connection keeps the reply by hand; open template parts are found", async () => {
+    const r = { reply: "x", repliedById: userId, gbpLocation: null, replyState: null };
+    assert.equal(rules.replyState(r), "local");
+    assert.equal(rules.reviewStatus({ ...r, complaintId: null, text: "u", ackAt: null, appreciation: false }), "replied");
+    assert.deepEqual(rules.unfilled("Halo [NAMA], di {cabang} pukul 10 [1] :)"), ["[NAMA]", "{cabang}"]);
   });
 });

@@ -2,6 +2,7 @@ import { and, asc, count, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from
 import { db, schema } from "@/db";
 import { matchLocations, originalText, starNumber } from "@/lib/gbp";
 import { dayStart, monthKey } from "@/lib/period";
+import { sameText } from "@/lib/reviews";
 import { call, classify, gbpAccessToken, getIntegrations, isState, type GoogleError, type TestCode } from "./integrations";
 import { open } from "./secret-box";
 
@@ -10,7 +11,8 @@ import { open } from "./secret-box";
  *  - Only locations matched to a branch (gbp_locations) are read.
  *  - The first sync of a location reads back to 1 January of last year; after that only the last
  *    RECENT_DAYS are read again, which also picks up edited reviews and replies made in Google Maps.
- *  - Nothing is ever sent to Google and no complaint is created: that stays a person's decision.
+ *  - A sync sends nothing to Google (see review-reply.ts for replies) and creates no complaint: both
+ *    stay a person's decision.
  */
 
 const { gbpLocations, googleReviews, branches, appSettings } = schema;
@@ -21,6 +23,8 @@ const RECENT_DAYS = 60;
 const DAY_MS = 86_400_000;
 /** A claim older than this was left behind by a run that was cut off. */
 const CLAIM_MS = 6 * 60_000;
+/** Google's list can still miss a reply that was sent a moment ago. */
+const REPLY_LAG_MS = 60 * 60_000;
 const WORKERS = 5;
 const PAGE_SIZE = 50;
 const MAX_PAGES = 100;
@@ -32,20 +36,21 @@ export type SyncCode = TestCode | "notConnected";
 export type LastRun = { at: string; ok: boolean; code: SyncCode; detail: string; added: number; updated: number };
 export type SyncResult = LastRun & { synced: number; failed: number; remaining: number };
 
-type GoogleReview = {
+export type GoogleReply = { comment?: string; updateTime?: string; reviewReplyState?: string };
+export type GoogleReview = {
   reviewId?: string;
   reviewer?: { displayName?: string; isAnonymous?: boolean };
   starRating?: string;
   comment?: string;
   createTime?: string;
   updateTime?: string;
-  reviewReply?: { comment?: string; updateTime?: string };
+  reviewReply?: GoogleReply;
 };
 type ReviewPage = { reviews?: GoogleReview[]; averageRating?: number; totalReviewCount?: number; nextPageToken?: string };
 type LocationRow = typeof gbpLocations.$inferSelect;
 
 /** A problem that affects every location (token, quota, API switched off): the run stops. */
-class SyncStop extends Error {
+export class SyncStop extends Error {
   constructor(
     readonly code: SyncCode,
     readonly detail = "",
@@ -65,7 +70,7 @@ function pacer(gap: number) {
   };
 }
 
-async function accessToken(): Promise<string> {
+export async function accessToken(): Promise<string> {
   const { gbp } = await getIntegrations();
   const secret = open(gbp?.clientSecret);
   const refresh = open(gbp?.refreshToken);
@@ -237,6 +242,24 @@ function sameReview(a: { author: string; rating: number; text: string; reviewedA
   return a.rating === b.rating && fold(a.author) === fold(b.author) && fold(a.text).slice(0, 40) === fold(b.text).slice(0, 40) && Math.abs(jakartaDay(a.reviewedAt) - jakartaDay(b.reviewedAt)) <= 1;
 }
 
+/** Google's moderation result in our terms; null when there is nothing to tell. */
+export const moderation = (r: GoogleReply | undefined) => (r?.reviewReplyState === "REJECTED" ? "rejected" : r?.reviewReplyState === "PENDING" ? "pending" : null);
+
+/** What to change in a stored reply, given what Google shows now. */
+function replyChange(row: typeof googleReviews.$inferSelect, g: { reply: string | null; repliedAt: Date | null; replyState: string | null }): Partial<typeof googleReviews.$inferInsert> {
+  const newer = Boolean(row.repliedAt && (!g.repliedAt || row.repliedAt > g.repliedAt));
+  const same = Boolean(row.reply && g.reply && sameText(row.reply, g.reply));
+  if (row.repliedById && !same) {
+    // Written in the app and not at Google yet: kept, someone still has to send it.
+    if (!row.replyState && newer) return {};
+    if (row.replyState && newer && Date.now() - row.repliedAt!.getTime() < REPLY_LAG_MS) return {};
+  }
+  const author = same ? row.repliedById : null;
+  const state = g.replyState ?? (author ? "sent" : null);
+  if ((same || row.reply === g.reply) && row.replyState === state && row.repliedById === author) return {};
+  return { reply: g.reply, repliedAt: g.repliedAt, repliedById: author, replyState: state };
+}
+
 type Imported = { id: string; author: string; rating: number; text: string; reviewedAt: Date };
 
 async function storePage(loc: LocationRow, branchId: string, reviews: GoogleReview[], imported: Imported[]) {
@@ -253,6 +276,7 @@ async function storePage(loc: LocationRow, branchId: string, reviews: GoogleRevi
         reviewedAt: new Date(r.createTime),
         reply,
         repliedAt: reply ? new Date(r.reviewReply?.updateTime ?? r.createTime) : null,
+        replyState: reply ? moderation(r.reviewReply) : null,
       },
     ];
   });
@@ -280,7 +304,7 @@ async function storePage(loc: LocationRow, branchId: string, reviews: GoogleRevi
       const [twin] = imported.splice(at, 1);
       await db
         .update(googleReviews)
-        .set({ externalId: r.externalId, gbpLocation: loc.name, text: r.text, reviewedAt: r.reviewedAt, ...(r.reply ? { reply: r.reply, repliedAt: r.repliedAt } : {}) })
+        .set({ externalId: r.externalId, gbpLocation: loc.name, text: r.text, reviewedAt: r.reviewedAt, ...(r.reply ? { reply: r.reply, repliedAt: r.repliedAt, repliedById: null, replyState: r.replyState } : {}) })
         .where(eq(googleReviews.id, twin.id));
       updated++;
       continue;
@@ -289,9 +313,7 @@ async function storePage(loc: LocationRow, branchId: string, reviews: GoogleRevi
     if (row.gbpLocation !== loc.name) Object.assign(change, { gbpLocation: loc.name, branchId });
     if (row.rating !== r.rating) change.rating = r.rating;
     if (row.text !== r.text) change.text = r.text;
-    // A reply saved in the app that is newer than Google's (or not there yet) is kept: someone still has to paste it.
-    const pending = Boolean(row.repliedById && row.repliedAt && (!r.repliedAt || row.repliedAt > r.repliedAt));
-    if (!pending && row.reply !== r.reply) Object.assign(change, { reply: r.reply, repliedAt: r.repliedAt });
+    Object.assign(change, replyChange(row, r));
     if (Object.keys(change).length) {
       await db.update(googleReviews).set(change).where(eq(googleReviews.id, row.id));
       updated++;

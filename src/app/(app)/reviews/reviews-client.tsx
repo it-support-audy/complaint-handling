@@ -3,15 +3,16 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Avatar, ErrorNote, Field, Modal, Pill, btnCls, cn, inputCls, type Tone } from "@/components/ui";
+import { Avatar, Button, ErrorNote, Field, Modal, Pill, btnCls, cn, inputCls, type Tone } from "@/components/ui";
 import { ShareBar } from "@/components/charts";
 import { useI18n } from "@/i18n/client";
-import type { ReviewStatus } from "@/lib/reviews";
+import { unfilled, type ReviewStatus, type replyState } from "@/lib/reviews";
 import {
   ackReviewAction,
   appreciateReviewAction,
   importReviewsAction,
   replyReviewAction,
+  sendReplyAction,
   unidReviewAction,
 } from "@/server/actions/reviews";
 
@@ -24,6 +25,9 @@ export type ReviewItem = {
   when: string;
   reply: string;
   replyWhen: string;
+  replyState: ReturnType<typeof replyState>;
+  /** The review came from Google and the connection works, so a reply can be sent from here. */
+  onGoogle: boolean;
   status: ReviewStatus;
   complaintCode: string | null;
   ack: { mention: string; role: "staff" | "doctor" | null; rcp: string } | null;
@@ -36,8 +40,13 @@ const STATUS_TONE: Record<ReviewStatus, Tone> = { case: "special", apr: "ok", no
 
 export type ReplyTemplate = { id: string; title: string; body: string };
 
-/** Fills the reviewer's name into a template ({name}, {nama}, [Nama] …). */
-const fillTemplate = (body: string, name: string) => body.replace(/\{\s*(name|nama)\s*\}|\[\s*(name|nama)[^\]]*\]/gi, name);
+/** Fills the reviewer's name ({name}, {nama}, [Nama] …) and the branch ({cabang}, [CABANG] …) into a template. */
+const fillTemplate = (body: string, name: string, branch: string) =>
+  body
+    .replace(/\{\s*(name|nama)\s*\}|\[\s*(name|nama)[^\]]*\]/gi, () => name)
+    .replace(/\{\s*(cabang|branch)\s*\}|\[\s*(cabang|branch)[^\]]*\]/gi, () => branch);
+
+const REPLY_TONE = { unsent: "warn", pending: "neutral", rejected: "special" } as const;
 
 function Stars({ n }: { n: number }) {
   return (
@@ -58,6 +67,7 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<"reply" | "ack" | null>(null);
   const [draft, setDraft] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [mention, setMention] = useState("");
   const [role, setRole] = useState<"" | "staff" | "doctor">("");
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>) =>
@@ -66,8 +76,12 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
       if (!res.ok) return setErr(t(res.error ?? "common.failed"));
       setErr("");
       setOpen(null);
+      setConfirming(false);
       router.refresh();
     });
+  const replyTag = item.replyState === "unsent" || item.replyState === "pending" || item.replyState === "rejected" ? item.replyState : null;
+  const resend = item.onGoogle && (replyTag === "unsent" || replyTag === "rejected");
+  const missing = item.onGoogle ? unfilled(draft) : [];
   const unidLabel = item.unidStatus === "rep" ? t("reviews.unid.rep") : item.unidStatus === "noowner" ? t("reviews.unid.noowner") : t("reviews.unid.not");
   return (
     <article className="flex flex-col gap-2.5 rounded-2xl border border-line p-4">
@@ -95,6 +109,11 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
         <div className="rounded-xl bg-[#F2F8F9] px-3.5 py-2.5 text-[13px]">
           <span className="font-bold">{t("reviews.ownerReply")}</span>
           {item.replyWhen ? <span className="text-muted"> · {item.replyWhen}</span> : null}
+          {replyTag ? (
+            <Pill tone={REPLY_TONE[replyTag]} className="ml-2">
+              {t(`reviews.replySt.${replyTag}`)}
+            </Pill>
+          ) : null}
           <p className="m-0 mt-1 whitespace-pre-wrap">{item.reply}</p>
         </div>
       ) : null}
@@ -110,6 +129,19 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
           {item.text && !item.reply ? (
             <button type="button" className={btnCls("primary", "sm")} onClick={() => setOpen(open === "reply" ? null : "reply")}>
               {t("reviews.reply")}
+            </button>
+          ) : null}
+          {resend ? (
+            <button
+              type="button"
+              className={btnCls("primary", "sm")}
+              onClick={() => {
+                setErr("");
+                setDraft(item.reply);
+                setOpen(open === "reply" ? null : "reply");
+              }}
+            >
+              {t(replyTag === "unsent" ? "reviews.checkSend" : "reviews.editSend")}
             </button>
           ) : null}
           {!item.ack ? (
@@ -159,7 +191,7 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-bold text-muted">{t("reviews.template")}:</span>
               {templates.map((tpl) => (
-                <button key={tpl.id} type="button" title={tpl.body.slice(0, 200)} className="cursor-pointer rounded-full bg-chip px-3 py-1.5 text-xs font-bold text-soft hover:bg-brand-soft hover:text-brand-dark" onClick={() => setDraft(fillTemplate(tpl.body, item.author))}>
+                <button key={tpl.id} type="button" title={tpl.body.slice(0, 200)} className="cursor-pointer rounded-full bg-chip px-3 py-1.5 text-xs font-bold text-soft hover:bg-brand-soft hover:text-brand-dark" onClick={() => setDraft(fillTemplate(tpl.body, item.author, item.branch))}>
                   {tpl.title}
                 </button>
               ))}
@@ -169,13 +201,33 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
           )}
           <textarea className={cn(inputCls, "!h-24 py-2")} placeholder={t("reviews.replyPh")} value={draft} onChange={(e) => setDraft(e.target.value)} />
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted">{t("reviews.publicNote")}</span>
+            {missing.length ? (
+              <span role="alert" className="text-xs font-bold text-special">
+                {t("reviews.send.unfilled", { list: missing.join(", ") })}
+              </span>
+            ) : (
+              <span className="text-xs text-muted">{t(item.onGoogle ? "reviews.replyNote" : "reviews.publicNote")}</span>
+            )}
             <button type="button" className={btnCls("ghost", "sm") + " ml-auto"} disabled={busy} onClick={() => (setOpen(null), setDraft(""))}>
               {t("common.cancel")}
             </button>
-            <button type="button" className={btnCls("primary", "sm")} disabled={busy || !draft.trim()} onClick={() => run(() => replyReviewAction(item.id, draft))}>
-              {t("reviews.saveReply")}
-            </button>
+            {item.onGoogle ? (
+              <button
+                type="button"
+                className={btnCls("primary", "sm")}
+                disabled={busy || !draft.trim() || missing.length > 0}
+                onClick={() => {
+                  setErr("");
+                  setConfirming(true);
+                }}
+              >
+                {t("reviews.send.button")}
+              </button>
+            ) : (
+              <button type="button" className={btnCls("primary", "sm")} disabled={busy || !draft.trim()} onClick={() => run(() => replyReviewAction(item.id, draft))}>
+                {t("reviews.saveReply")}
+              </button>
+            )}
           </div>
         </div>
       ) : null}
@@ -196,7 +248,24 @@ export function ReviewCard({ item, canEdit, canRaise, templates }: { item: Revie
           </button>
         </div>
       ) : null}
-      {err ? <ErrorNote>{err}</ErrorNote> : null}
+      {err && !confirming ? <ErrorNote>{err}</ErrorNote> : null}
+      {confirming ? (
+        <Modal title={t("reviews.send.title")} sub={t("reviews.send.sub", { author: item.author, branch: item.branch })} onClose={() => !busy && setConfirming(false)}>
+          <div className="flex flex-col gap-4">
+            <p className="m-0 max-h-[40vh] overflow-y-auto rounded-xl bg-canvas p-3 text-sm whitespace-pre-wrap">{draft.trim()}</p>
+            <p className="m-0 text-sm">{t("reviews.send.text")}</p>
+            <ErrorNote>{err}</ErrorNote>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button disabled={busy} onClick={() => run(() => sendReplyAction(item.id, draft))}>
+                {t(busy ? "reviews.send.busy" : "reviews.send.yes")}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
     </article>
   );
 }

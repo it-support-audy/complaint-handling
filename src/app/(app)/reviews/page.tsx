@@ -8,7 +8,7 @@ import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { monthKey } from "@/lib/period";
 import { can, canSyncReviews, hasCards, type ModuleKey } from "@/lib/rbac";
-import { GOOD_PER_BAD, reviewStatus, type ReviewStatus } from "@/lib/reviews";
+import { GOOD_PER_BAD, replyOpen, replyState, reviewStatus, type ReviewStatus } from "@/lib/reviews";
 import { parseSlicer, previousKeys, slicerQuery } from "@/lib/slicer";
 import { branchesForUser } from "@/server/queries";
 import { reviewRows } from "@/server/reviews";
@@ -18,7 +18,7 @@ import { requirePermission } from "@/server/session";
 import { InputMenu, MonitoringTable, ReviewCard, ReviewSearch, type ReviewItem } from "./reviews-client";
 import { ReviewSyncBar } from "./sync-bar";
 
-const FILTERS = ["all", "noreply", "notrep", "case", "apr"] as const;
+const FILTERS = ["all", "noreply", "unsent", "notrep", "case", "apr"] as const;
 
 export default async function ReviewsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("reviews");
@@ -53,7 +53,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
 
   const statusOf = (r: (typeof rows)[number]): ReviewStatus => reviewStatus(r);
   const match = (r: (typeof rows)[number], k: (typeof FILTERS)[number]) =>
-    k === "all" || (k === "notrep" && r.unidentified && r.unidStatus === "not") || statusOf(r) === k;
+    k === "all" || (k === "notrep" && r.unidentified && r.unidStatus === "not") || (k === "unsent" && replyOpen(r)) || statusOf(r) === k;
   const searched = needle ? rows.filter((r) => [r.author, r.text, r.reply ?? "", r.branchName, r.ackMention ?? ""].some((x) => x.toLowerCase().includes(needle))) : rows;
   const base = searched.filter((r) => !stars || r.rating === stars);
   const list = base.filter((r) => match(r, sf));
@@ -129,6 +129,8 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
     when: fmtDate(r.reviewedAt, locale),
     reply: r.reply ?? "",
     replyWhen: r.repliedAt ? fmtDate(r.repliedAt, locale) : "",
+    replyState: replyState(r),
+    onGoogle: sync.connected && Boolean(r.gbpLocation),
     status: statusOf(r),
     complaintCode: r.complaintCode,
     ack: r.ackAt ? { mention: r.ackMention ?? "", role: (r.ackRole as "staff" | "doctor" | null) ?? null, rcp: r.ackRcp ?? "" } : null,
@@ -226,7 +228,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
               </div>
               <ReviewSearch value={needle} />
               <div className="flex flex-wrap gap-2">
-                {FILTERS.map((k) => (
+                {FILTERS.filter((k) => k !== "unsent" || sf === k || base.some(replyOpen)).map((k) => (
                   <Link key={k} href={q({ sf: k === "all" ? undefined : k })} className={cn("inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-xs font-bold sm:min-h-0", sf === k ? "bg-brand text-white" : "bg-chip text-soft")}>
                     {t(`reviews.sf.${k}`)} · {base.filter((r) => match(r, k)).length}
                   </Link>

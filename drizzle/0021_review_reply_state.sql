@@ -1,0 +1,1 @@
+ALTER TABLE "google_reviews" ADD COLUMN "reply_state" text;

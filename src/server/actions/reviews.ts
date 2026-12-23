@@ -5,10 +5,12 @@ import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { headerKey, parseCsv, parseDateCell } from "@/lib/csv";
-import { REVIEW_COLUMNS } from "@/lib/reviews";
+import { getI18n } from "@/i18n/server";
+import { MAX_REPLY_BYTES, REVIEW_COLUMNS, unfilled } from "@/lib/reviews";
 import { createComplaintRecord } from "@/server/complaint-service";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
+import { sendReply } from "@/server/review-reply";
 import { syncedBranchIds } from "@/server/review-sync";
 import { actionUser, type CurrentUser } from "@/server/session";
 
@@ -109,13 +111,40 @@ export async function importReviewsAction(fileName: string, text: string, autoRa
   });
 }
 
+/** Publishes the reply on Google Maps in the name of the branch. */
+export async function sendReplyAction(id: string, text: string): Promise<ActionResult> {
+  return guarded(async () => {
+    const me = await actionUser("reviewsList", "E");
+    const body = z.string().trim().min(1).max(MAX_REPLY_BYTES).parse(text);
+    if (Buffer.byteLength(body) > MAX_REPLY_BYTES) return fail("reviews.send.tooLong");
+    const { t } = await getI18n();
+    const open = unfilled(body);
+    if (open.length) return fail(t("reviews.send.unfilled", { list: open.join(", ") }));
+    const r = await ownReview(me, id);
+    if (!r) return fail("common.forbidden");
+    const res = await sendReply(r, body, me.id);
+    // Also after a refusal: the reply found at Google is shown then.
+    touch();
+    if (res.ok) {
+      await audit(me, "reply", "review", r.id, { reply: body, before: r.reply, already: res.already });
+      return { ok: true };
+    }
+    if (res.code === "connection") {
+      const reason = t(`integ.code.${res.reason}`);
+      return fail(t("reviews.send.connection", { reason: res.reason === "notConnected" ? t("reviews.send.notConnected") : reason }));
+    }
+    return fail(res.code === "refused" ? t("reviews.send.refused", { reason: res.reason }) : `reviews.send.${res.code}`);
+  });
+}
+
+/** Saves a reply for a branch that is not connected to Google; someone pastes it into Google Maps. */
 export async function replyReviewAction(id: string, text: string): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("reviewsList", "E");
     const body = z.string().trim().min(1).max(4000).parse(text);
     const r = await ownReview(me, id);
     if (!r) return fail("common.forbidden");
-    await db.update(googleReviews).set({ reply: body, repliedAt: new Date(), repliedById: me.id }).where(eq(googleReviews.id, r.id));
+    await db.update(googleReviews).set({ reply: body, repliedAt: new Date(), repliedById: me.id, replyState: null }).where(eq(googleReviews.id, r.id));
     touch();
     return { ok: true };
   });

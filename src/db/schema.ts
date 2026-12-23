@@ -661,7 +661,10 @@ export const googleReviews = pgTable(
     reviewedAt: ts("reviewed_at").notNull(),
     reply: text("reply"),
     repliedAt: ts("replied_at"),
+    /** Who wrote the reply in the app; null = it was read from Google or a CSV file. */
     repliedById: uuid("replied_by_id").references(() => users.id),
+    /** Where a reply stands at Google: "sent", "pending" (being reviewed) or "rejected" (not shown). See replyState. */
+    replyState: text("reply_state"),
     ackRcp: text("ack_rcp"),
     ackMention: text("ack_mention"),
     /** Who the mentioned name is: clinic staff or a doctor. */
