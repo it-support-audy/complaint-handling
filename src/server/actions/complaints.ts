@@ -30,6 +30,7 @@ import {
 import { SCORE_EDITOR_ROLE, can, type Action, type ModuleKey } from "@/lib/rbac";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
+import { guarded } from "@/server/guard";
 import { autoJoinUserIds, createComplaintRecord } from "@/server/complaint-service";
 import { branchesForUser } from "@/server/queries";
 import { getCurrentUser, withVisibility, type CurrentUser } from "@/server/session";
@@ -110,6 +111,10 @@ const mergeSchema = z.object({
 
 /** "Add to that case": the new report becomes a post in the patient's open case instead of a second case. */
 export async function mergeIntoCaseAction(input: z.input<typeof mergeSchema>): Promise<Result<{ code: string; canOpen: boolean }>> {
+  return guarded(() => mergeIntoCase(input));
+}
+
+async function mergeIntoCase(input: z.input<typeof mergeSchema>): Promise<Result<{ code: string; canOpen: boolean }>> {
   const user = await userWith("log", "C");
   if (!user) return fail("common.forbidden");
   const parsed = mergeSchema.safeParse(input);
@@ -198,6 +203,10 @@ const newComplaintSchema = z.object({
 });
 
 export async function createComplaintAction(input: z.input<typeof newComplaintSchema>): Promise<Result<{ code: string; canOpen: boolean }>> {
+  return guarded(() => createComplaint(input));
+}
+
+async function createComplaint(input: z.input<typeof newComplaintSchema>): Promise<Result<{ code: string; canOpen: boolean }>> {
   const user = await userWith("log", "C");
   if (!user) return fail("common.forbidden");
   const parsed = newComplaintSchema.safeParse(input);
@@ -306,6 +315,10 @@ async function joinedMembers(complaintId: string) {
 }
 
 export async function addPostAction(input: z.input<typeof postSchema>): Promise<Result> {
+  return guarded(() => addPost(input));
+}
+
+async function addPost(input: z.input<typeof postSchema>): Promise<Result> {
   const user = await userWith("caseThread", "V");
   const parsed = postSchema.safeParse(input);
   if (!user) return fail("common.forbidden");
@@ -365,6 +378,10 @@ const REACTIONS = ["👍", "❤️", "🙏", "👏", "😊", "😮", "✅", "⚠
 
 /** A reaction on a post; pressing the same emoji again takes it back. */
 export async function toggleBoostAction(postId: string, emoji = "👍"): Promise<Result> {
+  return guarded(() => toggleBoost(postId, emoji));
+}
+
+async function toggleBoost(postId: string, emoji = "👍"): Promise<Result> {
   const user = await userWith("caseThread", "V");
   if (!user || !uuid.safeParse(postId).success || !REACTIONS.includes(emoji)) return fail("common.forbidden");
   const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
@@ -381,6 +398,10 @@ export async function toggleBoostAction(postId: string, emoji = "👍"): Promise
 }
 
 export async function setPostTagAction(postId: string, tag: "chronology" | "solution" | null): Promise<Result> {
+  return guarded(() => setPostTag(postId, tag));
+}
+
+async function setPostTag(postId: string, tag: "chronology" | "solution" | null): Promise<Result> {
   const user = await userWith("caseThread", "E");
   if (!user || !uuid.safeParse(postId).success || ![null, "chronology", "solution"].includes(tag)) return fail("common.forbidden");
   const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
@@ -397,6 +418,10 @@ export async function setPostTagAction(postId: string, tag: "chronology" | "solu
 
 /** Edits the case's chronology. Every edit is kept in the audit log (who, when, the text before). */
 export async function editChronologyAction(code: string, input: unknown): Promise<Result> {
+  return guarded(() => editChronology(code, input));
+}
+
+async function editChronology(code: string, input: unknown): Promise<Result> {
   const user = await userWith("case", "E");
   if (!user) return fail("common.forbidden");
   const c = await visibleCase(user, code);
@@ -417,6 +442,10 @@ export async function editChronologyAction(code: string, input: unknown): Promis
 
 /** The author edits their own post while the case is open; the post shows "edited" with the time. */
 export async function editPostAction(postId: string, input: unknown): Promise<Result> {
+  return guarded(() => editPost(postId, input));
+}
+
+async function editPost(postId: string, input: unknown): Promise<Result> {
   const user = await userWith("caseThread", "V");
   if (!user || !uuid.safeParse(postId).success) return fail("common.forbidden");
   const [post] = await db.select().from(complaintPosts).where(eq(complaintPosts.id, postId));
@@ -478,6 +507,10 @@ async function activeUser(id: string) {
  * become members once they press "Join case".
  */
 export async function callOutAction(code: string, userIds: string[], note: string): Promise<Result<{ names: string[] }>> {
+  return guarded(() => callOut(code, userIds, note));
+}
+
+async function callOut(code: string, userIds: string[], note: string): Promise<Result<{ names: string[] }>> {
   const user = await userWith("caseMembers", "E");
   const ids = z.array(uuid).min(1).max(20).safeParse(userIds);
   if (!user || !ids.success) return fail("common.forbidden");
@@ -520,6 +553,10 @@ export async function callOutAction(code: string, userIds: string[], note: strin
 
 /** The person who was called out accepts and becomes a member of the case. */
 export async function joinCaseAction(code: string): Promise<Result> {
+  return guarded(() => joinCase(code));
+}
+
+async function joinCase(code: string): Promise<Result> {
   const user = await getCurrentUser();
   if (!user) return fail("common.forbidden");
   const [c] = await db.select().from(complaints).where(eq(complaints.code, String(code ?? "").slice(0, 20)));
@@ -540,6 +577,10 @@ export async function joinCaseAction(code: string): Promise<Result> {
 }
 
 export async function removeMemberAction(code: string, userId: string): Promise<Result> {
+  return guarded(() => removeMember(code, userId));
+}
+
+async function removeMember(code: string, userId: string): Promise<Result> {
   const user = await userWith("caseMembers", "E");
   if (!user || !uuid.safeParse(userId).success) return fail("common.forbidden");
   const c = await visibleCase(user, code);
@@ -561,6 +602,10 @@ export async function removeMemberAction(code: string, userId: string): Promise<
 }
 
 export async function handoverAction(code: string, userId: string, note: string): Promise<Result> {
+  return guarded(() => handover(code, userId, note));
+}
+
+async function handover(code: string, userId: string, note: string): Promise<Result> {
   const user = await userWith("caseMembers", "E");
   if (!user) return fail("common.forbidden");
   const c = await visibleCase(user, code);
@@ -615,6 +660,10 @@ export type CompleteInput = z.input<typeof completeSchema>;
 const SEVERITY_OF: Partial<Record<(typeof CLASSIFICATIONS)[number], Severity>> = { Mild: "mild", Hard: "hard", "Special Case": "special" };
 
 export async function completeCaseAction(code: string, input: CompleteInput): Promise<Result<{ score: number }>> {
+  return guarded(() => completeCase(code, input));
+}
+
+async function completeCase(code: string, input: CompleteInput): Promise<Result<{ score: number }>> {
   const user = await userWith("case", "A");
   if (!user) return fail("common.forbidden");
   const parsed = completeSchema.safeParse(input);
@@ -719,6 +768,10 @@ export type EditCompletionInput = z.input<typeof editCompletionSchema>;
 
 /** Fix the closing report of a closed case with the same fields as the closing form (verification queue, history). */
 export async function editCompletionAction(code: string, input: EditCompletionInput): Promise<Result> {
+  return guarded(() => editCompletion(code, input));
+}
+
+async function editCompletion(code: string, input: EditCompletionInput): Promise<Result> {
   const user = await userWith("perfTax", "E");
   if (!user) return fail("common.forbidden");
   const parsed = editCompletionSchema.safeParse(input);
@@ -832,6 +885,10 @@ export type CaseInfoInput = z.input<typeof caseInfoSchema>;
  * follows it), branch, treatment date and the patient's name / phone / MR number.
  */
 export async function updateCaseInfoAction(code: string, input: CaseInfoInput): Promise<Result> {
+  return guarded(() => updateCaseInfo(code, input));
+}
+
+async function updateCaseInfo(code: string, input: CaseInfoInput): Promise<Result> {
   const user = await userWith("case", "E");
   if (!user) return fail("common.forbidden");
   const parsed = caseInfoSchema.safeParse(input);
@@ -915,6 +972,10 @@ export type ScoreInput = z.input<typeof scoreSchema>;
 
 /** Head of Patrel may correct the handling score of a closed case by hand (with a reason). */
 export async function editScoreAction(code: string, input: ScoreInput): Promise<Result<{ total: number }>> {
+  return guarded(() => editScore(code, input));
+}
+
+async function editScore(code: string, input: ScoreInput): Promise<Result<{ total: number }>> {
   const user = await getCurrentUser();
   if (!user || user.role.key !== SCORE_EDITOR_ROLE) return fail("common.forbidden");
   const parsed = scoreSchema.safeParse(input);

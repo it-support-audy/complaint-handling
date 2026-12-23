@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, approverFor, can } from "@/lib/rbac";
 import { VOUCHER_TYPES } from "@/lib/domain";
+import { guarded } from "@/server/guard";
 import { getCurrentUser, withVisibility, type CurrentUser } from "@/server/session";
 
 const { compensations, complaints, complaintMembers, complaintPosts, notifications, users, roles, branches } = schema;
@@ -97,6 +98,10 @@ async function caseOf(user: CurrentUser, complaintId: string) {
 }
 
 export async function requestCompensationAction(code: string, input: CompensationInput): Promise<Result> {
+  return guarded(() => requestCompensation(code, input));
+}
+
+async function requestCompensation(code: string, input: CompensationInput): Promise<Result> {
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "caseComp", "E")) return fail("common.forbidden");
   const parsed = requestSchema.safeParse(input);
@@ -143,6 +148,10 @@ export async function requestCompensationAction(code: string, input: Compensatio
 
 /** Approver: the role matching the request's level (Area Manager / Head of Patrel / Management). */
 export async function decideCompensationAction(id: string, approve: boolean, note: string): Promise<Result> {
+  return guarded(() => decideCompensation(id, approve, note));
+}
+
+async function decideCompensation(id: string, approve: boolean, note: string): Promise<Result> {
   const user = await getCurrentUser();
   if (!user || !z.string().uuid().safeParse(id).success) return fail("common.forbidden");
   const [comp] = await db.select().from(compensations).where(eq(compensations.id, id));
@@ -172,6 +181,10 @@ export async function decideCompensationAction(id: string, approve: boolean, not
 
 /** Finance (refund / deposit) or Marketing (voucher) marks the approved request as processed. */
 export async function finishCompensationAction(id: string): Promise<Result> {
+  return guarded(() => finishCompensation(id));
+}
+
+async function finishCompensation(id: string): Promise<Result> {
   const user = await getCurrentUser();
   if (!user || !z.string().uuid().safeParse(id).success) return fail("common.forbidden");
   const [comp] = await db.select().from(compensations).where(eq(compensations.id, id));
