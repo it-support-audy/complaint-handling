@@ -7,14 +7,16 @@ import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { monthKey } from "@/lib/period";
-import { can, hasCards, type ModuleKey } from "@/lib/rbac";
+import { can, canSyncReviews, hasCards, type ModuleKey } from "@/lib/rbac";
 import { GOOD_PER_BAD, reviewStatus, type ReviewStatus } from "@/lib/reviews";
 import { parseSlicer, previousKeys, slicerQuery } from "@/lib/slicer";
 import { branchesForUser } from "@/server/queries";
 import { reviewRows } from "@/server/reviews";
+import { syncStatus } from "@/server/review-sync";
 import { mostMentioned } from "@/server/surveys";
 import { requirePermission } from "@/server/session";
 import { InputMenu, MonitoringTable, ReviewCard, ReviewSearch, type ReviewItem } from "./reviews-client";
+import { ReviewSyncBar } from "./sync-bar";
 
 const FILTERS = ["all", "noreply", "notrep", "case", "apr"] as const;
 
@@ -33,7 +35,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const sf = FILTERS.find((f) => f === sp.sf) ?? "all";
   const needle = (sp.q ?? "").trim().slice(0, 100).toLowerCase();
   const prevKeys = previousKeys(sl.keys);
-  const [rows, prev, mentions, templates, gbp] = await Promise.all([
+  const [rows, prev, mentions, templates, gbp, sync] = await Promise.all([
     reviewRows(sl.keys, ids),
     prevKeys ? reviewRows(prevKeys, ids) : Promise.resolve(null),
     mostMentioned(sl.keys, ids, 10),
@@ -46,6 +48,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
       .select({ id: schema.branches.id, count: schema.branches.gbpReviewCount, rating: schema.branches.gbpRating, at: schema.branches.gbpUpdatedAt })
       .from(schema.branches)
       .where(and(eq(schema.branches.active, true))),
+    syncStatus(),
   ]);
 
   const statusOf = (r: (typeof rows)[number]): ReviewStatus => reviewStatus(r);
@@ -148,6 +151,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
       </PageHeader>
       {!hasCards(perms, "reviews") ? <NoCards text={t("common.noCards")} /> : null}
       <span className="-mt-2 text-[13px] text-muted">{t("reviews.fNote")}</span>
+      {sync.connected ? <ReviewSyncBar status={sync} canSync={canSyncReviews(perms)} canManage={can(perms, "integGbp", "V")} /> : null}
 
       {see("reviewsKpi") ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
