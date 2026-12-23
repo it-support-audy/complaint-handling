@@ -672,10 +672,36 @@ export const googleReviews = pgTable(
     unidentified: boolean("unidentified").notNull().default(false),
     unidStatus: unidStatusEnum("unid_status").notNull().default("not"),
     complaintId: uuid("complaint_id").references(() => complaints.id, { onDelete: "set null" }),
+    /** Business Profile location this review was synced from ("locations/123"); null = imported or typed in. */
+    gbpLocation: text("gbp_location"),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("google_reviews_branch_idx").on(t.branchId, t.reviewedAt)],
 );
+
+/** Business Profile locations the connected Google account manages, and the branch each one belongs to. */
+export const gbpLocations = pgTable("gbp_locations", {
+  /** Google's resource name: "locations/123". */
+  name: text("name").primaryKey(),
+  /** Account it was listed under ("accounts/456"); the reviews API needs both. */
+  account: text("account").notNull(),
+  title: text("title").notNull(),
+  address: text("address"),
+  storeCode: text("store_code"),
+  mapsUrl: text("maps_url"),
+  /** Unique: one location per branch. Null = not matched yet, so its reviews are not synced. */
+  branchId: uuid("branch_id")
+    .unique()
+    .references(() => branches.id, { onDelete: "set null" }),
+  /** Set by an admin (also when set to "no branch"), so automatic matching leaves it alone. */
+  manual: boolean("manual").notNull().default(false),
+  /** First full read is done; later syncs only re-read recent reviews. */
+  backfilledAt: ts("backfilled_at"),
+  syncedAt: ts("synced_at"),
+  /** A sync is working on this location right now (so two syncs never read the same one). */
+  claimedAt: ts("claimed_at"),
+  lastError: text("last_error"),
+});
 
 export const kbArticles = pgTable("kb_articles", {
   id: uuid("id").primaryKey().defaultRandom(),

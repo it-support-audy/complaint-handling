@@ -15,6 +15,7 @@ import {
   type PlaceHit,
   type TestState,
 } from "@/server/integrations";
+import { refreshLocations, saveLocationBranches, type SyncCode } from "@/server/review-sync";
 import { hint, open, seal } from "@/server/secret-box";
 import { getCurrentUser, type CurrentUser } from "@/server/session";
 
@@ -132,6 +133,31 @@ export async function disconnectGbpAction(): Promise<Res> {
     await audit(user, "integration.disconnect", "gbp", null);
   }
   done();
+  return { ok: true };
+}
+
+/** Reads the clinic locations again from Google; new ones are matched to their branch by name. */
+export async function loadLocationsAction(): Promise<Res<{ total: number }> | { ok: false; error: string; code: SyncCode; detail: string }> {
+  const user = await admin("gbp");
+  if (!user) return forbidden;
+  const r = await refreshLocations();
+  if (!r.ok) return { ok: false, error: r.code === "notConnected" ? "integ.errNotConnected" : `integ.code.${r.code}`, code: r.code, detail: r.detail };
+  done();
+  return { ok: true, total: r.total };
+}
+
+const pairsSchema = z.array(z.object({ name: z.string().regex(/^locations\/[\w-]{1,60}$/), branchId: z.uuid().nullable() })).max(500);
+
+/** Which branch each Google location belongs to. */
+export async function saveLocationsAction(input: z.input<typeof pairsSchema>): Promise<Res> {
+  const user = await admin("gbp");
+  if (!user) return forbidden;
+  const v = pairsSchema.safeParse(input);
+  if (!v.success) return { ok: false, error: "common.failed" };
+  if ((await saveLocationBranches(v.data)) === "taken") return { ok: false, error: "integ.locTaken" };
+  await audit(user, "integration.locations", "gbp", null, { pairs: v.data });
+  done();
+  revalidatePath("/reviews");
   return { ok: true };
 }
 

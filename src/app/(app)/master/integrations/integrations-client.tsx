@@ -16,12 +16,16 @@ import {
   testPlacesAction,
 } from "@/server/actions/integrations";
 import type { GbpSummary, PlaceHit, TestState } from "@/server/integrations";
+import type { LocationView } from "@/server/review-sync";
+import { GbpLocations } from "./gbp-locations";
 
 export type IntegView = {
   /** Cards this role may see and manage. */
   show: { chat: boolean; places: boolean; gbp: boolean };
   places: { hint: string; test: TestState | null } | null;
   gbp: { clientId: string; secretHint: string; connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null } | null;
+  locations: LocationView[];
+  branches: { id: string; name: string }[];
   chat: { hint: string; test: TestState | null } | null;
   chatFromEnv: boolean;
   redirectUri: string;
@@ -84,9 +88,9 @@ function CopyField({ value }: { value: string }) {
   );
 }
 
-function Section({ title, sub, status, children }: { title: string; sub: string; status: ReactNode; children: ReactNode }) {
+function Section({ id, title, sub, status, children }: { id?: string; title: string; sub: string; status: ReactNode; children: ReactNode }) {
   return (
-    <Card className="flex flex-col gap-4">
+    <Card id={id} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 className="m-0 text-lg font-extrabold">{title}</h2>
@@ -279,7 +283,7 @@ function GbpSection({ view }: { view: IntegView }) {
     router.refresh();
   };
   return (
-    <Section title={t("integ.gbpTitle")} sub={t("integ.gbpSub")} status={<Status configured={Boolean(g?.connected)} test={g?.connected ? test : null} />}>
+    <Section id="gbp" title={t("integ.gbpTitle")} sub={t("integ.gbpSub")} status={<Status configured={Boolean(g?.connected)} test={g?.connected ? test : null} />}>
       <Steps title={t("integ.howTo")}>
         <li>
           {t("integ.gbpS1")}{" "}
@@ -376,6 +380,7 @@ function GbpSection({ view }: { view: IntegView }) {
         {g ? <RemoveButton which="gbp" /> : null}
       </div>
       {!view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.noHttps")}</p> : null}
+      {g?.connected ? <GbpLocations locations={view.locations} branches={view.branches} /> : null}
     </Section>
   );
 }

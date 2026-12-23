@@ -48,10 +48,10 @@ export const isChatWebhook = (url: string) => /^https:\/\/chat\.googleapis\.com\
 const now = () => new Date().toISOString();
 const result = (ok: boolean, code: TestCode, detail = ""): TestState => ({ ok, code, detail: detail.slice(0, 400), at: now() });
 
-type GoogleError = { error?: { message?: string; status?: string; details?: { reason?: string }[] } | string; error_description?: string };
+export type GoogleError = { error?: { message?: string; status?: string; details?: { reason?: string }[] } | string; error_description?: string };
 
 /** Maps a Google error response to a short code the page explains in the user's language. */
-function classify(status: number, body: GoogleError): TestState {
+export function classify(status: number, body: GoogleError): TestState {
   const e = typeof body.error === "object" ? body.error : undefined;
   const msg = e?.message ?? body.error_description ?? (typeof body.error === "string" ? body.error : "") ?? "";
   const reasons = (e?.details ?? []).map((d) => d.reason ?? "");
@@ -66,7 +66,7 @@ function classify(status: number, body: GoogleError): TestState {
   return result(false, "http", `HTTP ${status}${msg ? ` · ${msg}` : ""}`);
 }
 
-async function call(url: string | URL, init: RequestInit): Promise<{ res: Response; body: unknown } | TestState> {
+export async function call(url: string | URL, init: RequestInit): Promise<{ res: Response; body: unknown } | TestState> {
   try {
     const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000), cache: "no-store" });
     const text = await res.text();
@@ -81,7 +81,7 @@ async function call(url: string | URL, init: RequestInit): Promise<{ res: Respon
     return result(false, "network", err instanceof Error ? err.message : String(err));
   }
 }
-const isState = (x: unknown): x is TestState => typeof x === "object" && x !== null && "code" in x && "at" in x;
+export const isState = (x: unknown): x is TestState => typeof x === "object" && x !== null && "code" in x && "at" in x;
 
 /* ---------------- Places API (New) ---------------- */
 

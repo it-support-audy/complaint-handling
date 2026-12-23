@@ -9,6 +9,7 @@ import { REVIEW_COLUMNS } from "@/lib/reviews";
 import { createComplaintRecord } from "@/server/complaint-service";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
+import { syncedBranchIds } from "@/server/review-sync";
 import { actionUser, type CurrentUser } from "@/server/session";
 
 const { googleReviews } = schema;
@@ -70,11 +71,13 @@ export async function importReviewsAction(fileName: string, text: string, autoRa
     }
     const cell = (r: string[], k: string) => (col[k] >= 0 ? (r[col[k]] ?? "").trim() : "");
     const unknown = new Set<string>();
+    // Their reviews already come straight from Google; a CSV row has no matching ID and would be counted twice.
+    const fromGoogle = await syncedBranchIds();
     let imported = 0, skipped = 0, raised = 0;
     for (const r of rows.slice(1, 3001)) {
       const branchId = byKey.get(cell(r, "branch").toLowerCase());
       const rating = Math.round(Number(cell(r, "rating").replace(/[^\d.]/g, "")));
-      if (!branchId || !(rating >= 1 && rating <= 5)) {
+      if (!branchId || fromGoogle.has(branchId) || !(rating >= 1 && rating <= 5)) {
         if (!branchId && cell(r, "branch")) unknown.add(cell(r, "branch"));
         skipped++;
         continue;

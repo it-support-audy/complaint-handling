@@ -97,6 +97,9 @@ export function can(perms: Permissions | Record<string, string>, mod: ModuleKey,
   return (p[mod] ?? "").includes(action);
 }
 
+/** Who may start a Google Reviews sync by hand: the people who enter reviews and the ones who manage the connection. */
+export const canSyncReviews = (perms: Permissions | Record<string, string>) => can(perms, "reviews", "C") || can(perms, "integGbp", "V");
+
 /** Drops unknown modules, actions a module does not offer, and cards that cannot be seen. */
 export function sanitizePermissions(input: Record<string, string>): Permissions {
   const out: Permissions = {};
