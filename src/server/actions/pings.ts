@@ -7,6 +7,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { can } from "@/lib/rbac";
 import { gchatEnabled, sendChatPing } from "@/server/gchat";
+import { guarded } from "@/server/guard";
 import { getCurrentUser, withVisibility } from "@/server/session";
 
 const { users, roles, notifications, complaints } = schema;
@@ -77,6 +78,10 @@ const pingSchema = z.object({
 
 /** A ping that is not about a case: a message in the person's Pings (and Google Chat). */
 export async function pingSomeoneAction(userIds: string[], note: string): Promise<{ ok: true; names: string[] } | { ok: false; error: string }> {
+  return guarded(() => pingSomeone(userIds, note));
+}
+
+async function pingSomeone(userIds: string[], note: string): Promise<{ ok: true; names: string[] } | { ok: false; error: string }> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "common.forbidden" };
   const v = pingSchema.safeParse({ userIds, note });

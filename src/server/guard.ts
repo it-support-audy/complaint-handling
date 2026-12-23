@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { db, schema } from "@/db";
+import { connectionLost } from "@/db/pool";
 import { ForbiddenError, type CurrentUser } from "./session";
 
 export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -20,6 +21,6 @@ export async function guarded<T extends object>(fn: () => Promise<ActionResult<T
     if (code === "23503") return fail("common.inUse");
     if (code === "23505") return fail("common.duplicate");
     console.error(e);
-    return fail("common.failed");
+    return fail(connectionLost(e) ? "common.offline" : "common.failed");
   }
 }

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { can } from "@/lib/rbac";
-import { audit } from "@/server/guard";
+import { audit, guarded } from "@/server/guard";
 import {
   getIntegrations,
   isChatWebhook,
@@ -36,6 +36,10 @@ const secretStr = (max: number) => z.string().trim().max(max);
 
 /** Tests the pasted key (or the saved one when the field is empty) with a text search. */
 export async function testPlacesAction(key: string, query: string): Promise<Res<{ test: TestState; places: PlaceHit[] }>> {
+  return guarded(() => doTestPlaces(key, query));
+}
+
+async function doTestPlaces(key: string, query: string): Promise<Res<{ test: TestState; places: PlaceHit[] }>> {
   const user = await admin("places");
   if (!user) return forbidden;
   const v = z.object({ key: secretStr(200), query: z.string().trim().min(2).max(120) }).safeParse({ key, query });
@@ -53,6 +57,10 @@ export async function testPlacesAction(key: string, query: string): Promise<Res<
 }
 
 export async function savePlacesAction(key: string): Promise<Res<{ test: TestState }>> {
+  return guarded(() => doSavePlaces(key));
+}
+
+async function doSavePlaces(key: string): Promise<Res<{ test: TestState }>> {
   const user = await admin("places");
   if (!user) return forbidden;
   const v = secretStr(200).min(20).safeParse(key);
@@ -79,6 +87,10 @@ const gbpSchema = z.object({
  * Empty secret fields keep what is stored. With a token the connection is tested at once.
  */
 export async function saveGbpAction(input: z.input<typeof gbpSchema>): Promise<Res<{ test?: TestState; summary?: GbpSummary }>> {
+  return guarded(() => doSaveGbp(input));
+}
+
+async function doSaveGbp(input: z.input<typeof gbpSchema>): Promise<Res<{ test?: TestState; summary?: GbpSummary }>> {
   const user = await admin("gbp");
   if (!user) return forbidden;
   const v = gbpSchema.safeParse(input);
@@ -110,6 +122,10 @@ export async function saveGbpAction(input: z.input<typeof gbpSchema>): Promise<R
 }
 
 export async function testGbpAction(): Promise<Res<{ test: TestState; summary?: GbpSummary }>> {
+  return guarded(() => doTestGbp());
+}
+
+async function doTestGbp(): Promise<Res<{ test: TestState; summary?: GbpSummary }>> {
   const user = await admin("gbp");
   if (!user) return forbidden;
   const s = await getIntegrations();
@@ -124,6 +140,10 @@ export async function testGbpAction(): Promise<Res<{ test: TestState; summary?: 
 
 /** Forgets the Google account (keeps the OAuth client so it can be connected again). */
 export async function disconnectGbpAction(): Promise<Res> {
+  return guarded(() => doDisconnectGbp());
+}
+
+async function doDisconnectGbp(): Promise<Res> {
   const user = await admin("gbp");
   if (!user) return forbidden;
   const s = await getIntegrations();
@@ -150,6 +170,10 @@ const pairsSchema = z.array(z.object({ name: z.string().regex(/^locations\/[\w-]
 
 /** Which branch each Google location belongs to. */
 export async function saveLocationsAction(input: z.input<typeof pairsSchema>): Promise<Res> {
+  return guarded(() => doSaveLocations(input));
+}
+
+async function doSaveLocations(input: z.input<typeof pairsSchema>): Promise<Res> {
   const user = await admin("gbp");
   if (!user) return forbidden;
   const v = pairsSchema.safeParse(input);
@@ -165,6 +189,10 @@ export async function saveLocationsAction(input: z.input<typeof pairsSchema>): P
 
 /** Sends a test message to the pasted webhook (or the saved one) and saves it when it works. */
 export async function saveChatAction(webhook: string): Promise<Res<{ test: TestState }>> {
+  return guarded(() => doSaveChat(webhook));
+}
+
+async function doSaveChat(webhook: string): Promise<Res<{ test: TestState }>> {
   const user = await admin("chat");
   if (!user) return forbidden;
   const v = secretStr(1000).safeParse(webhook);
@@ -182,6 +210,10 @@ export async function saveChatAction(webhook: string): Promise<Res<{ test: TestS
 }
 
 export async function removeIntegrationAction(which: "places" | "gbp" | "chat"): Promise<Res> {
+  return guarded(() => doRemoveIntegration(which));
+}
+
+async function doRemoveIntegration(which: "places" | "gbp" | "chat"): Promise<Res> {
   if (!["places", "gbp", "chat"].includes(which)) return forbidden;
   const user = await admin(which);
   if (!user) return forbidden;

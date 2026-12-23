@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
+import { connectionLost } from "@/db/pool";
 import { SCOPES, TEAMS } from "@/lib/domain";
 import { DEFAULT_ROLES, sanitizeDataView, sanitizePermissions } from "@/lib/rbac";
 import { actionUser, ForbiddenError, type CurrentUser } from "@/server/session";
@@ -30,7 +31,7 @@ async function guard(fn: () => Promise<ActionResult>): Promise<ActionResult> {
     if (code === "23503") return fail("common.inUse");
     if (e instanceof z.ZodError) return fail("common.failed");
     console.error(e);
-    return fail("common.failed");
+    return fail(connectionLost(e) ? "common.offline" : "common.failed");
   }
 }
 
