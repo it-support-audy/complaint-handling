@@ -40,6 +40,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     drive: files
       ? { connected: Boolean(s.drive?.refreshToken), email: s.drive?.email ?? null, connectedAt: s.drive?.connectedAt ?? null, test: s.drive?.test ?? null, files }
       : null,
+    canBook: can(perms, "surveySheet", "C"),
+    sheets: show.gbp ? { connected: Boolean(s.sheets?.refreshToken), email: s.sheets?.email ?? null, connectedAt: s.sheets?.connectedAt ?? null, test: s.sheets?.test ?? null } : null,
     locations,
     branches: branches.map((b) => ({ id: b.id, name: b.name })),
     chat: show.chat && s.chat ? { hint: s.chat.hint, test: s.chat.test ?? null } : null,
@@ -48,6 +50,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     oauthPossible: oauthPossible(base),
     notice: ["connected", "failed", "denied", "state", "noclient", "nohttps"].includes(sp.gbp ?? "") ? (sp.gbp as IntegView["notice"]) : null,
     driveNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "account"].includes(sp.drive ?? "") ? (sp.drive as IntegView["driveNotice"]) : null,
+    sheetsNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps"].includes(sp.sheets ?? "") ? (sp.sheets as IntegView["sheetsNotice"]) : null,
   };
   return (
     <>

@@ -11,8 +11,9 @@ import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
 import { actionUser } from "@/server/session";
 import { SHEET_STALE_MS, listSheetSettings, parseSurveyRows, saveSheetSetting, sheetCsvUrl, syncSurveySheet, type SheetSetting } from "@/server/survey-sheet";
+import { SKIP_TAB, connectWorkbook, nameTab, removeWorkbook, workbookId } from "@/server/survey-workbook";
 
-const { surveyBatches, surveyResponses } = schema;
+const { branches, surveyBatches, surveyResponses } = schema;
 const MAX_CSV = 3_000_000;
 
 export async function importSurveyAction(
@@ -71,6 +72,44 @@ export async function connectSurveySheetAction(url: string, branchId: string | n
     await audit(me, "connect", "survey_sheet", branch, { added: res.added });
     revalidatePath("/surveys");
     return { ok: true, added: res.added };
+  });
+}
+
+/** Connects a spreadsheet with one tab per branch and reads for up to 25 seconds; the page goes on with the `left` months. */
+export async function connectWorkbookAction(url: string): Promise<ActionResult<{ added: number; left: number }>> {
+  return guarded(async () => {
+    const me = await actionUser("surveySheet", "C");
+    const id = workbookId(z.string().max(1000).parse(url));
+    if (!id) return fail("survey.sheetErrUrl");
+    const r = await connectWorkbook(id, me.id, 25_000);
+    if (!r.ok) return fail(r.error);
+    await audit(me, "connect", "survey_workbook", id, { title: r.title, added: r.added });
+    revalidatePath("/surveys");
+    return { ok: true, added: r.added, left: r.left };
+  });
+}
+
+/** Ends the connection of a spreadsheet. The answers that were read stay in the app. */
+export async function disconnectWorkbookAction(id: string): Promise<ActionResult> {
+  return guarded(async () => {
+    const me = await actionUser("surveySheet", "C");
+    const w = await removeWorkbook(z.string().max(200).parse(id));
+    if (w) await audit(me, "disconnect", "survey_workbook", w.id, { title: w.title, counts: w.counts });
+    revalidatePath("/surveys");
+    return { ok: true };
+  });
+}
+
+/** Says which branch a tab name means, or that such tabs are to be left out. */
+export async function nameTabAction(name: string, branchId: string): Promise<ActionResult> {
+  return guarded(async () => {
+    const me = await actionUser("surveySheet", "C");
+    const v = z.object({ name: z.string().trim().min(1).max(200), branchId: z.union([z.literal(SKIP_TAB), z.uuid()]) }).parse({ name, branchId });
+    if (v.branchId !== SKIP_TAB && !(await db.select({ id: branches.id }).from(branches).where(eq(branches.id, v.branchId))).length) return fail("common.forbidden");
+    await nameTab(v.name, v.branchId);
+    await audit(me, "update", "survey_tab_name", v.name, { branchId: v.branchId });
+    revalidatePath("/surveys");
+    return { ok: true };
   });
 }
 

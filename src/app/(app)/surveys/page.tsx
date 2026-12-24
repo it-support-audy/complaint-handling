@@ -14,8 +14,12 @@ import { LUXURY_ONLY, SURVEY_LOW, SURVEY_MIN_AVG, SURVEY_UNITS, avgScore, fmtSco
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
 import { SHEET_STALE_MS, listSheetSettings } from "@/server/survey-sheet";
+import { listWorkbooks, sheetsAccount } from "@/server/survey-workbook";
 import { mostMentioned, surveyRows } from "@/server/surveys";
 import { BatchList, ResponseTable, SheetConnect, SurveyImport } from "./survey-client";
+
+/** Connecting a spreadsheet (a server action of this page) reads for up to 25 seconds. */
+export const maxDuration = 60;
 
 const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-sm";
 
@@ -48,7 +52,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   // Branch whose answers are open below the recap ("d" = detail).
   const branchId = scopeIds.includes(sp.d ?? "") ? sp.d : undefined;
   const pickedBranches = sl.branchIds.length === allowedIds.length ? undefined : sl.branchIds;
-  const [rows, mentions, batches, sheets] = await Promise.all([
+  const [rows, mentions, batches, sheets, books, account] = await Promise.all([
     surveyRows(sl.keys, scopeIds),
     mostMentioned(sl.keys, scopeIds),
     can(perms, "surveySheet", "E")
@@ -60,10 +64,13 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           .orderBy(desc(surveyBatches.importedAt))
       : Promise.resolve([]),
     listSheetSettings(),
+    see("surveySheet") ? listWorkbooks() : Promise.resolve([]),
+    see("surveySheet") ? sheetsAccount() : Promise.resolve(null),
   ]);
   // eslint-disable-next-line react-hooks/purity -- compared once per request
   const now = Date.now();
   const sheetStale = sheets.some((s) => !s.syncedAt || now - new Date(s.syncedAt).getTime() > SHEET_STALE_MS);
+  const booksStale = Boolean(account) && books.some((w) => w.pending.length || !w.syncedAt || now - new Date(w.syncedAt).getTime() > SHEET_STALE_MS);
   const branchName = new Map(allowed.map((b) => [b.id, b.name]));
   // Branch sheets of other branches are not shown to someone who only sees some branches.
   const visibleSheets = sheets.filter((s) => !s.branchId || allowedIds.includes(s.branchId));
@@ -127,7 +134,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
         </div>
       ) : null}
 
-      {see("surveySheet") && (canImport || visibleSheets.length) ? (
+      {see("surveySheet") && (canImport || visibleSheets.length || books.length) ? (
         <Card className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="m-0 text-base font-extrabold">{t("survey.sheetTitle")}</h2>
@@ -136,6 +143,22 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           <SheetConnect
             canManage={canImport}
             stale={sheetStale}
+            booksStale={booksStale}
+            account={{ connected: Boolean(account), email: account?.email ?? null, canConnect: can(perms, "integGbp", "V") }}
+            books={books.map((w) => {
+              const months = Object.keys(w.counts).filter((m) => w.counts[m]);
+              const total = months.reduce((n, m) => n + w.counts[m], 0);
+              return {
+                id: w.id,
+                title: w.title,
+                total,
+                error: w.lastError ?? "",
+                pending: w.pending.length,
+                saved: t("survey.bookSaved", { n: total.toLocaleString(locale === "id" ? "id-ID" : "en-US"), m: months.length }),
+                status: w.syncedAt ? t("survey.sheetStatus", { at: fmtDate(new Date(w.syncedAt), locale, true), n: w.lastAdded }) : t("survey.sheetNever"),
+                unknown: Object.entries(w.unknown).map(([name, list]) => ({ name, months: list.map((m) => (m === "?" ? "—" : monthLabel(m, locale, true))).join(", ") })),
+              };
+            })}
             branches={allowed.map((b) => ({ id: b.id, name: b.name }))}
             sheets={visibleSheets.map((s) => ({
               branchId: s.branchId ?? null,
@@ -172,7 +195,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                 <span className="text-[13px] text-muted">{t("survey.recapHint", { min: fmtScore(SURVEY_MIN_AVG, locale) })}</span>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1100px] border-collapse text-[13px]">
+                <table className="w-full min-w-[1180px] border-collapse text-[13px]">
                   <thead>
                     <tr className="border-b border-line text-left text-xs text-muted">
                       <th className="px-2 py-2 font-bold">{t("common.branch")}</th>

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, count, eq, gte, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { call, classify, gbpAccessToken, getIntegrations, isState, saveIntegrations, type GoogleError, type Integrations, type TestState } from "./integrations";
+import { askGoogle, googleToken } from "./google-api";
+import { classify, getIntegrations, isState, saveIntegrations, type GoogleError, type Integrations, type TestState } from "./integrations";
 import { open, seal } from "./secret-box";
 
 /**
@@ -20,8 +21,6 @@ const FILES = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 const FOLDER_NAME = "PEQM-Portal - Lampiran komplain";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
-/** Access tokens live an hour. */
-const TOKEN_MS = 45 * 60_000;
 
 type Drive = NonNullable<Integrations["drive"]>;
 const state = (ok: boolean, code: TestState["code"], detail = ""): TestState => ({ ok, code, detail: detail.slice(0, 400), at: new Date().toISOString() });
@@ -33,31 +32,7 @@ function explain(status: number, body: unknown): TestState {
   return c;
 }
 
-let cached: { key: string; token: string; until: number } | null = null;
-
-async function tokenFor(refresh: string, fresh = false): Promise<{ token: string } | TestState> {
-  if (!fresh && cached?.key === refresh && cached.until > Date.now()) return { token: cached.token };
-  const { gbp } = await getIntegrations();
-  const secret = open(gbp?.clientSecret);
-  if (!gbp?.clientId || !secret) return state(false, "invalidClient");
-  const t = await gbpAccessToken(gbp.clientId, secret, refresh);
-  if ("token" in t) cached = { key: refresh, token: t.token, until: Date.now() + TOKEN_MS };
-  return t;
-}
-
-/** One JSON request to Drive. `missing`: the file does not exist, or not for this account. */
-async function ask<T>(refresh: string, url: string, init: RequestInit = {}): Promise<{ body: T } | { missing: true } | TestState> {
-  for (let retry = false; ; retry = true) {
-    const t = await tokenFor(refresh, retry);
-    if (!("token" in t)) return t;
-    const r = await call(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${t.token}` } });
-    if (isState(r)) return r;
-    if (r.res.ok) return { body: r.body as T };
-    if (r.res.status === 401 && !retry) continue; // the cached token was withdrawn
-    if (r.res.status === 404) return { missing: true };
-    return explain(r.res.status, r.body);
-  }
-}
+const ask = <T>(refresh: string, url: string, init: RequestInit = {}) => askGoogle<T>(refresh, url, init, explain);
 const json = (method: string, body: object): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 /* ---------------- Connection ---------------- */
@@ -209,7 +184,7 @@ export async function openFromDrive(driveId: string): Promise<ReadableStream<Uin
   const c = await connection();
   if (!c) return null;
   for (const retry of [false, true]) {
-    const t = await tokenFor(c.refresh, retry);
+    const t = await googleToken(c.refresh, retry);
     if (!("token" in t)) return null;
     try {
       const res = await fetch(`${FILES}/${encodeURIComponent(driveId)}?alt=media`, { headers: { Authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(30_000), cache: "no-store" });

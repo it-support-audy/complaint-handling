@@ -19,6 +19,8 @@ export type TestCode =
   | "driveFull"
   | "driveScope"
   | "driveAccount"
+  | "sheetsScope"
+  | "sheetsExcel"
   | "network"
   | "http";
 export type TestState = { ok: boolean; code: TestCode; detail: string; at: string };
@@ -30,6 +32,8 @@ export type Integrations = {
   chat?: { webhook: string; hint: string; test?: TestState };
   /** Uses the OAuth client of `gbp`. E-mail and folder are kept after disconnecting: the files are still there. */
   drive?: { refreshToken?: string; email?: string; folderId?: string; connectedAt?: string; test?: TestState };
+  /** Reads the survey spreadsheets, also with the OAuth client of `gbp`. */
+  sheets?: { refreshToken?: string; email?: string; connectedAt?: string; test?: TestState };
 };
 
 export async function getIntegrations(): Promise<Integrations> {
@@ -73,7 +77,7 @@ export function classify(status: number, body: GoogleError): TestState {
 
 export async function call(url: string | URL, init: RequestInit): Promise<{ res: Response; body: unknown } | TestState> {
   try {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    const res = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15_000), cache: "no-store" });
     const text = await res.text();
     let body: unknown = {};
     try {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, type ReactNode } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, ErrorNote, Field, Pill, btnCls, cn, inputCls } from "@/components/ui";
 import { fmtSize } from "@/components/file-attach";
@@ -10,6 +11,7 @@ import { copyText } from "@/lib/clipboard";
 import {
   disconnectDriveAction,
   disconnectGbpAction,
+  disconnectSheetsAction,
   moveFilesAction,
   removeIntegrationAction,
   saveChatAction,
@@ -18,6 +20,7 @@ import {
   testDriveAction,
   testGbpAction,
   testPlacesAction,
+  testSheetsAction,
 } from "@/server/actions/integrations";
 import type { DriveFiles } from "@/server/drive";
 import type { GbpSummary, PlaceHit, TestState } from "@/server/integrations";
@@ -30,6 +33,9 @@ export type IntegView = {
   places: { hint: string; test: TestState | null } | null;
   gbp: { clientId: string; secretHint: string; connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null } | null;
   drive: { connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null; files: DriveFiles } | null;
+  /** May paste the link of a spreadsheet in Survey results. */
+  canBook: boolean;
+  sheets: { connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null } | null;
   locations: LocationView[];
   branches: { id: string; name: string }[];
   chat: { hint: string; test: TestState | null } | null;
@@ -38,6 +44,7 @@ export type IntegView = {
   oauthPossible: boolean;
   notice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | null;
   driveNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "account" | null;
+  sheetsNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | null;
 };
 
 const PLAYGROUND = "https://developers.google.com/oauthplayground";
@@ -126,11 +133,26 @@ export function IntegrationsClient({ view }: { view: IntegView }) {
       ) : view.driveNotice ? (
         <ErrorNote>{view.driveNotice === "account" ? t("integ.code.driveAccount") : view.driveNotice === "failed" ? t("integ.drive.failed") : t(`integ.notice.${view.driveNotice}`)}</ErrorNote>
       ) : null}
+      {view.sheetsNotice === "connected" ? (
+        <p className="m-0 rounded-xl bg-ok-soft px-3 py-2 text-[13px] font-semibold text-ok">
+          {t("integ.sheets.connected")}{" "}
+          {view.canBook ? (
+            <Link href="/surveys" className="underline">
+              {t("integ.sheets.next")}
+            </Link>
+          ) : (
+            t("integ.sheets.nextOther")
+          )}
+        </p>
+      ) : view.sheetsNotice ? (
+        <ErrorNote>{view.sheetsNotice === "failed" ? t("integ.sheets.failed") : t(`integ.notice.${view.sheetsNotice}`)}</ErrorNote>
+      ) : null}
       <p className="m-0 text-[13px] text-muted">{t("integ.secretNote")}</p>
       {view.show.chat ? <ChatSection view={view} /> : null}
       {view.show.places ? <PlacesSection view={view} /> : null}
       {view.show.gbp ? <GbpSection view={view} /> : null}
       {view.drive ? <DriveSection view={view} drive={view.drive} /> : null}
+      {view.sheets ? <SheetsSection view={view} sheets={view.sheets} /> : null}
     </div>
   );
 }
@@ -492,6 +514,78 @@ function DriveSection({ view, drive }: { view: IntegView; drive: NonNullable<Int
         ) : null}
       </div>
       {!view.gbp ? <p className="m-0 text-xs text-muted">{t("integ.drive.needClient")}</p> : !view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.drive.needHttps")}</p> : null}
+    </Section>
+  );
+}
+
+/* ---------------- Google Sheets ---------------- */
+
+function SheetsSection({ view, sheets }: { view: IntegView; sheets: NonNullable<IntegView["sheets"]> }) {
+  const { t, locale } = useI18n();
+  const router = useRouter();
+  const [err, setErr] = useState("");
+  const [pending, start] = useTransition();
+  return (
+    <Section id="sheets" title={t("integ.sheets.title")} sub={t("integ.sheets.sub")} status={<Status configured={sheets.connected || Boolean(sheets.test)} test={sheets.test} />}>
+      <Steps title={t("integ.drive.howTo")}>
+        <li>{t("integ.sheets.s1")}</li>
+        <li>{t("integ.sheets.s2")}</li>
+        <li>{t("integ.sheets.s3")}</li>
+        <li>{t("integ.sheets.s4")}</li>
+        <li>
+          {t("integ.drive.s5")}
+          <CopyField value={view.redirectUri} />
+        </li>
+        <li>{t("integ.sheets.s6")}</li>
+        <li>{t("integ.sheets.s7")}</li>
+      </Steps>
+      {sheets.connected ? (
+        <p className="m-0 text-[13px] text-soft">
+          {sheets.email ? t("integ.gbpAs", { email: sheets.email }) : t("integ.stOk")}
+          {sheets.connectedAt ? ` · ${fmtDate(sheets.connectedAt, locale, true)}` : ""}
+        </p>
+      ) : null}
+      <TestNote test={sheets.test} />
+      <ErrorNote>{err}</ErrorNote>
+      <div className="flex flex-wrap items-center gap-2">
+        {view.gbp && view.oauthPossible ? (
+          <a href="/api/integrations/google/start?for=sheets" className={cn(btnCls("primary"), "!bg-navy")}>
+            {sheets.connected ? t("integ.gbpReconnect") : t("integ.sheets.connect")}
+          </a>
+        ) : null}
+        {sheets.connected ? (
+          <>
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() =>
+                start(async () => {
+                  setErr("");
+                  const r = await testSheetsAction();
+                  if (!r.ok) return setErr(t(r.error));
+                  router.refresh();
+                })
+              }
+            >
+              {t("integ.test")}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={pending}
+              onClick={() =>
+                window.confirm(t("integ.sheets.disconnectConfirm")) &&
+                start(async () => {
+                  await disconnectSheetsAction();
+                  router.refresh();
+                })
+              }
+            >
+              {t("integ.disconnect")}
+            </Button>
+          </>
+        ) : null}
+      </div>
+      {!view.gbp ? <p className="m-0 text-xs text-muted">{t("integ.sheets.needClient")}</p> : !view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.sheets.needHttps")}</p> : null}
     </Section>
   );
 }
