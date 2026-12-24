@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, count, eq, gte, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { call, classify, gbpAccessToken, getIntegrations, isState, saveIntegrations, type GoogleError, type Integrations, type TestState } from "./integrations";
 import { open, seal } from "./secret-box";
@@ -9,8 +9,9 @@ import { open, seal } from "./secret-box";
  *  - An upload always lands in the database first. Once it belongs to a case it is moved to Drive, and
  *    leaves the database only after Google confirms the same checksum. So a problem with Google
  *    never blocks an upload: the file waits and is tried again with the next upload and once a day.
- *  - The app may only see files it created itself (scope drive.file), in one folder of the connected
- *    account. Nothing is shared: people open files through the app, which checks their access.
+ *  - The app may only see files it created itself and a folder picked for it (scope drive.file). They are
+ *    in one folder: its own in My Drive of the connected account, or one in a shared drive, where they
+ *    outlive that account. The app shares nothing: people open files through it, which checks their access.
  */
 
 const { attachments, auditLog, complaints } = schema;
@@ -18,6 +19,10 @@ const { attachments, auditLog, complaints } = schema;
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const FILES = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
+const ABOUT = "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
+/** Without this Google answers "not found" for everything in a shared drive. */
+const ALL = "supportsAllDrives=true";
+const file = (id: string, query = "") => `${FILES}/${encodeURIComponent(id)}?${ALL}${query ? `&${query}` : ""}`;
 const FOLDER_NAME = "PEQM-Portal - Lampiran komplain";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 /** Access tokens live an hour. */
@@ -29,6 +34,8 @@ const state = (ok: boolean, code: TestState["code"], detail = ""): TestState => 
 function explain(status: number, body: unknown): TestState {
   const c = classify(status, body as GoogleError);
   if (/storage quota/i.test(c.detail)) return { ...c, code: "driveFull" };
+  // Said of a person's role in a shared drive; the line below is about the permission given to the app.
+  if (/specified parent|not have sufficient permission/i.test(c.detail)) return { ...c, code: "driveReadOnly" };
   if (/insufficient.*(scope|permission)/i.test(c.detail)) return { ...c, code: "driveScope" };
   return c;
 }
@@ -64,38 +71,97 @@ const json = (method: string, body: object): RequestInit => ({ method, headers: 
 
 const inDrive = async () => (await db.select({ n: count() }).from(attachments).where(isNotNull(attachments.driveId)))[0].n;
 
-/** Finds the folder again or makes it. When another account cannot see it while files are in it, that is the wrong account. */
-async function ensureFolder(refresh: string, folderId: string | undefined, sameAccount: boolean): Promise<{ id: string } | TestState> {
-  if (folderId) {
-    const r = await ask<{ trashed?: boolean }>(refresh, `${FILES}/${folderId}?fields=id,trashed`);
-    if (isState(r)) return r;
-    if ("body" in r) {
-      if (!r.body.trashed) return { id: folderId };
-      // Left in the bin, Google would delete the folder and every file in it after 30 days.
-      const back = await ask(refresh, `${FILES}/${folderId}?fields=id`, json("PATCH", { trashed: false }));
-      return isState(back) ? back : { id: folderId };
-    }
-    if (!sameAccount && (await inDrive())) return state(false, "driveAccount");
+const FOLDER_FIELDS = "fields=id,name,mimeType,trashed,driveId,capabilities(canAddChildren)";
+type Folder = { id: string; name: string; mimeType?: string; trashed?: boolean; driveId?: string; capabilities?: { canAddChildren?: boolean } };
+/** Where the files are kept; `sharedDriveId` only when that is in a shared drive. */
+type Place = Pick<Drive, "folderName" | "sharedDriveId"> & { folderId: string };
+const placeOf = (f: Folder): Place => ({ folderId: f.id, folderName: f.name, sharedDriveId: f.driveId });
+
+/** The folder, taken out of the bin if it is in there. Null when it does not exist, or not for this account. */
+async function openFolder(refresh: string, folderId: string): Promise<Place | null | TestState> {
+  const r = await ask<Folder>(refresh, file(folderId, FOLDER_FIELDS));
+  if (isState(r)) return r;
+  if ("missing" in r) return null;
+  if (r.body.trashed) {
+    // Left in the bin, Google would delete the folder and every file in it after 30 days.
+    const back = await ask(refresh, file(folderId, "fields=id"), json("PATCH", { trashed: false }));
+    if (isState(back)) return back;
   }
-  const made = await ask<{ id: string }>(refresh, `${FILES}?fields=id`, json("POST", { name: FOLDER_NAME, mimeType: FOLDER_MIME }));
+  return placeOf(r.body);
+}
+
+/** Finds the folder again or makes it. When another account cannot see it while files are in it, that is the wrong account. */
+async function ensureFolder(refresh: string, drive: Drive | undefined, sameAccount: boolean): Promise<Place | TestState> {
+  if (drive?.folderId) {
+    const found = await openFolder(refresh, drive.folderId);
+    if (found) return found;
+    if (!sameAccount && (await inDrive())) return state(false, "driveAccount");
+    // Never quietly back to My Drive: someone chose the shared drive. Files wait in the database meanwhile.
+    if (drive.sharedDriveId) return state(false, "driveGone");
+  }
+  const made = await ask<{ id: string }>(refresh, `${FILES}?${ALL}&fields=id`, json("POST", { name: FOLDER_NAME, mimeType: FOLDER_MIME }));
   if (isState(made)) return made;
-  return "body" in made ? { id: made.body.id } : state(false, "http", "HTTP 404");
+  return "body" in made ? { folderId: made.body.id, folderName: FOLDER_NAME, sharedDriveId: undefined } : state(false, "http", "HTTP 404");
+}
+
+/** A connection that works stays as it is; what went wrong with the new one is shown next to it. */
+export async function connectFailed(test: TestState): Promise<TestState> {
+  const s = await getIntegrations();
+  await saveIntegrations({ ...s, drive: { ...s.drive, [s.drive?.refreshToken ? "attempt" : "test"]: test } });
+  return test;
 }
 
 /** Stores the account that came back from Google's consent screen, if the files can live there. */
 export async function connectDrive(refreshToken: string, email: string | undefined): Promise<TestState> {
   const before = (await getIntegrations()).drive;
-  const folder = await ensureFolder(refreshToken, before?.folderId, Boolean(email) && email === before?.email);
-  const s = await getIntegrations();
-  if (isState(folder)) {
-    // The account that works now stays connected.
-    if (!before?.refreshToken) await saveIntegrations({ ...s, drive: { ...before, test: folder } });
-    return folder;
-  }
+  const place = await ensureFolder(refreshToken, before, Boolean(email) && email === before?.email);
+  if (isState(place)) return connectFailed(place);
   const test = state(true, "ok");
   // "Since when" stays the same on a reconnect with the same folder, so files that waited meanwhile are moved too.
-  const connectedAt = before?.folderId === folder.id && before.connectedAt ? before.connectedAt : test.at;
-  await saveIntegrations({ ...s, drive: { refreshToken: seal(refreshToken), email, folderId: folder.id, connectedAt, test } });
+  const connectedAt = before?.folderId === place.folderId && before.connectedAt ? before.connectedAt : test.at;
+  await saveIntegrations({ ...(await getIntegrations()), drive: { ...place, old: before?.old, refreshToken: seal(refreshToken), email, connectedAt, test } });
+  return test;
+}
+
+/** Whether this account can open the files that are in Drive already; a few are enough to tell. */
+async function seesFiles(refresh: string) {
+  const some = await db.select({ driveId: attachments.driveId }).from(attachments).where(isNotNull(attachments.driveId)).orderBy(desc(attachments.createdAt)).limit(3);
+  for (const f of some) if ("body" in (await ask(refresh, file(f.driveId!, "fields=id")))) return true;
+  return !some.length;
+}
+
+/** Checks that files can be kept in the folder someone picked on Google's screen, by putting one in and taking it out. */
+async function tryShared(refresh: string, picked: string | null): Promise<{ place: Place; email: string | undefined } | TestState> {
+  if (!picked) return state(false, "driveNoFolder");
+  const r = await ask<Folder>(refresh, file(picked, FOLDER_FIELDS));
+  if (isState(r)) return r;
+  if ("missing" in r || r.body.trashed) return state(false, "driveGone");
+  if (r.body.mimeType !== FOLDER_MIME) return state(false, "driveNoFolder");
+  if (!r.body.driveId) return state(false, "driveNotShared");
+  if (r.body.capabilities?.canAddChildren === false) return state(false, "driveReadOnly");
+  // Google's folder chooser may not ask for the e-mail address, so Drive has to tell who this is.
+  const who = await ask<{ user?: { emailAddress?: string } }>(refresh, ABOUT);
+  if (isState(who)) return who;
+  const email = "body" in who ? who.body.user?.emailAddress : undefined;
+  if ((!email || email !== (await getIntegrations()).drive?.email) && !(await seesFiles(refresh))) return state(false, "driveAccount");
+  const probe = await upload({ refresh, folderId: picked }, { name: "PEQM-Portal - tes koneksi.txt", mime: "text/plain", data: Buffer.from("Tes koneksi dari PEQM-Portal. Boleh dihapus.") });
+  if (isState(probe)) return probe;
+  if ("missing" in probe) return state(false, "driveReadOnly", "HTTP 404");
+  const gone = await remove(refresh, probe.body.id);
+  if (isState(gone)) return state(false, "driveReadOnly", gone.detail);
+  return { place: placeOf(r.body), email };
+}
+
+/** Keeps files in a folder of a shared drive from now on. Files in the earlier folder stay readable until relocateFiles() brings them over. */
+export async function connectSharedDrive(refreshToken: string, picked: string | null): Promise<TestState> {
+  const r = await tryShared(refreshToken, picked);
+  if (isState(r)) return connectFailed(r);
+  const s = await getIntegrations();
+  const before = s.drive;
+  const test = state(true, "ok");
+  const old = [...(before?.old ?? []), ...(before?.folderId ? [{ folderId: before.folderId, sharedDriveId: before.sharedDriveId }] : [])].filter((o) => o.folderId !== r.place.folderId);
+  const connectedAt = before?.refreshToken && before.connectedAt ? before.connectedAt : test.at;
+  await saveIntegrations({ ...s, drive: { ...r.place, old: old.length && (await inDrive()) ? old : undefined, refreshToken: seal(refreshToken), email: r.email, connectedAt, test } });
   return test;
 }
 
@@ -113,10 +179,11 @@ async function remember(test: TestState) {
 export async function checkDrive(): Promise<TestState | null> {
   const c = await connection();
   if (!c) return null;
-  const folder = await ensureFolder(c.refresh, c.folderId, true);
-  const test = isState(folder) ? folder : state(true, "ok");
+  const place = await ensureFolder(c.refresh, c.drive, true);
+  const test = isState(place) ? place : state(true, "ok");
   const s = await getIntegrations();
-  await saveIntegrations({ ...s, drive: { ...s.drive, test, ...(isState(folder) ? {} : { folderId: folder.id }) } });
+  // Also notices when someone dragged the folder into a shared drive: Google keeps its id.
+  await saveIntegrations({ ...s, drive: { ...s.drive, test, attempt: undefined, ...(isState(place) ? {} : place) } });
   return test;
 }
 
@@ -141,10 +208,15 @@ async function upload(c: { refresh: string; folderId: string }, f: { name: strin
   const boundary = `peqm-${randomUUID()}`;
   const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: f.name, parents: [c.folderId] })}\r\n--${boundary}\r\nContent-Type: ${f.mime}\r\n\r\n`;
   const body = Buffer.concat([Buffer.from(head), f.data, Buffer.from(`\r\n--${boundary}--`)]);
-  return ask<{ id: string; md5Checksum?: string }>(c.refresh, `${UPLOAD}?uploadType=multipart&fields=id,md5Checksum`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body });
+  return ask<{ id: string; md5Checksum?: string }>(c.refresh, `${UPLOAD}?uploadType=multipart&${ALL}&fields=id,md5Checksum`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body });
 }
 
-const remove = (refresh: string, driveId: string) => ask(refresh, `${FILES}/${driveId}`, { method: "DELETE" });
+/** In a shared drive only a Manager may delete for good. A Content manager can bin it, and Google empties the bin after 30 days. */
+async function remove(refresh: string, driveId: string) {
+  const r = await ask(refresh, file(driveId), { method: "DELETE" });
+  const refused = isState(r) ? r.code === "driveReadOnly" || r.code === "denied" : "missing" in r;
+  return refused ? ask(refresh, file(driveId, "fields=id"), json("PATCH", { trashed: true })) : r;
+}
 
 /**
  * Moves files of cases from the database to Drive, one at a time. Only files uploaded since Drive was
@@ -170,14 +242,14 @@ export async function moveFiles({ all = false, budgetMs = 30_000 }: { all?: bool
     const r = await upload(c, { name: `${f.code ?? "Kasus"} - ${f.name}`, mime: f.mime, data: f.data });
     if ("missing" in r) {
       // Someone deleted the folder for good: go on in a new one.
-      const folder = await ensureFolder(c.refresh, c.folderId, true);
-      if (isState(folder) || folder.id === c.folderId) {
-        error = isState(folder) ? folder : state(false, "http", "HTTP 404");
+      const place = await ensureFolder(c.refresh, c.drive, true);
+      if (isState(place) || place.folderId === c.folderId) {
+        error = isState(place) ? place : state(false, "http", "HTTP 404");
         break;
       }
-      c.folderId = folder.id;
+      c.folderId = place.folderId;
       const s = await getIntegrations();
-      await saveIntegrations({ ...s, drive: { ...s.drive, folderId: folder.id } });
+      await saveIntegrations({ ...s, drive: { ...s.drive, ...place } });
       continue;
     }
     if (isState(r)) {
@@ -204,6 +276,73 @@ export async function moveFiles({ all = false, budgetMs = 30_000 }: { all?: bool
   return { moved, left, error };
 }
 
+/** The ids of the portal's files in a folder. */
+async function filesIn(refresh: string, from: { folderId: string; sharedDriveId?: string }): Promise<string[] | TestState> {
+  // Out of the bin first: files in a binned folder are not listed, and would be deleted with it.
+  const folder = await openFolder(refresh, from.folderId);
+  if (isState(folder)) return folder;
+  if (!folder) return [];
+  const url = new URL(`${FILES}?${ALL}&includeItemsFromAllDrives=true&pageSize=1000&fields=nextPageToken,files(id)`);
+  url.searchParams.set("q", `'${from.folderId}' in parents and trashed = false`);
+  if (folder.sharedDriveId) {
+    url.searchParams.set("corpora", "drive");
+    url.searchParams.set("driveId", folder.sharedDriveId);
+  }
+  const ids: string[] = [];
+  for (;;) {
+    const r = await ask<{ files?: { id: string }[]; nextPageToken?: string }>(refresh, url.toString());
+    if (isState(r)) return r;
+    if ("missing" in r) return state(false, "http", "HTTP 404");
+    ids.push(...(r.body.files ?? []).map((f) => f.id));
+    if (!r.body.nextPageToken) return ids;
+    url.searchParams.set("pageToken", r.body.nextPageToken);
+  }
+}
+
+/**
+ * Brings files that are still in an earlier folder to the one chosen later. A file keeps its id in
+ * Google, so nothing changes in the database and it can be opened all the while. Null = nothing to do.
+ */
+export async function relocateFiles(budgetMs = 25_000): Promise<{ moved: number; left: number; error: TestState | null } | null> {
+  const c = await connection();
+  if (!c?.drive.old?.length) return null;
+  const target = await openFolder(c.refresh, c.folderId);
+  if (!target || isState(target)) return { moved: 0, left: 1, error: target ?? state(false, "driveGone") };
+  const deadline = Date.now() + budgetMs;
+  const done: string[] = [];
+  let moved = 0;
+  let left = 0;
+  let error: TestState | null = null;
+  let stop = false;
+  for (const from of c.drive.old) {
+    const ids = await filesIn(c.refresh, from);
+    if (isState(ids)) {
+      error = ids;
+      left++;
+      continue;
+    }
+    let rest = ids.length;
+    for (const id of ids) {
+      if (stop || Date.now() >= deadline) break;
+      const r = await ask(c.refresh, file(id, `addParents=${c.folderId}&removeParents=${from.folderId}&fields=id`), json("PATCH", {}));
+      if ("body" in r) {
+        moved++;
+        rest--;
+        continue;
+      }
+      error = isState(r) ? r : state(false, "http", "HTTP 404");
+      // Google refusing one file must not hold up the others; anything else hits them all.
+      stop = !["http", "denied", "driveReadOnly"].includes(error.code);
+    }
+    left += rest;
+    if (!rest) done.push(from.folderId);
+  }
+  const s = await getIntegrations();
+  const old = s.drive?.old?.filter((o) => !done.includes(o.folderId));
+  await saveIntegrations({ ...s, drive: { ...s.drive, old: old?.length ? old : undefined } });
+  return { moved, left, error };
+}
+
 /** The content of a file in Drive, or null when it cannot be read. */
 export async function openFromDrive(driveId: string): Promise<ReadableStream<Uint8Array> | null> {
   const c = await connection();
@@ -212,7 +351,7 @@ export async function openFromDrive(driveId: string): Promise<ReadableStream<Uin
     const t = await tokenFor(c.refresh, retry);
     if (!("token" in t)) return null;
     try {
-      const res = await fetch(`${FILES}/${encodeURIComponent(driveId)}?alt=media`, { headers: { Authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(30_000), cache: "no-store" });
+      const res = await fetch(file(driveId, "alt=media"), { headers: { Authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(30_000), cache: "no-store" });
       if (res.ok) return res.body;
       await res.body?.cancel();
       if (res.status === 401 && !retry) continue;

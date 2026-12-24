@@ -19,6 +19,10 @@ export type TestCode =
   | "driveFull"
   | "driveScope"
   | "driveAccount"
+  | "driveNoFolder"
+  | "driveNotShared"
+  | "driveReadOnly"
+  | "driveGone"
   | "network"
   | "http";
 export type TestState = { ok: boolean; code: TestCode; detail: string; at: string };
@@ -29,7 +33,20 @@ export type Integrations = {
   gbp?: { clientId: string; clientSecret: string; secretHint: string; refreshToken?: string; email?: string; connectedAt?: string; test?: TestState };
   chat?: { webhook: string; hint: string; test?: TestState };
   /** Uses the OAuth client of `gbp`. E-mail and folder are kept after disconnecting: the files are still there. */
-  drive?: { refreshToken?: string; email?: string; folderId?: string; connectedAt?: string; test?: TestState };
+  drive?: {
+    refreshToken?: string;
+    email?: string;
+    folderId?: string;
+    folderName?: string;
+    /** Set when the folder is in a shared drive. */
+    sharedDriveId?: string;
+    /** Earlier folders that still hold files. */
+    old?: { folderId: string; sharedDriveId?: string }[];
+    connectedAt?: string;
+    test?: TestState;
+    /** Why the last try to connect something else failed; the connection above still works. */
+    attempt?: TestState;
+  };
 };
 
 export async function getIntegrations(): Promise<Integrations> {

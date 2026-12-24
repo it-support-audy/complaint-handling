@@ -17,32 +17,42 @@ let orm: typeof import("drizzle-orm");
 let userId = "";
 let caseId = "";
 
-type File = { id: string; name: string; parents?: string[]; owner: string; data?: Buffer; trashed?: boolean };
+type File = { id: string; name: string; mimeType?: string; parents?: string[]; owner: string; data?: Buffer; trashed?: boolean; drive?: string };
+type Role = "organizer" | "fileOrganizer" | "writer" | "reader";
 const google = {
   files: new Map<string, File>(),
   fail: null as null | ((method: string, url: URL, name: string) => Response | Promise<Response | null> | null),
+  /** Who is in the shared drive, and as what. */
+  members: {} as Record<string, Role>,
   tokens: 0,
   n: 0,
 };
 const err = (status: number, message: string, reason = "") => Response.json({ error: { code: status, message, errors: [{ reason }] } }, { status });
 
-/** The access token is "<account>#<n>": files belong to the account that made them. */
+/** The access token is "<account>#<n>": files belong to the account that made them, or to the shared drive (`drive`) they are in. */
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const method = init?.method ?? "GET";
   if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: `${(init!.body as URLSearchParams).get("refresh_token")}#${++google.tokens}` });
   const owner = String((init?.headers as Record<string, string>).Authorization).replace("Bearer ", "").split("#")[0];
+  const all = url.searchParams.get("supportsAllDrives") === "true";
+  const role = (f: File): Role | undefined => (f.drive ? (all ? google.members[owner] : undefined) : f.owner === owner ? "organizer" : undefined);
+  const may = (f: File, ...roles: Role[]) => roles.includes(role(f)!);
+  const noParent = () => err(403, "Insufficient permissions for the specified parent.", "insufficientParentPermissions");
+  if (url.pathname.endsWith("/about")) return Response.json({ user: { emailAddress: `${owner}@audy.test` } });
   if (url.pathname.startsWith("/upload/")) {
     const raw = init!.body as Buffer;
     const text = raw.toString("latin1");
     const meta = JSON.parse(raw.toString("utf8").match(/\r\n\r\n(\{.*?\})\r\n--/)![1]) as { name: string; parents: string[] };
     const failed = await google.fail?.(method, url, meta.name);
     if (failed) return failed;
-    if (!google.files.has(meta.parents[0])) return err(404, "File not found: .");
+    const into = google.files.get(meta.parents[0]);
+    if (!into || !role(into)) return err(404, "File not found: .");
+    if (may(into, "reader")) return noParent();
     const start = text.indexOf("\r\n\r\n", text.indexOf("\r\n--", 10)) + 4;
     const data = raw.subarray(start, text.lastIndexOf("\r\n--"));
     const id = `f${++google.n}`;
-    google.files.set(id, { id, ...meta, owner, data });
+    google.files.set(id, { id, ...meta, owner, data, drive: into.drive });
     return Response.json({ id, md5Checksum: createHash("md5").update(data).digest("hex") });
   }
   const failed = await google.fail?.(method, url, "");
@@ -52,11 +62,27 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     google.files.set(id, { id, owner, ...(JSON.parse(String(init!.body)) as { name: string }) });
     return Response.json({ id });
   }
+  if (url.pathname.endsWith("/files")) {
+    const parent = url.searchParams.get("q")!.match(/^'(.+)' in parents and trashed = false$/)![1];
+    const hits = [...google.files.values()].filter((f) => f.parents?.[0] === parent && role(f) && !f.trashed && !google.files.get(parent)?.trashed && (!f.drive || url.searchParams.get("driveId") === f.drive));
+    // Two at a time, to go through the pages as well.
+    const from = Number(url.searchParams.get("pageToken") ?? 0);
+    return Response.json({ files: hits.slice(from, from + 2).map((f) => ({ id: f.id })), nextPageToken: hits.length > from + 2 ? String(from + 2) : undefined });
+  }
   const f = google.files.get(url.pathname.split("/").pop()!);
-  if (!f || f.owner !== owner) return err(404, "File not found", "notFound");
-  if (method === "DELETE") return google.files.delete(f.id), new Response(null, { status: 204 });
-  if (method === "PATCH") Object.assign(f, JSON.parse(String(init!.body)));
-  return url.searchParams.get("alt") === "media" ? new Response(new Uint8Array(f.data!)) : Response.json({ id: f.id, trashed: f.trashed ?? false });
+  if (!f || !role(f)) return err(404, "File not found", "notFound");
+  const refused = () => err(403, "The user does not have sufficient permissions for this file.", "insufficientFilePermissions");
+  if (method === "DELETE") return may(f, "organizer") ? (google.files.delete(f.id), new Response(null, { status: 204 })) : refused();
+  if (method === "PATCH") {
+    if (!may(f, "organizer", "fileOrganizer")) return refused();
+    const to = google.files.get(url.searchParams.get("addParents") ?? "");
+    if (url.searchParams.has("addParents") && (!to || !role(to))) return err(404, "File not found", "notFound");
+    if (to && f.parents?.[0] !== url.searchParams.get("removeParents")) return err(400, "The parent to remove is not a parent");
+    if (to) Object.assign(f, { parents: [to.id], drive: to.drive });
+    Object.assign(f, JSON.parse(String(init!.body)));
+  }
+  if (url.searchParams.get("alt") === "media") return new Response(new Uint8Array(f.data!));
+  return Response.json({ id: f.id, name: f.name, mimeType: f.mimeType, trashed: f.trashed ?? false, driveId: f.drive, capabilities: { canAddChildren: !may(f, "reader") } });
 }) as typeof fetch;
 
 const connect = (account = "a") => m.connectDrive(account, `${account}@audy.test`);
@@ -84,7 +110,7 @@ beforeEach(async () => {
   const { db, schema } = dbMod;
   await db.delete(schema.attachments);
   await db.delete(schema.auditLog);
-  Object.assign(google, { files: new Map(), fail: null });
+  Object.assign(google, { files: new Map(), fail: null, members: { a: "organizer" } });
   const { seal } = await import("./secret-box");
   await integ.saveIntegrations({ gbp: { clientId: "x.apps.googleusercontent.com", clientSecret: seal("s"), secretHint: "" } });
   const [b] = await db.insert(schema.branches).values({ code: `B${Math.random()}`, name: "Cabang" }).returning();
@@ -216,4 +242,111 @@ test("deleting a case deletes its files in Drive; what stays behind is logged", 
   assert.equal(stored().length, 1);
   const logs = (await dbMod.db.select().from(dbMod.schema.auditLog)).filter((l) => l.action === "drive_delete_failed");
   assert.deepEqual(logs.map((l) => l.detail), [{ driveIds: [ids[1]] }]);
+});
+
+/* ---------------- Shared drive ---------------- */
+
+const FOLDER = "application/vnd.google-apps.folder";
+/** A folder someone made in a shared drive and picked on Google's screen. */
+const sharedFolder = (id = "bersama") => (google.files.set(id, { id, name: "Lampiran komplain", mimeType: FOLDER, owner: "-", drive: "SD" }), id);
+const drive = async () => (await integ.getIntegrations()).drive!;
+const read = async (id: string) => Buffer.from(await new Response(await m.openFromDrive((await row(id)).driveId!)).arrayBuffer()).toString();
+
+test("a picked folder in a shared drive takes the new files; earlier ones stay readable and come over with the same id", async () => {
+  await connect();
+  const first = (await drive()).folderId!;
+  const old = await Promise.all(["a.png", "b.png", "c.png"].map((n) => add(n)));
+  await m.moveFiles();
+  const ids = await Promise.all(old.map(async (f) => (await row(f.id)).driveId));
+  assert.equal((await m.connectSharedDrive("a", sharedFolder())).ok, true);
+  const d = await drive();
+  assert.deepEqual([d.folderId, d.folderName, d.sharedDriveId, d.email, d.old], ["bersama", "Lampiran komplain", "SD", "a@audy.test", [{ folderId: first }]]);
+  assert.equal(stored().length, 3, "the test file is gone again");
+  const f = await add("baru.png");
+  assert.deepEqual(await m.moveFiles(), { moved: 1, left: 0, error: null });
+  assert.equal(google.files.get((await row(f.id)).driveId!)!.drive, "SD");
+  assert.equal(await read(old[0].id), Buffer.from(old[0].data!).toString(), "still in My Drive");
+  // Binned by hand meanwhile: the files in it come over all the same.
+  google.files.get(first)!.trashed = true;
+  assert.deepEqual(await m.relocateFiles(), { moved: 3, left: 0, error: null });
+  assert.deepEqual(await Promise.all(old.map(async (x) => (await row(x.id)).driveId)), ids);
+  assert.ok(ids.every((id) => google.files.get(id!)!.drive === "SD" && google.files.get(id!)!.parents![0] === "bersama"));
+  assert.equal(await read(old[2].id), Buffer.from(old[2].data!).toString());
+  assert.equal((await drive()).old, undefined);
+  assert.equal(await m.relocateFiles(), null);
+});
+
+test("one file that Google will not move is kept, tried again, and does not hold up the others", async () => {
+  await connect();
+  const files = [await add("a.png"), await add("b.png"), await add("c.png")];
+  await m.moveFiles();
+  await m.connectSharedDrive("a", sharedFolder());
+  const bad = (await row(files[0].id)).driveId!;
+  google.fail = (method, url) => (method === "PATCH" && url.pathname.endsWith(bad) ? err(403, "The user does not have sufficient permissions for this file.") : null);
+  const r = await m.relocateFiles();
+  assert.deepEqual([r?.moved, r?.left, r?.error?.code], [2, 1, "driveReadOnly"]);
+  assert.ok(await read(files[0].id));
+  google.fail = null;
+  assert.deepEqual(await m.relocateFiles(), { moved: 1, left: 0, error: null });
+});
+
+test("a folder that cannot be used is refused with the reason, and the working connection stays", async () => {
+  await connect();
+  await add("a.png");
+  await m.moveFiles();
+  const before = await drive();
+  const mine = google.files.get(before.folderId!)!;
+  mine.mimeType = FOLDER;
+  sharedFolder();
+  google.files.set("foto", { id: "foto", name: "foto", mimeType: "image/png", owner: "-", drive: "SD" });
+  const why = async (picked: string | null, account = "a") => (await m.connectSharedDrive(account, picked)).code;
+  assert.deepEqual([await why(null), await why("foto"), await why("hilang"), await why(mine.id)], ["driveNoFolder", "driveNoFolder", "driveGone", "driveNotShared"]);
+  google.members = { a: "reader", b: "organizer" };
+  assert.equal(await why("bersama"), "driveReadOnly");
+  google.members.a = "writer"; // may add, but not delete
+  assert.equal(await why("bersama"), "driveReadOnly");
+  assert.equal(await why("bersama", "b"), "driveAccount", "cannot open the files of the first account");
+  const { attempt, ...rest } = await drive();
+  assert.equal(attempt?.code, "driveAccount");
+  assert.deepEqual(rest, before);
+  assert.equal((await m.checkDrive())?.ok, true);
+  assert.equal((await drive()).attempt, undefined);
+});
+
+test("without access to the shared drive files wait here; they never go to My Drive instead", async () => {
+  assert.equal((await m.connectSharedDrive("a", sharedFolder())).ok, true);
+  google.members = {};
+  const f = await add("a.png");
+  assert.equal((await m.moveFiles())?.error?.code, "driveGone");
+  assert.equal((await m.checkDrive())?.code, "driveGone");
+  assert.equal((await connect("a")).code, "driveGone");
+  assert.deepEqual([google.files.size, Boolean((await row(f.id)).data)], [1, true]);
+  google.members = { a: "organizer" };
+  assert.deepEqual(await m.moveFiles(), { moved: 1, left: 0, error: null });
+  assert.equal((await drive()).test?.ok, true);
+});
+
+test("a Content manager cannot delete for good, so files of a deleted case go to the bin of the shared drive", async () => {
+  google.members = { a: "fileOrganizer" };
+  assert.equal((await m.connectSharedDrive("a", sharedFolder())).ok, true);
+  const f = await add("a.png");
+  await m.moveFiles();
+  const id = (await row(f.id)).driveId!;
+  await m.removeFromDrive([id], "CMP-X", userId);
+  assert.equal(google.files.get(id)!.trashed, true);
+  assert.equal((await dbMod.db.select().from(dbMod.schema.auditLog)).filter((l) => l.action === "drive_delete_failed").length, 0);
+});
+
+test("the portal's own folder, dragged to a shared drive by hand, goes on working there", async () => {
+  await connect();
+  const f = await add("a.png");
+  await m.moveFiles();
+  const folder = (await drive()).folderId!;
+  for (const x of google.files.values()) x.drive = "SD";
+  assert.equal(await read(f.id), Buffer.from(f.data!).toString());
+  const g = await add("b.png");
+  assert.deepEqual(await m.moveFiles(), { moved: 1, left: 0, error: null });
+  assert.equal((await m.checkDrive())?.ok, true);
+  const d = await drive();
+  assert.deepEqual([d.folderId, d.sharedDriveId, google.files.get((await row(g.id)).driveId!)!.drive], [folder, "SD", "SD"]);
 });

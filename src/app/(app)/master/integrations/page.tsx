@@ -38,7 +38,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         }
       : null,
     drive: files
-      ? { connected: Boolean(s.drive?.refreshToken), email: s.drive?.email ?? null, connectedAt: s.drive?.connectedAt ?? null, test: s.drive?.test ?? null, files }
+      ? { connected: Boolean(s.drive?.refreshToken), email: s.drive?.email ?? null, connectedAt: s.drive?.connectedAt ?? null, test: s.drive?.test ?? null, attempt: s.drive?.attempt ?? null, folder: s.drive?.folderId ? { id: s.drive.folderId, name: s.drive.folderName ?? null, shared: Boolean(s.drive.sharedDriveId) } : null, old: Boolean(s.drive?.old?.length), files }
       : null,
     locations,
     branches: branches.map((b) => ({ id: b.id, name: b.name })),
@@ -47,7 +47,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     redirectUri: gbpRedirectUri(base),
     oauthPossible: oauthPossible(base),
     notice: ["connected", "failed", "denied", "state", "noclient", "nohttps"].includes(sp.gbp ?? "") ? (sp.gbp as IntegView["notice"]) : null,
-    driveNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "account"].includes(sp.drive ?? "") ? (sp.drive as IntegView["driveNotice"]) : null,
+    driveNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "account", "shared"].includes(sp.drive ?? "") ? (sp.drive as IntegView["driveNotice"]) : null,
   };
   return (
     <>

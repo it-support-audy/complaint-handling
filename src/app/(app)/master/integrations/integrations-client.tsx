@@ -11,6 +11,7 @@ import {
   disconnectDriveAction,
   disconnectGbpAction,
   moveFilesAction,
+  relocateFilesAction,
   removeIntegrationAction,
   saveChatAction,
   saveGbpAction,
@@ -29,7 +30,18 @@ export type IntegView = {
   show: { chat: boolean; places: boolean; gbp: boolean };
   places: { hint: string; test: TestState | null } | null;
   gbp: { clientId: string; secretHint: string; connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null } | null;
-  drive: { connected: boolean; email: string | null; connectedAt: string | null; test: TestState | null; files: DriveFiles } | null;
+  drive: {
+    connected: boolean;
+    email: string | null;
+    connectedAt: string | null;
+    test: TestState | null;
+    /** Why the last try to connect something else failed. */
+    attempt: TestState | null;
+    folder: { id: string; name: string | null; shared: boolean } | null;
+    /** Files are still in an earlier folder. */
+    old: boolean;
+    files: DriveFiles;
+  } | null;
   locations: LocationView[];
   branches: { id: string; name: string }[];
   chat: { hint: string; test: TestState | null } | null;
@@ -37,7 +49,7 @@ export type IntegView = {
   redirectUri: string;
   oauthPossible: boolean;
   notice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | null;
-  driveNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "account" | null;
+  driveNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "account" | "shared" | null;
 };
 
 const PLAYGROUND = "https://developers.google.com/oauthplayground";
@@ -121,8 +133,8 @@ export function IntegrationsClient({ view }: { view: IntegView }) {
           <ErrorNote>{t(`integ.notice.${view.notice}`)}</ErrorNote>
         )
       ) : null}
-      {view.driveNotice === "connected" ? (
-        <p className="m-0 rounded-xl bg-ok-soft px-3 py-2 text-[13px] font-semibold text-ok">{t("integ.drive.connected")}</p>
+      {view.driveNotice === "connected" || view.driveNotice === "shared" ? (
+        <p className="m-0 rounded-xl bg-ok-soft px-3 py-2 text-[13px] font-semibold text-ok">{t(view.driveNotice === "shared" ? "integ.drive.sharedOk" : "integ.drive.connected")}</p>
       ) : view.driveNotice ? (
         <ErrorNote>{view.driveNotice === "account" ? t("integ.code.driveAccount") : view.driveNotice === "failed" ? t("integ.drive.failed") : t(`integ.notice.${view.driveNotice}`)}</ErrorNote>
       ) : null}
@@ -407,16 +419,17 @@ function DriveSection({ view, drive }: { view: IntegView; drive: NonNullable<Int
   const [progress, setProgress] = useState<number | null>(null);
   const [pending, start] = useTransition();
   const { files } = drive;
-  const move = () =>
+  const move = (action: typeof moveFilesAction) =>
     start(async () => {
       setErr("");
       let total = 0;
       setProgress(0);
       // Each call moves files for up to 25 seconds; go on until none is left or none could be moved.
       for (;;) {
-        const r = await moveFilesAction().catch(() => null);
+        const r = await action().catch(() => null);
         if (!r?.ok) setErr(t(r?.error ?? "common.failed"));
         else setProgress((total += r.moved));
+        if (r?.ok && r.test) setErr([t(`integ.code.${r.test.code}`), r.test.detail].filter(Boolean).join(" "));
         if (!r?.ok || r.test || !r.left || !r.moved) break;
       }
       setProgress(null);
@@ -435,6 +448,14 @@ function DriveSection({ view, drive }: { view: IntegView; drive: NonNullable<Int
         </li>
         <li>{t("integ.drive.s6")}</li>
       </Steps>
+      <Steps title={t("integ.drive.sharedHowTo")}>
+        <li>{t("integ.drive.sh1")}</li>
+        <li>{t("integ.drive.sh2")}</li>
+        <li>{t("integ.drive.sh3")}</li>
+        <li>{t("integ.drive.sh4")}</li>
+        <li>{t("integ.drive.sh5")}</li>
+        <li className="list-none">{t("integ.drive.shAlt")}</li>
+      </Steps>
       {drive.connected ? (
         <p className="m-0 text-[13px] text-soft">
           {drive.email ? t("integ.gbpAs", { email: drive.email }) : t("integ.stOk")}
@@ -443,21 +464,46 @@ function DriveSection({ view, drive }: { view: IntegView; drive: NonNullable<Int
       ) : drive.email && files.moved ? (
         <ErrorNote>{t("integ.drive.lost", { n: files.moved, email: drive.email })}</ErrorNote>
       ) : null}
+      {drive.connected && drive.folder ? (
+        <p className="m-0 text-[13px]">
+          {t("integ.drive.place")}{" "}
+          <a href={`https://drive.google.com/drive/folders/${drive.folder.id}`} target="_blank" rel="noreferrer" className="font-semibold text-navy underline">
+            {drive.folder.shared ? "Shared Drive" : "My Drive"} › {drive.folder.name ?? "PEQM-Portal - Lampiran komplain"}
+          </a>
+        </p>
+      ) : null}
       <p className="m-0 text-[13px]">
         {t("integ.drive.count", { moved: files.moved, waiting: files.waiting, size: files.waiting ? fmtSize(files.waitingBytes) : "0 KB" })}
       </p>
       <TestNote test={drive.test} />
+      {drive.attempt ? (
+        <div className="flex flex-col gap-1">
+          <span className="text-[13px]">{t("integ.drive.attempt", { date: fmtDate(drive.attempt.at, locale, true) })}</span>
+          <TestNote test={drive.attempt} />
+        </div>
+      ) : null}
+      {drive.connected && drive.old ? <p className="m-0 rounded-xl bg-warn-soft px-3 py-2 text-[13px]">{t("integ.drive.old")}</p> : null}
       <ErrorNote>{err}</ErrorNote>
       <div className="flex flex-wrap items-center gap-2">
         {view.gbp && view.oauthPossible ? (
-          <a href="/api/integrations/google/start?for=drive" className={cn(btnCls("primary"), "!bg-navy")}>
-            {drive.connected ? t("integ.gbpReconnect") : t("integ.drive.connect")}
-          </a>
+          <>
+            <a href="/api/integrations/google/start?for=drive" className={cn(btnCls("primary"), "!bg-navy")}>
+              {drive.connected ? t("integ.gbpReconnect") : t("integ.drive.connect")}
+            </a>
+            <a href="/api/integrations/google/start?for=shared" className={btnCls("outline")}>
+              {drive.folder?.shared ? t("integ.drive.sharedOther") : t("integ.drive.shared")}
+            </a>
+          </>
+        ) : null}
+        {drive.connected && drive.old ? (
+          <Button disabled={pending} onClick={() => move(relocateFilesAction)}>
+            {progress === null ? t("integ.drive.oldMove") : t("integ.drive.moving", { n: progress })}
+          </Button>
         ) : null}
         {drive.connected ? (
           <>
             {files.waiting ? (
-              <Button disabled={pending} onClick={move}>
+              <Button disabled={pending} onClick={() => move(moveFilesAction)}>
                 {progress === null ? t("integ.drive.move", { n: files.waiting }) : t("integ.drive.moving", { n: progress })}
               </Button>
             ) : null}

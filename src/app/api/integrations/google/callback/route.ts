@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { can } from "@/lib/rbac";
-import { connectDrive } from "@/server/drive";
+import { connectDrive, connectFailed, connectSharedDrive } from "@/server/drive";
 import { audit } from "@/server/guard";
 import { appBase, gbpExchangeCode, gbpRedirectUri, getIntegrations, saveIntegrations, testGbp } from "@/server/integrations";
 import { open, seal } from "@/server/secret-box";
@@ -19,7 +19,8 @@ export async function GET(request: Request) {
   const base = appBase(request.headers);
   const clear = `${STATE_COOKIE}=; Path=/api/integrations/google; HttpOnly; SameSite=Lax; Max-Age=0`;
   const params = new URL(request.url).searchParams;
-  const drive = (params.get("state") ?? "").startsWith("drive.");
+  const shared = (params.get("state") ?? "").startsWith("shared.");
+  const drive = shared || (params.get("state") ?? "").startsWith("drive.");
   const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?${drive ? "drive" : "gbp"}=${q}`, "Set-Cookie": clear } });
 
   const user = await getCurrentUser();
@@ -33,10 +34,10 @@ export async function GET(request: Request) {
 
   const r = await gbpExchangeCode(s.gbp.clientId, secret, code, gbpRedirectUri(base));
   if (drive) {
-    const test = "code" in r ? r : await connectDrive(r.refreshToken, r.email);
-    if ("code" in r && !s.drive?.refreshToken) await saveIntegrations({ ...s, drive: { ...s.drive, test: r } });
-    await audit(user, "integration.connect", "drive", null, { email: "code" in r ? null : (r.email ?? null), ok: test.ok, code: test.code });
-    return back(test.ok ? "connected" : test.code === "driveAccount" ? "account" : "failed");
+    const picked = (params.get("picked_file_ids") ?? "").split(",")[0].trim();
+    const test = "code" in r ? await connectFailed(r) : shared ? await connectSharedDrive(r.refreshToken, /^[\w-]+$/.test(picked) ? picked : null) : await connectDrive(r.refreshToken, r.email);
+    await audit(user, "integration.connect", "drive", null, { email: "code" in r ? null : (r.email ?? (test.ok ? (await getIntegrations()).drive?.email : null) ?? null), shared, ok: test.ok, code: test.code });
+    return back(test.ok ? (shared ? "shared" : "connected") : test.code === "driveAccount" ? "account" : "failed");
   }
   if ("code" in r) {
     await saveIntegrations({ ...s, gbp: { ...s.gbp, test: r } });

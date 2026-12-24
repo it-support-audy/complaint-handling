@@ -15,7 +15,7 @@ import {
   type PlaceHit,
   type TestState,
 } from "@/server/integrations";
-import { checkDrive, moveFiles } from "@/server/drive";
+import { checkDrive, driveFiles, moveFiles, relocateFiles } from "@/server/drive";
 import { refreshLocations, saveLocationBranches, type SyncCode } from "@/server/review-sync";
 import { hint, open, seal } from "@/server/secret-box";
 import { getCurrentUser, type CurrentUser } from "@/server/session";
@@ -212,6 +212,18 @@ export async function moveFilesAction(): Promise<Res<{ moved: number; left: numb
   });
 }
 
+/** Brings files from the earlier folder to the one chosen later; the page calls again while some are `left`. */
+export async function relocateFilesAction(): Promise<Res<{ moved: number; left: number; test: TestState | null }>> {
+  return guarded(async () => {
+    const user = await admin("drive");
+    if (!user) return forbidden;
+    const r = (await relocateFiles()) ?? { moved: 0, left: 0, error: null };
+    if (r.moved) await audit(user, "integration.move_files", "drive", null, { moved: r.moved, left: r.left, relocated: true });
+    done();
+    return { ok: true as const, moved: r.moved, left: r.left, test: r.error };
+  });
+}
+
 /** Forgets the Google account. The files stay in its Drive and open again once it is reconnected. */
 export async function disconnectDriveAction(): Promise<Res> {
   return guarded(async () => {
@@ -219,7 +231,10 @@ export async function disconnectDriveAction(): Promise<Res> {
     if (!user) return forbidden;
     const s = await getIntegrations();
     if (s.drive) {
-      await saveIntegrations({ ...s, drive: { email: s.drive.email, folderId: s.drive.folderId } });
+      const { email, folderId, folderName, sharedDriveId, old } = s.drive;
+      // An empty folder in a shared drive is forgotten too, so the next connection can choose again.
+      const keep = !sharedDriveId || (await driveFiles()).moved > 0;
+      await saveIntegrations({ ...s, drive: keep ? { email, folderId, folderName, sharedDriveId, old } : undefined });
       await audit(user, "integration.disconnect", "drive", null);
     }
     done();
