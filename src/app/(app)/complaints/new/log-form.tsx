@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { readText } from "@/lib/clipboard";
@@ -14,7 +13,8 @@ import { CATEGORIES, FORM_SOURCES, PRIORITIES, SEVERITIES, SLA_DAYS, jakartaDay,
 import { textToDoc, type RichNode } from "@/lib/rich";
 import type { LogDraft } from "@/server/raise-draft";
 import { FileAttach, type Attachment } from "@/components/file-attach";
-import { autoMembersAction, createComplaintAction, mergeIntoCaseAction, patientOpenCasesAction, searchPatientsAction } from "@/server/actions/complaints";
+import { autoMembersAction, createComplaintAction, mergeIntoCaseAction, searchPatientsAction, type PatientCase } from "@/server/actions/complaints";
+import { PatientCases } from "./patient-cases";
 
 type Patient = { id: string; name: string; phone: string | null; mrNumber: string | null };
 type Person = { id: string; name: string; roleName: string; away: "leave" | "dayoff" | null };
@@ -33,14 +33,12 @@ export function LogForm({
   branches,
   people,
   meId,
-  canOpenCase,
   urgent,
   draft,
 }: {
   branches: { id: string; name: string }[];
   people: Person[];
   meId: string;
-  canOpenCase: boolean;
   urgent: string;
   /** Pre-filled from a survey answer / Google review ("Raise as complaint"). */
   draft?: LogDraft | null;
@@ -49,6 +47,8 @@ export function LogForm({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
+  /** Shown in the warning itself: the other errors are at the far end of the form. */
+  const [mergeError, setMergeError] = useState("");
 
   const [source, setSource] = useState<Source>(draft?.source ?? "pr");
   const [category, setCategory] = useState<Category>(draft?.category ?? "clinical");
@@ -65,7 +65,6 @@ export function LogForm({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Patient[] | null>(null);
   const [patient, setPatient] = useState<Patient | null>(null);
-  const [dups, setDups] = useState<{ code: string | null; branchName: string; createdAt: Date; canMerge: boolean }[]>([]);
   const [mr, setMr] = useState("");
   const [newPt, setNewPt] = useState({ name: draft?.patient.name ?? "", phone: draft?.patient.phone ?? "", mrNumber: "" });
 
@@ -103,12 +102,10 @@ export function LogForm({
     setMr(p.mrNumber ?? "");
     setResults(null);
     setQuery("");
-    patientOpenCasesAction(p.id).then(setDups);
   };
   const clearPatient = () => {
     setPatient(null);
     setMr("");
-    setDups([]);
   };
   const pasteMr = async (apply: (v: string) => void) => {
     // Only possible on HTTPS; on plain HTTP the field is simply typed / pasted with Ctrl+V.
@@ -126,13 +123,12 @@ export function LogForm({
     </Field>
   );
   const goAfter = (res: { code: string; canOpen: boolean }) => router.push(res.canOpen ? `/complaints/${res.code}` : "/my-cases");
-  const merge = (code: string) => {
-    if (!patient) return;
-    if (summary.trim().length < 3) return setError(t("log.errMerge"));
-    setError("");
+  const merge = (c: PatientCase) => {
+    if (summary.trim().length < 3) return setMergeError(t("log.errMerge"));
+    setMergeError("");
     start(async () => {
-      const res = await mergeIntoCaseAction({ code, patientId: patient.id, source, summary, chronology: doc });
-      if (!res.ok) return setError(t(res.error));
+      const res = await mergeIntoCaseAction({ code: c.code, patientId: c.patientId, source, summary, chronology: doc, attachmentIds: files.map((x) => x.id), origin: draft?.origin ?? null });
+      if (!res.ok) return setMergeError(t(res.error));
       goAfter(res);
     });
   };
@@ -271,6 +267,15 @@ export function LogForm({
               <span className="text-xs text-muted sm:col-span-3">{t("log.mrHint")}</span>
             </div>
           )}
+          {mode !== "existing" || patient ? (
+            <PatientCases
+              key={`${mode}:${patient?.id ?? ""}`}
+              query={patient ? { id: patient.id, mrNumber: mr } : { name: newPt.name, phone: newPt.phone, mrNumber: mode === "new" ? newPt.mrNumber : "" }}
+              onMerge={merge}
+              pending={pending}
+              error={mergeError}
+            />
+          ) : null}
         </Group>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -382,33 +387,6 @@ export function LogForm({
             </div>
           ))}
         </Card>
-        {dups.length ? (
-          <Card className="flex flex-col gap-2 !bg-warn-soft">
-            <h2 className="m-0 text-base font-extrabold text-warn">{t("log.dup")}</h2>
-            <span className="text-[13px] text-warn">{t("log.dupText")}</span>
-            {dups.map((d) => (
-              <div key={d.code} className="flex flex-col gap-1.5 rounded-xl bg-white p-3">
-                {canOpenCase ? (
-                  <Link href={`/complaints/${d.code}`} target="_blank" className="text-sm font-bold text-warn underline">
-                    {d.code} · {d.branchName} · {fmtDate(d.createdAt, locale)}
-                  </Link>
-                ) : (
-                  <span className="text-sm font-bold text-warn">
-                    {d.code} · {d.branchName} · {fmtDate(d.createdAt, locale)}
-                  </span>
-                )}
-                {d.canMerge ? (
-                  <Button size="sm" className="self-start" disabled={pending} onClick={() => merge(d.code!)}>
-                    {t("log.addTo")}
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-            <Button variant="outline" size="sm" className="self-start" onClick={() => setDups([])}>
-              {t("log.notSame")}
-            </Button>
-          </Card>
-        ) : null}
       </div>
     </div>
   );

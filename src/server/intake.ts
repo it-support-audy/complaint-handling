@@ -1,3 +1,4 @@
+import { INTAKE_NAME } from "./patient-cases";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { eq, sql } from "drizzle-orm";
@@ -202,7 +203,7 @@ export async function handleIntake(request: Request, hooks: IntakeHooks = {}): P
         chronologyText: chronology(v, occurredAt, branch.matched),
         branchId: branch.id,
         treatmentDate: jakartaDate(occurredAt),
-        patient: { name: "Pasien (via Audy AI Medical)", phone: null, mrNumber: null, unidentified: true },
+        patient: { name: INTAKE_NAME, phone: null, mrNumber: null, unidentified: true },
         extraMemberIds: [],
         createdById,
       },

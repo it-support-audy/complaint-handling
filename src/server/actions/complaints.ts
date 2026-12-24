@@ -28,15 +28,17 @@ import {
   type Priority,
   type Severity, awayReason } from "@/lib/domain";
 import { COMPLAINT_DELETE_ROLE, SCORE_EDITOR_ROLE, can, type Action, type ModuleKey } from "@/lib/rbac";
+import type { PatientQuery } from "@/lib/patient-match";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
+import { UNIDENTIFIED_NAME, findPatientCases, type MatchReason } from "@/server/patient-cases";
 import { moveFiles, removeFromDrive } from "@/server/drive";
 import { guarded } from "@/server/guard";
 import { autoJoinUserIds, createComplaintRecord, deleteComplaintRecord } from "@/server/complaint-service";
 import { branchesForUser } from "@/server/queries";
 import { getCurrentUser, withVisibility, type CurrentUser } from "@/server/session";
 
-const { postBoosts, complaints, complaintMembers, complaintPosts, stageLog, completions, notifications, patients, branches, users, roles, taxonomyUnits, auditLog, surveyResponses, googleReviews } =
+const { postBoosts, complaints, complaintMembers, complaintPosts, stageLog, completions, notifications, patients, users, roles, taxonomyUnits, auditLog, surveyResponses, googleReviews } =
   schema;
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -90,22 +92,52 @@ export async function searchPatientsAction(q: string) {
     .limit(8);
 }
 
-/** Open cases of a patient, to warn about duplicates. Only the code and branch are exposed. */
-export async function patientOpenCasesAction(patientId: string) {
+const patientQuery = z.object({ id: uuid.optional(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), mrNumber: z.string().max(40).optional() });
+
+/**
+ * Earlier cases of the patient on the form, to warn about duplicates; null when they could not be read.
+ * Only the code, branch, dates and patient name are exposed: what the case says stays with those who may see it.
+ */
+export async function patientCasesAction(input: PatientQuery): Promise<PatientCase[] | null> {
   const user = await userWith("log", "C");
-  if (!user || !uuid.safeParse(patientId).success) return [];
-  const [rows, allowed] = await Promise.all([
-    db
-      .select({ code: complaints.code, branchId: complaints.branchId, branchName: branches.name, createdAt: complaints.createdAt })
-      .from(complaints)
-      .innerJoin(branches, eq(branches.id, complaints.branchId))
-      .where(and(eq(complaints.patientId, patientId), eq(complaints.status, "open")))
-      .orderBy(desc(complaints.createdAt))
-      .limit(5),
+  const q = patientQuery.safeParse(input);
+  if (!user || !q.success) return null;
+  const rows = await findPatientCases(q.data);
+  if (!rows.length) return [];
+  const [allowed, visible] = await Promise.all([
     branchesForUser(user, true),
+    can(user.role.permissions, "case", "V")
+      ? db.select({ id: complaints.id }).from(complaints).where(withVisibility(user, "case", inArray(complaints.id, rows.map((r) => r.id))))
+      : [],
   ]);
-  return rows.map((r) => ({ code: r.code, branchName: r.branchName, createdAt: r.createdAt, canMerge: allowed.some((b) => b.id === r.branchId) }));
+  return rows.map((r) => ({
+    code: r.code!,
+    open: r.status === "open",
+    branchName: r.branchName,
+    createdAt: r.createdAt,
+    closedAt: r.closedAt,
+    patientId: r.patientId,
+    patientName: r.patientName,
+    reason: r.reason,
+    canOpen: visible.some((v) => v.id === r.id),
+    canMerge: r.status === "open" && allowed.some((b) => b.id === r.branchId),
+  }));
 }
+export type PatientCase = {
+  code: string;
+  open: boolean;
+  branchName: string;
+  createdAt: Date;
+  closedAt: Date | null;
+  patientId: string;
+  patientName: string;
+  reason: MatchReason;
+  canOpen: boolean;
+  canMerge: boolean;
+};
+
+/** The survey answer or Google review a complaint is raised from ("Raise as complaint"). */
+const originSchema = z.object({ kind: z.enum(["survey", "review"]), id: uuid });
 
 const mergeSchema = z.object({
   code: z.string().max(20),
@@ -113,6 +145,8 @@ const mergeSchema = z.object({
   source: z.enum(SOURCES),
   summary: z.string().trim().min(3).max(200),
   chronology: z.unknown(),
+  attachmentIds: z.array(uuid).max(5).optional().default([]),
+  origin: originSchema.nullable().optional(),
 });
 
 /** "Add to that case": the new report becomes a post in the patient's open case instead of a second case. */
@@ -132,6 +166,8 @@ async function mergeIntoCase(input: z.input<typeof mergeSchema>): Promise<Result
     .where(and(eq(complaints.code, v.code), eq(complaints.patientId, v.patientId), eq(complaints.status, "open")));
   const allowed = await branchesForUser(user, true);
   if (!c || !allowed.some((b) => b.id === c.branchId)) return fail("common.forbidden");
+  const origin = v.origin ? await raisableOrigin(user, v.origin) : null;
+  if (v.origin && !origin) return fail("survey.errRaised");
 
   const mergedDoc = sanitizeDoc(v.chronology);
   const text = docToText(mergedDoc).trim();
@@ -146,6 +182,7 @@ async function mergeIntoCase(input: z.input<typeof mergeSchema>): Promise<Result
         doc: mergedDoc && text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: v.summary, marks: [{ type: "bold" }] }] }, ...(mergedDoc.content ?? [])] } : null,
       })
       .returning({ id: complaintPosts.id });
+    await linkAttachments(tx, user.id, v.attachmentIds, { complaintId: c.id, postId: post.id });
     await linkAttachments(tx, user.id, docImageIds(mergedDoc), { complaintId: c.id, postId: post.id }, 30);
     await tx
       .insert(complaintMembers)
@@ -160,7 +197,8 @@ async function mergeIntoCase(input: z.input<typeof mergeSchema>): Promise<Result
       await tx.insert(notifications).values(others.map((m) => ({ userId: m.userId, complaintId: c.id, kind: "merged" as const, actorId: user.id })));
     }
   });
-  storeFiles(docImageIds(mergedDoc));
+  if (origin) await linkOrigin(user, origin, c.id, c.code!);
+  storeFiles(v.attachmentIds, docImageIds(mergedDoc));
   touch(c.code);
   return { ok: true, code: c.code!, canOpen: can(user.role.permissions, "case", "V") };
 }
@@ -201,8 +239,7 @@ const newComplaintSchema = z.object({
       phone: z.string().trim().max(40),
     }),
   ]),
-  /** The survey answer or Google review this complaint is raised from ("Raise as complaint"). */
-  origin: z.object({ kind: z.enum(["survey", "review"]), id: uuid }).nullable().optional(),
+  origin: originSchema.nullable().optional(),
   extraMemberIds: z.array(uuid).max(30),
   attachmentIds: z.array(uuid).max(5).optional().default([]),
   /** What was promised to the patient about calling back, in free text. */
@@ -253,7 +290,7 @@ async function createComplaint(input: z.input<typeof newComplaintSchema>): Promi
       v.patient.mode === "existing"
         ? { id: v.patient.id }
         : v.patient.mode === "unidentified"
-          ? { name: v.patient.name || "Pasien belum teridentifikasi", phone: v.patient.phone || null, mrNumber: null, unidentified: true }
+          ? { name: v.patient.name || UNIDENTIFIED_NAME, phone: v.patient.phone || null, mrNumber: null, unidentified: true }
           : { name: v.patient.name, phone: v.patient.phone || null, mrNumber: v.patient.mrNumber || null },
     extraMemberIds: extraIds,
     createdById: user.id,
