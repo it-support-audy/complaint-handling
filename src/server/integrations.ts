@@ -23,6 +23,8 @@ export type TestCode =
   | "driveNotShared"
   | "driveReadOnly"
   | "driveGone"
+  | "sheetsScope"
+  | "sheetsExcel"
   | "network"
   | "http";
 export type TestState = { ok: boolean; code: TestCode; detail: string; at: string };
@@ -47,6 +49,8 @@ export type Integrations = {
     /** Why the last try to connect something else failed; the connection above still works. */
     attempt?: TestState;
   };
+  /** Reads the survey spreadsheets, also with the OAuth client of `gbp`. */
+  sheets?: { refreshToken?: string; email?: string; connectedAt?: string; test?: TestState };
 };
 
 export async function getIntegrations(): Promise<Integrations> {
@@ -90,7 +94,7 @@ export function classify(status: number, body: GoogleError): TestState {
 
 export async function call(url: string | URL, init: RequestInit): Promise<{ res: Response; body: unknown } | TestState> {
   try {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    const res = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15_000), cache: "no-store" });
     const text = await res.text();
     let body: unknown = {};
     try {

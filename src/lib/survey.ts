@@ -1,9 +1,11 @@
 import { headerKey } from "./csv";
 
 /** Survey units scored 1–5. Appointment and payment are only asked at Luxury clinics. */
-export const SURVEY_UNITS = ["rcp", "dentist", "nurse", "appointment", "experience", "result", "clinic", "promoter", "payment"] as const;
+export const SURVEY_UNITS = ["rcp", "dentist", "nurse", "appointment", "experience", "result", "clinic", "promoter", "payment", "patrel"] as const;
 export type SurveyUnit = (typeof SURVEY_UNITS)[number];
 export const LUXURY_ONLY: SurveyUnit[] = ["appointment", "payment"];
+/** Shown on its own but not part of the clinic's average, as in the Summary of the survey sheets. */
+export const OUTSIDE_AVG: string[] = ["patrel"] satisfies SurveyUnit[];
 
 /** A branch average below this is shown in red. */
 export const SURVEY_MIN_AVG = 4.8;
@@ -71,6 +73,7 @@ export const SURVEY_COLUMNS: { key: string; title: string; aliases: string[] }[]
   { key: "clinic", title: "Klinik", aliases: ["clinic", "kebersihan klinik"] },
   { key: "promoter", title: "Promotor", aliases: ["promoter"] },
   { key: "payment", title: "Pembayaran", aliases: ["payment", "kasir"] },
+  { key: "patrel", title: "Patient Relation", aliases: ["patrel", "layanan patient relation"] },
   { key: "recommend", title: "Rekomendasi (0-10)", aliases: ["rekomendasi", "recommend", "nps"] },
   { key: "awareness", title: "Tahu dari mana", aliases: ["source of awareness", "sumber informasi", "tahu klinik dari mana"] },
   { key: "comment", title: "Saran & Kritik", aliases: ["saran dan kritik", "saran", "kritik", "comment", "masukan"] },
@@ -89,9 +92,9 @@ export function matchColumns(header: string[]) {
   return out;
 }
 
-/** Average of the units that were answered, or null. */
+/** Average of the clinic units that were answered, or null. */
 export function avgScore(scores: Record<string, number>) {
-  const v = Object.values(scores).filter((n) => n >= 1 && n <= 5);
+  const v = Object.entries(scores).filter(([u, n]) => !OUTSIDE_AVG.includes(u) && n >= 1 && n <= 5).map(([, n]) => n);
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 }
 

@@ -19,9 +19,10 @@ import { checkDrive, driveFiles, moveFiles, relocateFiles } from "@/server/drive
 import { refreshLocations, saveLocationBranches, type SyncCode } from "@/server/review-sync";
 import { hint, open, seal } from "@/server/secret-box";
 import { getCurrentUser, type CurrentUser } from "@/server/session";
+import { checkSheets } from "@/server/survey-workbook";
 
 /** Integrations hold company-wide credentials: each one is managed only by roles that were given its card. */
-const CARD = { chat: "integChat", places: "integPlaces", gbp: "integGbp", drive: "integGbp" } as const;
+const CARD = { chat: "integChat", places: "integPlaces", gbp: "integGbp", drive: "integGbp", sheets: "integGbp" } as const;
 async function admin(which: keyof typeof CARD): Promise<CurrentUser | null> {
   const user = await getCurrentUser();
   return user && can(user.role.permissions, CARD[which], "V") ? user : null;
@@ -102,7 +103,7 @@ async function doSaveGbp(input: z.input<typeof gbpSchema>): Promise<Res<{ test?:
   if (!clientId || !secret) return { ok: false, error: "integ.errEmpty" };
   // A different OAuth client invalidates the old token: it was issued to the old client.
   const sameClient = s.gbp?.clientId === clientId;
-  if (!sameClient && s.drive?.refreshToken) return { ok: false, error: "integ.errDriveFirst" };
+  if (!sameClient && (s.drive?.refreshToken || s.sheets?.refreshToken)) return { ok: false, error: "integ.errClientUsed" };
   const token = v.data.refreshToken || (sameClient ? open(s.gbp?.refreshToken) : null) || "";
   let test: TestState | undefined;
   let summary: GbpSummary | undefined;
@@ -242,6 +243,32 @@ export async function disconnectDriveAction(): Promise<Res> {
   });
 }
 
+/* ---------------- Google Sheets ---------------- */
+
+export async function testSheetsAction(): Promise<Res<{ test: TestState }>> {
+  return guarded(async () => {
+    if (!(await admin("sheets"))) return forbidden;
+    const test = await checkSheets();
+    if (!test) return { ok: false as const, error: "integ.errNotConnected" };
+    done();
+    return { ok: true as const, test };
+  });
+}
+
+/** Forgets the Google account. The spreadsheets stay listed and every answer that was read stays stored. */
+export async function disconnectSheetsAction(): Promise<Res> {
+  return guarded(async () => {
+    const user = await admin("sheets");
+    if (!user) return forbidden;
+    const s = await getIntegrations();
+    delete s.sheets;
+    await saveIntegrations(s);
+    await audit(user, "integration.disconnect", "sheets", null);
+    done();
+    return { ok: true as const };
+  });
+}
+
 /* ---------------- Google Chat ---------------- */
 
 /** Sends a test message to the pasted webhook (or the saved one) and saves it when it works. */
@@ -275,7 +302,7 @@ async function doRemoveIntegration(which: "places" | "gbp" | "chat"): Promise<Re
   const user = await admin(which);
   if (!user) return forbidden;
   const s = await getIntegrations();
-  if (which === "gbp" && s.drive?.refreshToken) return { ok: false, error: "integ.errDriveFirst" };
+  if (which === "gbp" && (s.drive?.refreshToken || s.sheets?.refreshToken)) return { ok: false, error: "integ.errClientUsed" };
   delete s[which];
   await saveIntegrations(s);
   await audit(user, "integration.remove", which, null);

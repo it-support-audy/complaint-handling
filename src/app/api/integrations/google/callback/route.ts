@@ -5,6 +5,7 @@ import { audit } from "@/server/guard";
 import { appBase, gbpExchangeCode, gbpRedirectUri, getIntegrations, saveIntegrations, testGbp } from "@/server/integrations";
 import { open, seal } from "@/server/secret-box";
 import { getCurrentUser } from "@/server/session";
+import { connectSheets } from "@/server/survey-workbook";
 
 const STATE_COOKIE = "gbp_oauth_state";
 
@@ -19,9 +20,11 @@ export async function GET(request: Request) {
   const base = appBase(request.headers);
   const clear = `${STATE_COOKIE}=; Path=/api/integrations/google; HttpOnly; SameSite=Lax; Max-Age=0`;
   const params = new URL(request.url).searchParams;
-  const shared = (params.get("state") ?? "").startsWith("shared.");
-  const drive = shared || (params.get("state") ?? "").startsWith("drive.");
-  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?${drive ? "drive" : "gbp"}=${q}`, "Set-Cookie": clear } });
+  const state = params.get("state") ?? "";
+  const shared = state.startsWith("shared.");
+  const drive = shared || state.startsWith("drive.");
+  const sheets = state.startsWith("sheets.");
+  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?${drive ? "drive" : sheets ? "sheets" : "gbp"}=${q}`, "Set-Cookie": clear } });
 
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "integGbp", "V")) return new Response("Forbidden", { status: 403 });
@@ -38,6 +41,12 @@ export async function GET(request: Request) {
     const test = "code" in r ? await connectFailed(r) : shared ? await connectSharedDrive(r.refreshToken, /^[\w-]+$/.test(picked) ? picked : null) : await connectDrive(r.refreshToken, r.email);
     await audit(user, "integration.connect", "drive", null, { email: "code" in r ? null : (r.email ?? (test.ok ? (await getIntegrations()).drive?.email : null) ?? null), shared, ok: test.ok, code: test.code });
     return back(test.ok ? (shared ? "shared" : "connected") : test.code === "driveAccount" ? "account" : "failed");
+  }
+  if (sheets) {
+    const test = "code" in r ? r : await connectSheets(r.refreshToken, r.email);
+    if ("code" in r && !s.sheets?.refreshToken) await saveIntegrations({ ...s, sheets: { ...s.sheets, test: r } });
+    await audit(user, "integration.connect", "sheets", null, { email: "code" in r ? null : (r.email ?? null), ok: test.ok, code: test.code });
+    return back(test.ok ? "connected" : "failed");
   }
   if ("code" in r) {
     await saveIntegrations({ ...s, gbp: { ...s.gbp, test: r } });
