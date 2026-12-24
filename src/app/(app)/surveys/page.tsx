@@ -1,9 +1,11 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AutoForm } from "@/components/auto-form";
 import { PeriodSlicer } from "@/components/period-slicer";
 import { HeaderTools } from "@/components/header-tools";
+import { HideableCard } from "@/components/hideable-card";
 import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
@@ -20,6 +22,9 @@ import { BatchList, ResponseTable, SheetConnect, SurveyImport } from "./survey-c
 
 /** Connecting a spreadsheet (a server action of this page) reads for up to 25 seconds. */
 export const maxDuration = 60;
+
+/** Set in the browser of someone who hid the Google Sheets card. */
+const HIDE_SHEETS = "survey_sheets_hidden";
 
 const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-sm";
 
@@ -74,6 +79,8 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const branchName = new Map(allowed.map((b) => [b.id, b.name]));
   // Branch sheets of other branches are not shown to someone who only sees some branches.
   const visibleSheets = sheets.filter((s) => !s.branchId || allowedIds.includes(s.branchId));
+  const links = [...visibleSheets, ...books];
+  const lastSync = links.map((l) => l.syncedAt ?? "").sort().at(-1);
   const shown = branchId ? rows.filter((r) => r.branchId === branchId) : rows;
   const kpis = [
     { label: t("survey.k1"), value: shown.length },
@@ -135,11 +142,18 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
       ) : null}
 
       {see("surveySheet") && (canImport || visibleSheets.length || books.length) ? (
-        <Card className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-base font-extrabold">{t("survey.sheetTitle")}</h2>
-            <span className="text-[13px] text-muted">{t("survey.sheetHint")}</span>
-          </div>
+        <HideableCard
+          cookie={HIDE_SHEETS}
+          hidden={(await cookies()).has(HIDE_SHEETS)}
+          title={t("survey.sheetTitle")}
+          hint={t("survey.sheetHint")}
+          summary={
+            links.length
+              ? t("survey.sheetSummary", { n: links.length, at: lastSync ? fmtDate(new Date(lastSync), locale, true) : "—" })
+              : t("survey.sheetSummaryNone")
+          }
+          warn={links.some((l) => l.lastError) || books.some((w) => Object.keys(w.unknown).length) ? t("survey.sheetCheck") : undefined}
+        >
           <SheetConnect
             canManage={canImport}
             stale={sheetStale}
@@ -183,7 +197,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
             </details>
           ) : null}
           {batches.length ? <BatchList batches={batches.map((b) => ({ id: b.id, fileName: b.fileName, rowCount: b.rowCount, meta: `${b.by} · ${fmtDate(b.importedAt, locale, true)}` }))} /> : null}
-        </Card>
+        </HideableCard>
       ) : null}
 
       {see("surveyRecap") || see("surveyMention") ? (
