@@ -81,14 +81,16 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const visibleSheets = sheets.filter((s) => !s.branchId || allowedIds.includes(s.branchId));
   const links = [...visibleSheets, ...books];
   const lastSync = links.map((l) => l.syncedAt ?? "").sort().at(-1);
-  const shown = branchId ? rows.filter((r) => r.branchId === branchId) : rows;
-  const kpis = [
-    { label: t("survey.k1"), value: shown.length },
+  // The numbers on top follow the filter only; those of the open branch are shown with its answers.
+  const countsOf = (list: typeof rows) => [
+    { label: t("survey.k1"), value: list.length },
     // Answers that were tagged or raised as a complaint have been reviewed.
-    { label: t("survey.k2"), value: shown.filter(needsReview).length, tone: "danger" as const },
-    { label: t("survey.k3"), value: shown.filter((r) => r.complaintId).length },
-    { label: t("survey.k4"), value: shown.filter((r) => isAppreciation(r.tag) || isInput(r.tag)).length },
+    { label: t("survey.k2"), value: list.filter(needsReview).length, tone: "danger" as const },
+    { label: t("survey.k3"), value: list.filter((r) => r.complaintId).length },
+    { label: t("survey.k4"), value: list.filter((r) => isAppreciation(r.tag) || isInput(r.tag)).length },
   ];
+  const kpis = countsOf(rows);
+  const shown = branchId ? rows.filter((r) => r.branchId === branchId) : [];
   const avgOf = (list: typeof rows, u: string) => {
     const v = list.map((r) => r.scores[u]).filter((n): n is number => typeof n === "number");
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
@@ -104,6 +106,8 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     })
     .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
   const q = (extra: Record<string, string | undefined>) => "/surveys?" + slicerQuery(sl, pickedBranches, { pic, ...extra });
+  /** Opens the answers of a branch and goes to them: they are below the recap. */
+  const detail = (id: string) => `${q({ d: id })}#jawaban`;
   const current = branchId ? meta.find((m) => m.id === branchId) : undefined;
 
   return (
@@ -126,7 +130,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
         </AutoForm>
         ) : null}
         {can(perms, "survey", "X") ? (
-          <a href={`/api/export/surveys?${slicerQuery(sl, branchId ? [branchId] : pickedBranches, { pic })}`} className={btnCls("outline")}>
+          <a href={`/api/export/surveys?${slicerQuery(sl, pic ? scopeIds : pickedBranches)}`} className={btnCls("outline")}>
             {t("common.exportAll")}
           </a>
         ) : null}
@@ -229,7 +233,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                     {recap.map((r) => (
                       <tr key={r.id} className={cn("border-b border-[#EEF4F5]", r.id === branchId && "bg-brand-soft")}>
                         <td className="px-2 py-2 font-bold">
-                          <Link href={q({ d: r.id })} className="inline-flex min-h-11 items-center text-brand-dark hover:underline sm:min-h-0">
+                          <Link href={detail(r.id)} className="inline-flex min-h-11 items-center text-brand-dark hover:underline sm:min-h-0">
                             {r.name}
                           </Link>
                         </td>
@@ -283,13 +287,18 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
       ) : null}
 
       {!see("surveyAnswers") ? null : current ? (
-        <Card className="flex flex-col gap-3">
+        <Card id="jawaban" className="flex scroll-mt-20 flex-col lg:scroll-mt-4 gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="m-0 text-base font-extrabold">{t("survey.detailTitle", { branch: current.name })}</h2>
-            <Link href={q({})} className={btnCls("ghost", "sm") + " ml-auto"}>
+            <Link href={q({})} scroll={false} className={btnCls("ghost", "sm") + " ml-auto"}>
               {t("common.close")}
             </Link>
           </div>
+          <span className="text-[13px] font-semibold text-soft">
+            {countsOf(shown)
+              .map((k) => `${k.label}: ${k.value}`)
+              .join(" · ")}
+          </span>
           {!canManage ? <span className="text-[13px] text-muted">{t("survey.privacy")}</span> : null}
           {shown.length ? (
             <ResponseTable
@@ -322,7 +331,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           {!see("surveyRecap") ? (
             <div className="flex flex-wrap gap-1.5">
               {recap.map((r) => (
-                <Link key={r.id} href={q({ d: r.id })} className="inline-flex min-h-11 items-center rounded-full bg-chip px-3 py-1.5 text-xs font-bold text-soft sm:min-h-0">
+                <Link key={r.id} href={detail(r.id)} className="inline-flex min-h-11 items-center rounded-full bg-chip px-3 py-1.5 text-xs font-bold text-soft sm:min-h-0">
                   {r.name} · {r.n}
                 </Link>
               ))}
