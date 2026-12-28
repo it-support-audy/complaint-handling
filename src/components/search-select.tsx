@@ -128,7 +128,7 @@ export function SearchSelect({
 
 /**
  * Multi-select with search and "select all". An empty selection means "all".
- * `compact` renders a pill-shaped trigger for filter bars.
+ * The trigger looks like a SearchSelect, which it stands next to in filter bars.
  */
 export function MultiSelect({
   values,
@@ -175,7 +175,7 @@ export function MultiSelect({
         aria-expanded={open}
         aria-label={label}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-full border border-line-strong bg-white px-4 text-sm font-semibold text-ink hover:bg-chip"
+        className="inline-flex h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-[10px] border border-line-strong bg-white px-3 text-base text-ink hover:bg-chip sm:text-sm"
       >
         <span className="truncate">{text}</span>
         <span className="text-muted" aria-hidden="true">

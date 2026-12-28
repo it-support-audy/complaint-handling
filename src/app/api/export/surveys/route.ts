@@ -2,7 +2,8 @@ import type { NextRequest } from "next/server";
 import { inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
-import { parseSlicer } from "@/lib/slicer";
+import { insightWindow, windowLabel } from "@/lib/period";
+import { readBranches } from "@/lib/branch-filter";
 import { can } from "@/lib/rbac";
 import { SURVEY_UNITS } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
@@ -10,21 +11,20 @@ import { getCurrentUser } from "@/server/session";
 import { surveyRows } from "@/server/surveys";
 import { xlsxResponse } from "@/server/xlsx";
 
-/** Survey answers of the page's year / months / branches. Contacts and tags only for users who manage surveys. */
+/** Survey answers of the page's date, doctor and branch filter. Contacts and tags only for users who manage surveys. */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "survey", "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
-  const sp = request.nextUrl.searchParams;
+  const sp = Object.fromEntries(request.nextUrl.searchParams);
   const allowed = (await branchesForUser(user)).map((b) => b.id);
-  const sl = parseSlicer(Object.fromEntries(sp.entries()), allowed);
-  const ids = sl.branchIds;
-  const month = sl.keys.length === 1 ? sl.keys[0] : `${sl.keys[0]}_${sl.keys[sl.keys.length - 1]}`;
+  const win = insightWindow(sp);
+  const picked = readBranches(sp, allowed).ids;
+  const names = picked.length ? await db.select({ id: schema.branches.id, name: schema.branches.name, pic: schema.branches.picUserId }).from(schema.branches).where(inArray(schema.branches.id, picked)) : [];
+  // "User handling" of the branch; ignored when nobody holds that id, as on the page.
+  const ids = names.some((b) => b.pic && b.pic === sp.pic) ? names.filter((b) => b.pic === sp.pic).map((b) => b.id) : picked;
   const full = can(user.role.permissions, "surveyAnswers", "E");
-  const [rows, names] = await Promise.all([
-    surveyRows(sl.keys, ids),
-    ids.length ? db.select({ id: schema.branches.id, name: schema.branches.name }).from(schema.branches).where(inArray(schema.branches.id, ids)) : [],
-  ]);
+  const rows = await surveyRows(win, ids, { doctor: sp.doctor?.trim() || undefined, spec: sp.spec || undefined });
   const nameOf = new Map(names.map((b) => [b.id, b.name]));
   const header = [
     t("survey.when"),
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
     ...(full ? [t("survey.respName"), t("survey.respPhone"), t("survey.tag"), t("survey.aspect"), t("survey.mention"), t("survey.complaint")] : []),
   ];
   return xlsxResponse(
-    `survei-${month}.xlsx`,
+    `survei-${windowLabel(win)}.xlsx`,
     t("survey.title"),
     header,
     rows.map((r) => [

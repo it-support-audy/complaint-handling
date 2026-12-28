@@ -1,21 +1,21 @@
 import Link from "next/link";
 import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { AutoForm } from "@/components/auto-form";
+import { DateFilter } from "@/components/date-filter";
+import { FilterBar } from "@/components/filter-bar";
 import { ReportFilters } from "@/components/report-filters";
 import { Donut, PALETTE, StackedBars } from "@/components/charts";
 import { HeaderTools } from "@/components/header-tools";
 import { Card, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { SEVERITIES } from "@/lib/domain";
-import { monthKey, monthLabel, monthsBetween } from "@/lib/period";
+import { dayKey, monthKey, monthLabel } from "@/lib/period";
 import { COMPLAINT_DELETE_ROLE, can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { fetchHistory, handledBy, historyQuery, historyStatus, isUnobjective, readHistoryFilter } from "@/server/history";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
 import { HistoryTable, type HistoryItem } from "./history-table";
 
-const selectCls = "h-11 max-w-52 rounded-full border border-line-strong bg-white px-4 text-sm";
 const SEV_COLOR = {
   mild: "#2F86C1",
   hard: "#D9822B",
@@ -26,7 +26,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const user = await requirePermission("history");
   const { t, locale } = await getI18n();
   const sp = await searchParams;
-  const f = readHistoryFilter((k) => sp[k]);
+  const f = readHistoryFilter(sp);
   const { completions, taxonomyNodes, taxonomyUnits } = schema;
   const [verified, branchList, doctors, domains, units, categories] = await Promise.all([
     fetchHistory(user, f, { verified: true }),
@@ -46,7 +46,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const lists = { complaints: verified.filter((r) => !isUnobjective(r)), unobjective: verified.filter(isUnobjective) };
   const list = f.unobjective ? "unobjective" : "complaints";
   const rows = lists[list];
-  const months = monthsBetween(f.from.slice(0, 7), f.to.slice(0, 7)).slice(-12);
+  const months = f.win.keys.slice(-12);
   const byMonth = months.map((m) => ({
     label: monthLabel(m, locale, true),
     parts: SEVERITIES.map((s) => ({
@@ -96,7 +96,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const perms = user.role.permissions;
   const see = (card: ModuleKey) => can(perms, card, "V");
   const canExport = can(perms, "history", "X");
-  const filtered = Boolean(f.doctor || f.spec || f.domain || f.category || f.unit || f.branch || f.period !== "3m");
+  const filtered = Boolean(f.doctor || f.spec || f.domain || f.category || f.unit || f.branch || f.win.per !== "rel" || f.win.n !== 3 || f.win.unit !== "month" || !f.win.cur || f.win.exDays.length || f.win.exMonths.length);
 
   return (
     <>
@@ -117,58 +117,39 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       </nav>
       {f.unobjective ? <p className="m-0 text-[13px] text-muted">{t("history.unobjectiveHint")}</p> : null}
 
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <ReportFilters
-            doctor={f.doctor ?? ""}
-            spec={f.spec ?? ""}
-            category={f.category ?? ""}
-            unit={f.unit ?? ""}
-            branch={f.branch ?? ""}
-            doctors={doctors.map((d) => d.name ?? "").filter(Boolean)}
-            categories={categories.map((c) => ({
-              value: c.id,
-              label: c.label,
-              hint: domains.find((d) => d.id === c.parentId)?.label,
-            }))}
-            units={units.map((u) => ({ value: u.id, label: u.name }))}
-            branches={branchList.map((b) => ({ value: b.id, label: b.name }))}
-          />
-          <AutoForm action="/history" className="contents">
-            {(["doctor", "spec", "category", "unit", "branch"] as const).map((k) => (f[k] ? <input key={k} type="hidden" name={k} value={f[k]} /> : null))}
-            {f.unobjective ? <input type="hidden" name="list" value="unobjective" /> : null}
-            <select name="period" defaultValue={f.period} aria-label={t("history.fPeriod")} className={selectCls}>
-              <option value="3m">{t("history.p3m")}</option>
-              <option value="year">{t("history.pYear")}</option>
-              <option value="custom">{t("history.pCustom")}</option>
-            </select>
-            {f.period === "custom" ? (
-              <>
-                <input type="date" name="from" defaultValue={f.from} aria-label={t("history.from")} className={selectCls} />
-                <input type="date" name="to" defaultValue={f.to} aria-label={t("history.to")} className={selectCls} />
-              </>
-            ) : null}
-            {filtered ? (
-              <Link href={f.unobjective ? "/history?list=unobjective" : "/history"} className={btnCls("ghost", "sm")}>
-                {t("history.reset")}
-              </Link>
-            ) : null}
-          </AutoForm>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-muted">
-          <span>{t("history.range", { from: f.from, to: f.to, n: rows.length })}</span>
-          {canExport ? (
-            <span className="ml-auto flex gap-2">
-              <a href={`/api/export/history?${query}&fmt=xlsx`} className={btnCls("outline", "sm")}>
+      <FilterBar
+        hint={t("history.filterHint")}
+        resetHref={filtered ? (f.unobjective ? "/history?list=unobjective" : "/history") : undefined}
+        actions={
+          canExport ? (
+            <>
+              <a href={`/api/export/history?${query}&fmt=xlsx`} className={btnCls("outline")}>
                 Excel (.xlsx)
               </a>
-              <a href={`/api/export/history?${query}&fmt=csv`} className={btnCls("outline", "sm")}>
+              <a href={`/api/export/history?${query}&fmt=csv`} className={btnCls("outline")}>
                 CSV
               </a>
-            </span>
-          ) : null}
-        </div>
-      </Card>
+            </>
+          ) : null
+        }
+      >
+        <DateFilter win={f.win} today={dayKey(now)} />
+        <ReportFilters
+          doctor={f.doctor ?? ""}
+          spec={f.spec ?? ""}
+          category={f.category ?? ""}
+          unit={f.unit ?? ""}
+          branch={f.branch ?? ""}
+          doctors={doctors.map((d) => d.name ?? "").filter(Boolean)}
+          categories={categories.map((c) => ({
+            value: c.id,
+            label: c.label,
+            hint: domains.find((d) => d.id === c.parentId)?.label,
+          }))}
+          units={units.map((u) => ({ value: u.id, label: u.name }))}
+          branches={branchList.map((b) => ({ value: b.id, label: b.name }))}
+        />
+      </FilterBar>
 
       {!f.unobjective && (["historyMonth", "historyCategory", "historyHandler", "historyTreatment"] as const).some(see) ? (
         <div className="grid gap-4 xl:grid-cols-2">

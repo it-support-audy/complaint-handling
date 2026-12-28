@@ -1,10 +1,12 @@
-import { PeriodSlicer } from "@/components/period-slicer";
+import { DateFilter } from "@/components/date-filter";
+import { FilterBar } from "@/components/filter-bar";
+import { BranchFilter } from "@/components/report-filters";
 import { HeaderTools } from "@/components/header-tools";
 import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { list } from "@/i18n/shared";
-import { monthLabel, shiftMonth, monthKey } from "@/lib/period";
-import { parseSlicer, slicerQuery } from "@/lib/slicer";
+import { dayKey, insightParams, monthLabel, raportWindow, windowMonths } from "@/lib/period";
+import { queryOf, readBranches } from "@/lib/branch-filter";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { branchesForUser } from "@/server/queries";
 import { hasRaport, raportPeriod, spvBoards } from "@/server/raport";
@@ -21,17 +23,17 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   const see = (card: ModuleKey) => can(perms, card, "V");
   const branchList = await branchesForUser(user);
   const allIds = branchList.map((b) => b.id);
-  // Year → months → branches; the default is last month.
-  const sl = parseSlicer(sp, allIds, shiftMonth(monthKey(), -1));
-  const ids = sl.branchIds;
-  const pickedBranches = ids.length === allIds.length ? undefined : ids;
-  const month = sl.keys[sl.keys.length - 1];
+  // Whole months; the default is last month.
+  const today = dayKey(new Date());
+  const win = raportWindow(sp, today);
+  const keys = windowMonths(win);
+  const { ids, picked } = readBranches(sp, allIds);
+  const month = keys[keys.length - 1];
   // Typing / importing the number of patients and sending the raport work on one month.
-  const single = sl.keys.length === 1;
+  const single = keys.length === 1;
   const canEdit = can(perms, "raportTable", "E") && single;
-  const thisYear = Number(monthKey().slice(0, 4));
-  const [all, spv] = await Promise.all([raportPeriod(sl.keys, ids), spvBoards(sl.keys, ids)]);
-  const rows = pickedBranches ? all : all.filter(hasRaport);
+  const [all, spv] = await Promise.all([raportPeriod(keys, ids), spvBoards(keys, ids)]);
+  const rows = picked ? all : all.filter(hasRaport);
   const dec = (n: number, d = 2) => (locale === "id" ? n.toFixed(d).replace(".", ",") : n.toFixed(d));
   const avgPsi = rows.length ? rows.reduce((a, r) => a + r.psi, 0) / rows.length : 0;
   const kpis = [
@@ -47,15 +49,23 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   ];
   return (
     <>
-      <PageHeader title="Raport Clinic" sub={t("raport.sub")} tools={<HeaderTools />}>
-        <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={branchList.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches ?? []} />
-        {can(perms, "raport", "X") ? (
-          <a href={`/api/export/raport?${slicerQuery(sl, pickedBranches)}`} className={btnCls("outline")}>
-            {t("common.exportAll")}
-          </a>
-        ) : null}
-      </PageHeader>
+      <PageHeader title="Raport Clinic" sub={t("raport.sub")} tools={<HeaderTools />} />
       {!hasCards(perms, "raport") ? <NoCards text={t("common.noCards")} /> : null}
+
+      <FilterBar
+        hint={t("raport.filterHint")}
+        resetHref={win.per !== "pmonth" || win.exMonths.length || picked ? "/raport" : undefined}
+        actions={
+          can(perms, "raport", "X") ? (
+            <a href={`/api/export/raport?${queryOf({ ...insightParams(win), b: picked?.join(",") })}`} className={btnCls("outline")}>
+              {t("common.exportAll")}
+            </a>
+          ) : null
+        }
+      >
+        <DateFilter win={win} today={today} monthly />
+        <BranchFilter value={picked ?? []} options={branchList.map((b) => ({ value: b.id, label: b.name }))} />
+      </FilterBar>
 
       {see("raportKpi") ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -70,7 +80,7 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
           <div className="flex flex-wrap items-start gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <h2 className="m-0 text-base font-extrabold">{t("raport.tblTitle")}</h2>
-              <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : single ? t("raport.tblHintRo") : t("raport.multiHint", { n: sl.keys.length })}</span>
+              <span className="text-[13px] text-muted">{canEdit ? t("raport.tblHint") : single ? t("raport.tblHintRo") : t("raport.multiHint", { n: keys.length })}</span>
             </div>
             {canEdit ? <PatientsImport month={month} monthText={monthLabel(month, locale)} branches={branchList.filter((b) => ids.includes(b.id)).map((b) => b.name)} /> : null}
             {canEdit ? <NotifyButton month={month} summaries={rows.map((r) => ({ branchId: r.id, text: `PSI ${dec(r.psi)} · ${r.points} ${t("raport.pts")}` }))} /> : null}

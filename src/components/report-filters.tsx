@@ -1,23 +1,55 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useI18n } from "@/i18n/client";
 import { SPECIALISTS, specialistOf } from "@/lib/domain";
-import { SearchSelect, type Option } from "./search-select";
+import { useFilterNav } from "./filter-bar";
+import { MultiSelect, SearchSelect, type Option } from "./search-select";
 
 const selectCls = "h-11 max-w-52 cursor-pointer rounded-full border border-line-strong bg-white px-4 text-sm disabled:cursor-not-allowed disabled:bg-chip disabled:text-muted";
 
+/** A short list of choices (status, user handling …), kept in the URL under `name`. */
+export function FilterSelect({ name, label, value, options, allLabel }: { name: string; label: string; value: string; options: Option[]; /** First choice with value "". */ allLabel?: string }) {
+  const { pick, go } = useFilterNav();
+  return (
+    <select aria-label={label} className={selectCls} value={pick(name, value)} onChange={(e) => go({ [name]: e.target.value })}>
+      {allLabel ? <option value="">{allLabel}</option> : null}
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Branch filter of pages where several branches can be picked; an empty list means all. */
+export function BranchFilter({ value, options }: { value: string[]; options: Option[] }) {
+  const { t } = useI18n();
+  const { pick, go } = useFilterNav();
+  return (
+    <MultiSelect
+      className="w-52"
+      label={t("common.branch")}
+      allLabel={t("dash.allBranches")}
+      unitPlural={t("common.branchesUnit")}
+      values={pick("b", value.join(",")).split(",").filter(Boolean)}
+      options={options}
+      onChange={(v) => go({ b: v.join(","), branch: undefined })}
+    />
+  );
+}
+
 /**
- * Doctor / specialist / taxonomy category / unit / branch filter of Riwayat and Insight.
- * Doctor, category and branch can be searched; picking a doctor locks the specialist to theirs.
- * Other query parameters (month, period …) are kept.
+ * Doctor / specialist / taxonomy category / unit / branch filter of the report pages. A page without
+ * categories, units or a single branch leaves those out. Doctor, category and branch can be searched;
+ * picking a doctor locks the specialist to theirs.
  */
 export function ReportFilters({
   doctor,
   spec,
-  category,
-  unit,
-  branch,
+  category = "",
+  unit = "",
+  branch = "",
   doctors,
   categories,
   units,
@@ -25,33 +57,23 @@ export function ReportFilters({
 }: {
   doctor: string;
   spec: string;
-  category: string;
-  unit: string;
-  branch: string;
+  category?: string;
+  unit?: string;
+  branch?: string;
   doctors: string[];
-  categories: Option[];
-  units: Option[];
-  branches: Option[];
+  categories?: Option[];
+  units?: Option[];
+  branches?: Option[];
 }) {
   const { t } = useI18n();
-  const router = useRouter();
-  const path = usePathname();
-  const sp = useSearchParams();
-  const go = (next: Record<string, string>) => {
-    const p = new URLSearchParams(sp.toString());
-    p.delete("domain");
-    for (const [k, v] of Object.entries(next)) {
-      if (v) p.set(k, v);
-      else p.delete(k);
-    }
-    router.push(`${path}?${p.toString()}`);
-  };
+  const { pick, go } = useFilterNav();
+  const doc = pick("doctor", doctor);
   return (
     <>
       <SearchSelect
         className="w-56"
         label={t("history.fDoctor")}
-        value={doctor}
+        value={doc}
         allowEmpty
         emptyLabel={t("history.allDoctors")}
         options={doctors.map((d) => ({ value: d, label: d, hint: specialistOf(d) }))}
@@ -59,10 +81,10 @@ export function ReportFilters({
       />
       <select
         aria-label={t("history.fSpec")}
-        title={doctor ? t("history.specLocked") : undefined}
+        title={doc ? t("history.specLocked") : undefined}
         className={selectCls}
-        value={doctor ? specialistOf(doctor) : spec}
-        disabled={Boolean(doctor)}
+        value={doc ? specialistOf(doc) : pick("spec", spec)}
+        disabled={Boolean(doc)}
         onChange={(e) => go({ spec: e.target.value })}
       >
         <option value="">{t("history.allSpecs")}</option>
@@ -72,16 +94,19 @@ export function ReportFilters({
           </option>
         ))}
       </select>
-      <SearchSelect className="w-60" label={t("history.fCategory")} value={category} allowEmpty emptyLabel={t("history.allCategories")} options={categories} onChange={(v) => go({ category: v })} />
-      <select aria-label={t("history.fUnit")} className={selectCls} value={unit} onChange={(e) => go({ unit: e.target.value })}>
-        <option value="">{t("history.allUnits")}</option>
-        {units.map((u) => (
-          <option key={u.value} value={u.value}>
-            {u.label}
-          </option>
-        ))}
-      </select>
-      <SearchSelect className="w-52" label={t("common.branch")} value={branch} allowEmpty emptyLabel={t("dash.allBranches")} options={branches} onChange={(v) => go({ branch: v })} />
+      {categories ? (
+        <SearchSelect
+          className="w-60"
+          label={t("history.fCategory")}
+          value={pick("category", category)}
+          allowEmpty
+          emptyLabel={t("history.allCategories")}
+          options={categories}
+          onChange={(v) => go({ category: v, domain: undefined })}
+        />
+      ) : null}
+      {units ? <FilterSelect name="unit" label={t("history.fUnit")} value={unit} options={units} allLabel={t("history.allUnits")} /> : null}
+      {branches ? <SearchSelect className="w-52" label={t("common.branch")} value={pick("branch", branch)} allowEmpty emptyLabel={t("dash.allBranches")} options={branches} onChange={(v) => go({ branch: v })} /> : null}
     </>
   );
 }

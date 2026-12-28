@@ -18,7 +18,7 @@ let queries: typeof import("./queries");
 let raport: typeof import("./raport");
 
 const viewer = { id: "00000000-0000-4000-8000-000000000001", branchIds: [], areaId: null, openOnlyAssigned: false, role: { scope: "all", dataView: {} } } as unknown as CurrentUser;
-const F = { period: "custom", from: DAY, to: DAY } as const;
+const F = { win: { from: DAY, to: DAY, exDays: [] as number[], exMonths: [] as number[] } };
 const names = (rows: { summary: string }[]) => rows.map((r) => r.summary).sort();
 
 before(async () => {
@@ -98,6 +98,14 @@ test("Insight still reads every case, also the running and unverified ones", asy
   assert.deepEqual(names(await history.fetchHistory(viewer, F)), ["berjalan", "hard", "menunggu", "unobjective"]);
 });
 
+test("days and months left out of the date filter are Jakarta days", async () => {
+  const weekday = new Date(`${DAY}T00:00:00Z`).getUTCDay();
+  const without = async (ex: { exDays?: number[]; exMonths?: number[] }) => (await history.fetchHistory(viewer, { win: { ...F.win, ...ex } })).length;
+  assert.equal(await without({ exDays: [weekday] }), 0);
+  assert.equal(await without({ exMonths: [Number(DAY.slice(5, 7))] }), 0);
+  assert.equal(await without({ exDays: [(weekday + 6) % 7, (weekday + 1) % 7], exMonths: [1, 12] }), 4);
+});
+
 test("the dashboard leaves unobjective complaints out; My cases does not filter", async () => {
   assert.deepEqual(names(await queries.fetchComplaints(viewer, { mod: "dash", counted: true })), ["berjalan", "hard", "menunggu"]);
   assert.equal((await queries.fetchComplaints(viewer, { mod: "mine" })).length, 4);
@@ -115,7 +123,7 @@ test("Raport Clinic counts neither an unobjective complaint nor its handling sco
 });
 
 test("the history link and export keep the unobjective list", () => {
-  const f = history.readHistoryFilter((k) => ({ list: "unobjective", period: "year" })[k]);
+  const f = history.readHistoryFilter({ list: "unobjective", period: "year" });
   assert.equal(f.unobjective, true);
   assert.equal(new URLSearchParams(history.historyQuery(f)).get("list"), "unobjective");
   assert.equal(new URLSearchParams(history.historyQuery({ ...f, unobjective: false })).get("list"), null);

@@ -3,8 +3,8 @@ import { getI18n } from "@/i18n/server";
 import { list } from "@/i18n/shared";
 import { SOURCES } from "@/lib/domain";
 import { can } from "@/lib/rbac";
-import { monthKey } from "@/lib/period";
-import { parseOptionalSlicer } from "@/lib/slicer";
+import { dashboardWindow } from "@/lib/period";
+import { readBranches } from "@/lib/branch-filter";
 import { branchesForUser, fetchComplaints } from "@/server/queries";
 import { getCurrentUser } from "@/server/session";
 import { stamp, xlsxResponse } from "@/server/xlsx";
@@ -17,19 +17,17 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const status = sp.get("status") === "closed" || sp.get("status") === "all" ? sp.get("status")! : "open";
   const branchList = await branchesForUser(user);
-  // Same year / months / branches filter as the Dashboard (no year = all time).
-  const per = parseOptionalSlicer(Object.fromEntries(sp.entries()), branchList.map((b) => b.id));
+  const params = Object.fromEntries(sp);
   const ch = SOURCES.find((s) => s === sp.get("ch"));
   const rows = (
     await fetchComplaints(user, {
       mod: "dash",
       counted: true,
       status: status === "all" ? undefined : (status as "open" | "closed"),
-      branchIds: per.pickedBranches,
-      from: per.range?.[0],
-      to: per.range?.[1],
+      branchIds: readBranches(params, branchList.map((b) => b.id)).picked,
+      win: dashboardWindow(params).limit,
     })
-  ).filter((r) => (!ch || r.source === ch) && (!per.keys || per.keys.has(monthKey(r.createdAt))));
+  ).filter((r) => !ch || r.source === ch);
   const stages = list(dict, "enums.stage");
   return xlsxResponse(
     `komplain-${stamp()}.xlsx`,

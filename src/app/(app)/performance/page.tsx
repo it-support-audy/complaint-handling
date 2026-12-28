@@ -1,23 +1,26 @@
 import Link from "next/link";
-import { and, asc, avg, count, eq, gte, inArray, isNull, lt, lte, sql, sum } from "drizzle-orm";
+import { and, asc, avg, count, desc, eq, gte, inArray, isNull, lt, lte, notInArray, sql, sum } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
+import { DateFilter } from "@/components/date-filter";
+import { FilterBar } from "@/components/filter-bar";
 import { HeaderTools } from "@/components/header-tools";
 import { Avatar, Card, NoCards, PageHeader, btnCls, cn } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration } from "@/i18n/shared";
 import { jakartaDay } from "@/lib/domain";
-import { DAY_RE, dayStart, monthKey, shiftMonth } from "@/lib/period";
+import { queryOf } from "@/lib/branch-filter";
+import { DAY_RE, dayStart, insightParams, insightWindow } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { avg as avgMs, frtStats } from "@/server/frt";
 import { countsAsComplaint } from "@/server/history";
 import { completionInput, doctorNames } from "@/server/queries";
 import { aiEnabled } from "@/server/ai-summary";
 import { requirePermission } from "@/server/session";
+import { inWindow } from "@/server/window";
 import { DailyReport, NoteInput, SampleTable } from "./perf-client";
 import { CompleteCase, VerifyButton } from "../complaints/[code]/case-client";
 
-const PERIODS = ["day", "month", "quarter"] as const;
 const QUEUE_ROWS = 50;
 
 export default async function PerformancePage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -28,15 +31,14 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const perms = user.role.permissions;
   const see = { team: can(perms, "perfTeam", "V"), daily: can(perms, "perfDaily", "V"), frt: can(perms, "perfFrt", "V"), tax: can(perms, "perfTax", "V") };
   const edit = { team: can(perms, "perfTeam", "E"), daily: can(perms, "perfDaily", "E"), tax: can(perms, "perfTax", "E") };
-  const per = PERIODS.find((p) => p === sp.per) ?? "month";
   const today = jakartaDay();
-  const month = monthKey();
-  const qStart = shiftMonth(month, -((Number(month.slice(5)) - 1) % 3));
-  const fromDay = per === "day" ? today : `${per === "month" ? month : qStart}-01`;
-  const from = dayStart(fromDay);
-  const to = new Date(dayStart(today).getTime() + 86_400_000);
-  const rFrom = sp.from && DAY_RE.test(sp.from) ? sp.from : today;
-  const rTo = sp.to && DAY_RE.test(sp.to) && sp.to >= rFrom ? sp.to : rFrom;
+  // The date filter: handling scores and first reply time.
+  const win = insightWindow(sp, today);
+  // Notes are kept per month: those of the period's last month.
+  const month = win.keys[win.keys.length - 1];
+  // The daily report has dates of its own (default: today).
+  const rFrom = sp.rfrom && DAY_RE.test(sp.rfrom) ? sp.rfrom : today;
+  const rTo = sp.rto && DAY_RE.test(sp.rto) && sp.rto >= rFrom ? sp.rto : rFrom;
   // "Dikirim" accumulates the daily samples from the 1st of the month up to the report's last day.
   const accFrom = `${rTo.slice(0, 7)}-01`;
   const rangeEnd = new Date(dayStart(rTo).getTime() + 86_400_000);
@@ -61,14 +63,14 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             total: avg(completions.scoreTotal),
           })
           .from(completions)
-          .where(and(inArray(completions.completedById, teamIds), gte(completions.completedAt, from), lt(completions.completedAt, to)))
+          .where(and(inArray(completions.completedById, teamIds), inWindow(completions.completedAt, win)))
           .groupBy(completions.completedById)
       : [],
     see.team && teamIds.length
       ? db
           .select({ id: surveySamples.userId, sent: sum(surveySamples.sent) })
           .from(surveySamples)
-          .where(and(inArray(surveySamples.userId, teamIds), gte(surveySamples.day, fromDay), lte(surveySamples.day, today)))
+          .where(and(inArray(surveySamples.userId, teamIds), gte(surveySamples.day, win.from), lte(surveySamples.day, win.to), win.exDays.length ? notInArray(sql<number>`extract(dow from ${surveySamples.day}::date)::int`, win.exDays) : undefined, win.exMonths.length ? notInArray(sql<number>`extract(month from ${surveySamples.day}::date)::int`, win.exMonths) : undefined))
           .groupBy(surveySamples.userId)
       : [],
     see.team ? db.select().from(perfNotes).where(eq(perfNotes.month, month)) : [],
@@ -151,7 +153,8 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       ? db
           .select({ id: complaints.id })
           .from(complaints)
-          .where(gte(complaints.createdAt, new Date(dayStart(today).getTime() - 30 * 86_400_000)))
+          .where(inWindow(complaints.createdAt, win))
+          .orderBy(desc(complaints.createdAt))
           .limit(3000)
       : [],
     see.tax
@@ -221,8 +224,8 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       note: notes.find((x) => x.userId === m.id)?.note ?? "",
     };
   });
-  const perHref = (p: string) => `/performance?${new URLSearchParams({ per: p, from: rFrom, to: rTo, frt: frtView })}`;
-  const frtHref = (v: string) => `/performance?${new URLSearchParams({ per, from: rFrom, to: rTo, frt: v })}#frt`;
+  const report = rFrom === today && rTo === today ? {} : { rfrom: rFrom, rto: rTo };
+  const frtHref = (v: string) => `/performance?${queryOf({ ...insightParams(win), ...report, frt: v })}#frt`;
 
   return (
     <>
@@ -232,20 +235,17 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
         <NoCards text={t("common.noCards")} />
       ) : null}
 
+      {see.team || see.frt ? (
+        <FilterBar hint={t("perf.filterHint")} resetHref={win.per !== "month" || win.exDays.length || win.exMonths.length ? `/performance?${queryOf({ ...report, frt: frtView })}` : undefined}>
+          <DateFilter win={win} today={today} quarter />
+        </FilterBar>
+      ) : null}
+
       {see.team ? (
         <Card className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start gap-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h2 className="m-0 text-base font-extrabold">{t("perf.teamTitle")}</h2>
-              <span className="text-[13px] text-muted">{t("perf.teamHint")}</span>
-            </div>
-            <div className="flex gap-1 rounded-full bg-chip p-1">
-              {PERIODS.map((p) => (
-                <Link key={p} href={perHref(p)} className={cn("rounded-full px-3.5 py-1.5 text-[13px] font-bold", per === p ? "bg-brand text-white" : "text-soft")}>
-                  {t(`perf.per.${p}`)}
-                </Link>
-              ))}
-            </div>
+          <div className="flex flex-col gap-1">
+            <h2 className="m-0 text-base font-extrabold">{t("perf.teamTitle")}</h2>
+            <span className="text-[13px] text-muted">{t("perf.teamHint")}</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[980px] border-collapse text-[13px]">
@@ -294,7 +294,6 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             <DailyReport
               from={rFrom}
               to={rTo}
-              per={per}
               samples={team.map((m) => ({
                 name: m.name,
                 sample: Number(rangeSamples.find((x) => x.id === m.id)?.sent ?? 0),

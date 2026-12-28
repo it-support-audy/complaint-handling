@@ -4,13 +4,14 @@ import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
 import { can } from "@/lib/rbac";
 import { GOOD_PER_BAD, reviewStatus } from "@/lib/reviews";
-import { parseSlicer } from "@/lib/slicer";
+import { insightWindow, windowLabel } from "@/lib/period";
+import { readBranches } from "@/lib/branch-filter";
 import { branchesForUser } from "@/server/queries";
 import { reviewRows } from "@/server/reviews";
 import { getCurrentUser } from "@/server/session";
 import { xlsxResponse } from "@/server/xlsx";
 
-/** Reviews (or, with kind=target, the review-target monitoring table) for the page's year/month/branch filter. */
+/** Reviews (or, with kind=target, the review-target monitoring table) for the page's date and branch filter. */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   const card = request.nextUrl.searchParams.get("kind") === "target" ? "reviewsTarget" : "reviewsList";
@@ -18,14 +19,15 @@ export async function GET(request: NextRequest) {
   const { t } = await getI18n();
   const sp = Object.fromEntries(request.nextUrl.searchParams.entries());
   const branchList = await branchesForUser(user);
-  const sl = parseSlicer(sp, branchList.map((b) => b.id));
-  const rows = await reviewRows(sl.keys, sl.branchIds);
-  const period = sl.keys.length === 1 ? sl.keys[0] : `${sl.keys[0]}_${sl.keys[sl.keys.length - 1]}`;
+  const win = insightWindow(sp);
+  const { ids } = readBranches(sp, branchList.map((b) => b.id));
+  const rows = await reviewRows(win, ids);
+  const period = windowLabel(win);
 
   if (sp.kind === "target") {
     const gbp = await db.select({ id: schema.branches.id, count: schema.branches.gbpReviewCount }).from(schema.branches).where(eq(schema.branches.active, true));
     const data = branchList
-      .filter((b) => sl.branchIds.includes(b.id))
+      .filter((b) => ids.includes(b.id))
       .map((b) => {
         const mine = rows.filter((r) => r.branchId === b.id);
         const good = mine.filter((r) => r.rating >= 4).length;

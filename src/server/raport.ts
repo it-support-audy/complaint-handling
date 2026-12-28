@@ -66,7 +66,9 @@ export async function raportRows(month: string, branchIds: string[]) {
  */
 export async function raportPeriod(keys: string[], branchIds: string[]): Promise<RaportRow[]> {
   if (keys.length <= 1) return raportRows(keys[0], branchIds);
-  const perMonth = await Promise.all(keys.map((k) => raportRows(k, branchIds)));
+  // A year at a time, so a long period does not ask the database for everything at once.
+  const perMonth: RaportRow[][] = [];
+  for (let i = 0; i < keys.length; i += 12) perMonth.push(...(await Promise.all(keys.slice(i, i + 12).map((k) => raportRows(k, branchIds)))));
   const byBranch = new Map<string, RaportRow[]>();
   for (const list of perMonth) for (const r of list) byBranch.set(r.id, [...(byBranch.get(r.id) ?? []), r]);
   const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);

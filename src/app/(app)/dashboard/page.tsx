@@ -1,17 +1,18 @@
 import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { AutoForm } from "@/components/auto-form";
-import { PeriodSlicer } from "@/components/period-slicer";
+import { DateFilter } from "@/components/date-filter";
+import { FilterBar } from "@/components/filter-bar";
+import { BranchFilter, FilterSelect } from "@/components/report-filters";
 import { HeaderTools } from "@/components/header-tools";
 import { Avatar, Card, PageHeader, Pill, SLA_TONE, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate, list } from "@/i18n/shared";
 import { parseLayout } from "@/lib/dash";
 import { SEVERITIES, SOURCES, STAGE_CLOSED, type Severity } from "@/lib/domain";
-import { monthKey } from "@/lib/period";
+import { dashboardWindow, dayKey, insightParams } from "@/lib/period";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
-import { parseOptionalSlicer, slicerQuery } from "@/lib/slicer";
+import { queryOf, readBranches } from "@/lib/branch-filter";
 import { DashCards } from "./dash-cards";
 import { branchesForUser, fetchComplaints, slaInfo } from "@/server/queries";
 import { requirePermission } from "@/server/session";
@@ -23,26 +24,24 @@ const STUCK: { severity: Severity; bar: string }[] = [
   { severity: "mild", bar: "bg-[#2F86C1]" },
 ];
 
-const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-base sm:text-sm";
-
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("dash");
   const { t, locale, dict } = await getI18n();
   const sp = await searchParams;
   const status = sp.status === "closed" || sp.status === "all" ? sp.status : "open";
   const branchList = await branchesForUser(user);
-  // Year → months → branches; no year = all time (open cases of any month).
-  const per = parseOptionalSlicer(sp, branchList.map((b) => b.id));
-  const thisYear = Number(monthKey().slice(0, 4));
+  // Nothing chosen = all time (open cases of any month).
+  const today = dayKey(new Date());
+  const { win, limit } = dashboardWindow(sp, today);
+  const { picked } = readBranches(sp, branchList.map((b) => b.id));
   const [rows, [me]] = await Promise.all([
     fetchComplaints(user, {
       mod: "dash",
       counted: true,
       status: status === "all" ? undefined : status,
-      branchIds: per.pickedBranches,
-      from: per.range?.[0],
-      to: per.range?.[1],
-    }).then((list) => (per.keys ? list.filter((r) => per.keys.has(monthKey(r.createdAt))) : list)),
+      branchIds: picked,
+      win: limit,
+    }),
     db.select({ dashLayout: schema.users.dashLayout }).from(schema.users).where(eq(schema.users.id, user.id)),
   ]);
   const cards = me?.dashLayout ? parseLayout(me.dashLayout) : parseLayout(null);
@@ -50,9 +49,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const see = (card: ModuleKey) => can(perms, card, "V");
   const canOpen = can(perms, "case", "V");
   const ch = SOURCES.find((s) => s === sp.ch);
-  const query = per.sl
-    ? slicerQuery(per.sl, per.pickedBranches, { status })
-    : new URLSearchParams([...(per.pickedBranches ? [["b", per.pickedBranches.join(",")]] : []), ["status", status]]).toString();
+  const query = queryOf({ ...insightParams(win), b: picked?.join(","), status });
   const now = new Date();
   const open = rows.filter((r) => r.status === "open");
   const pastSla = open.filter((r) => r.resolveDueAt < now).length;
@@ -75,32 +72,33 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   return (
     <>
-      <PageHeader title={t("dash.title")} sub={t("dash.sub")} tools={<HeaderTools logButton />}>
-        <PeriodSlicer
-          year={per.sl?.year ?? null}
-          months={per.sl?.months ?? []}
-          years={[thisYear, thisYear - 1, thisYear - 2]}
-          branches={branchList.map((b) => ({ id: b.id, name: b.name }))}
-          branchIds={per.pickedBranches ?? []}
-          allTimeLabel={t("dash.allTime")}
-        />
-        <AutoForm action="/dashboard" className="flex flex-wrap items-center gap-2.5">
-          {per.sl ? <input type="hidden" name="y" value={per.sl.year} /> : null}
-          {per.sl ? <input type="hidden" name="m" value={per.sl.allMonths ? "all" : per.sl.months.join(",")} /> : null}
-          {per.pickedBranches ? <input type="hidden" name="b" value={per.pickedBranches.join(",")} /> : null}
-          <select name="status" defaultValue={status} aria-label={t("common.status")} className={selectCls}>
-            <option value="open">{t("enums.ongoing")}</option>
-            <option value="closed">{t("enums.closed")}</option>
-            <option value="all">{t("dash.allStatus")}</option>
-          </select>
-        </AutoForm>
-        {can(user.role.permissions, "dash", "X") ? (
-          <a href={`/api/export/complaints?${query}`} className={btnCls("outline")}>
-            {t("common.exportAll")}
-          </a>
-        ) : null}
-      </PageHeader>
+      <PageHeader title={t("dash.title")} sub={t("dash.sub")} tools={<HeaderTools logButton />} />
       {!hasCards(perms, "dash") ? <NoCards text={t("common.noCards")} /> : null}
+
+      <FilterBar
+        hint={t("dash.filterHint")}
+        resetHref={limit || picked || status !== "open" ? "/dashboard" : undefined}
+        actions={
+          can(user.role.permissions, "dash", "X") ? (
+            <a href={`/api/export/complaints?${query}`} className={btnCls("outline")}>
+              {t("common.exportAll")}
+            </a>
+          ) : null
+        }
+      >
+        <DateFilter win={win} today={today} />
+        <FilterSelect
+          name="status"
+          label={t("common.status")}
+          value={status}
+          options={[
+            { value: "open", label: t("enums.ongoing") },
+            { value: "closed", label: t("enums.closed") },
+            { value: "all", label: t("dash.allStatus") },
+          ]}
+        />
+        <BranchFilter value={picked ?? []} options={branchList.map((b) => ({ value: b.id, label: b.name }))} />
+      </FilterBar>
 
       {see("dashKpi") ? (
         <div className="flex flex-wrap gap-2.5">

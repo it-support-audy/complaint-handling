@@ -1,24 +1,30 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/client";
 import { dtf } from "@/lib/intl";
-import { INSIGHT_PRESETS, REL_UNITS, insightParams, insightWindow, type InsightWindow, type RelUnit } from "@/lib/period";
+import { INSIGHT_PRESETS, REL_UNITS, insightParams, insightWindow, lastDayOf, monthLabel, monthsWindow, recentMonths, type InsightPeriod, type InsightWindow, type RelUnit } from "@/lib/period";
+import { useFilterNav } from "./filter-bar";
 import { Button, btnCls, cn, inputCls } from "./ui";
 
 type View = "menu" | "range" | "rel" | "exclude";
 const itemCls = "flex min-h-11 w-full cursor-pointer items-center justify-between gap-4 rounded-lg px-3 text-left text-sm font-semibold hover:bg-chip sm:min-h-10";
-const KEYS = ["per", "month", "from", "to", "n", "u", "cur", "xd", "xm"];
+/** Every parameter that can hold a period, also those of older links. */
+const KEYS = ["per", "from", "to", "n", "u", "cur", "xd", "xm", "month", "y", "m", "period"];
+const MONTH_PRESETS: InsightPeriod[][] = [["month", "pmonth", "p3m", "p12m", "year"]];
 
-/** Date filter with presets, a fixed or relative range, and days / months to leave out. Kept in the URL. */
-export function DateFilter({ win, today }: { win: InsightWindow; today: string }) {
+/**
+ * Date filter with presets, a fixed or relative range, and days / months to leave out. Kept in the URL.
+ * `monthly`: only whole months can be picked. `quarter`: also offers this quarter.
+ */
+export function DateFilter({ win: saved, today, monthly = false, quarter = false }: { win: InsightWindow; today: string; monthly?: boolean; quarter?: boolean }) {
   const { t, locale } = useI18n();
-  const router = useRouter();
-  const path = usePathname();
-  const sp = useSearchParams();
+  const { patch, go: apply } = useFilterNav();
+  const read = (p: Record<string, string | undefined>) => (monthly ? monthsWindow(insightWindow(p, today), today) : insightWindow(p, today));
+  const win = patch.per ? read(patch) : saved;
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const units = monthly ? REL_UNITS.filter((u) => u === "month" || u === "year") : [...REL_UNITS];
   const [view, setView] = useState<View | null>(null);
   const [from, setFrom] = useState(win.from);
   const [to, setTo] = useState(win.to);
@@ -49,23 +55,21 @@ export function DateFilter({ win, today }: { win: InsightWindow; today: string }
   const lang = locale === "id" ? "id-ID" : "en-GB";
   const utc = (day: string) => new Date(`${day}T00:00:00Z`);
   const fmt = (day: string, year: boolean) => dtf(lang, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" }).format(utc(day));
-  const span = (w: { from: string; to: string }) => (w.from === w.to ? fmt(w.from, true) : `${fmt(w.from, w.from.slice(0, 4) !== w.to.slice(0, 4))} – ${fmt(w.to, true)}`);
+  const span = (w: { from: string; to: string }) => (monthly ? months(w.from.slice(0, 7), w.to.slice(0, 7)) : w.from === w.to ? fmt(w.from, true) : `${fmt(w.from, w.from.slice(0, 4) !== w.to.slice(0, 4))} – ${fmt(w.to, true)}`);
+  const months = (a: string, b: string) => (a === b ? monthLabel(a, locale) : `${a.slice(0, 4) === b.slice(0, 4) ? monthLabel(a, locale, true) : monthLabel(a, locale)} – ${monthLabel(b, locale)}`);
   // 2023-01-01 was a Sunday.
   const dayName = (d: number, short = false) => dtf(lang, { weekday: short ? "short" : "long", timeZone: "UTC" }).format(new Date(Date.UTC(2023, 0, 1 + d)));
   const monthName = (m: number, short = false) => dtf(lang, { month: short ? "short" : "long", timeZone: "UTC" }).format(new Date(Date.UTC(2023, m - 1, 1)));
 
   const go = (next: Partial<InsightWindow>) => {
-    const p = new URLSearchParams(sp.toString());
-    for (const k of KEYS) p.delete(k);
-    for (const [k, v] of Object.entries(insightParams({ ...win, ...next }))) p.set(k, v);
     setView(null);
-    router.push(`${path}?${p.toString()}`);
+    apply({ ...Object.fromEntries(KEYS.map((k) => [k, undefined])), ...insightParams({ ...win, ...next }) });
   };
   const openMenu = () => {
     setFrom(win.from);
     setTo(win.to);
     setN(String(win.n));
-    setUnit(win.unit);
+    setUnit(units.includes(win.unit) ? win.unit : units[0]);
     setCur(win.cur);
     setExDays(win.exDays);
     setExMonths(win.exMonths);
@@ -73,9 +77,13 @@ export function DateFilter({ win, today }: { win: InsightWindow; today: string }
   };
   const toggle = (list: number[], v: number) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v].sort((a, b) => a - b));
 
+  const groups: InsightPeriod[][] = monthly ? MONTH_PRESETS : INSIGHT_PRESETS.map((g, i) => (quarter && i === 1 ? [g[0], "quarter" as const, ...g.slice(1)] : [...g]));
+  const now = today.slice(0, 7);
+  // Newest first; the chosen months stay in the list when they are older.
+  const monthList = [...new Set([...recentMonths(36, now), to.slice(0, 7), from.slice(0, 7)])].filter(Boolean).sort().reverse();
   const relN = Number(n);
   const relOk = Number.isInteger(relN) && relN >= 1 && relN <= 999;
-  const rel = insightWindow({ per: "rel", n, u: unit, cur: cur ? "1" : "0" }, today);
+  const rel = read({ per: "rel", n, u: unit, cur: cur ? "1" : "0" });
   const rangeOk = Boolean(from && to) && from <= to && to <= today;
   const name =
     win.per === "range" ? span(win) : win.per === "rel" ? t(win.cur ? "dateFilter.relCur" : "dateFilter.relPrev", { n: win.n, unit: t(`dateFilter.units.${win.unit}`) }) : t(`dateFilter.presets.${win.per}`);
@@ -113,29 +121,55 @@ export function DateFilter({ win, today }: { win: InsightWindow; today: string }
         >
           {view === "menu" ? (
             <>
-              {INSIGHT_PRESETS.map((group, i) => (
+              {groups.map((group, i) => (
                 <div key={i} className="mb-1 flex flex-col border-b border-line pb-1">
                   {group.map((p) => (
                     <button key={p} type="button" aria-current={win.per === p || undefined} className={cn(itemCls, win.per === p && "bg-brand-soft text-brand-dark")} onClick={() => go({ per: p })}>
                       {t(`dateFilter.presets.${p}`)}
-                      {p === "all" ? null : <span className="text-xs font-normal whitespace-nowrap text-muted">{span(insightWindow({ per: p }, today))}</span>}
+                      {p === "all" ? null : <span className="text-xs font-normal whitespace-nowrap text-muted">{span(read({ per: p }))}</span>}
                     </button>
                   ))}
                 </div>
               ))}
               {(["range", "rel", "exclude"] as const).map((v) => (
                 <button key={v} type="button" className={cn(itemCls, (v === "exclude" ? excluded.length > 0 : win.per === v) && "bg-brand-soft text-brand-dark")} onClick={() => setView(v)}>
-                  {t(`dateFilter.${v}`)}…
+                  {t(v === "range" && monthly ? "dateFilter.rangeMonths" : `dateFilter.${v}`)}…
                 </button>
               ))}
             </>
           ) : (
             <div className="flex flex-col gap-3 p-1.5">
               <button type="button" className="min-h-9 cursor-pointer self-start text-sm font-bold text-brand-dark hover:underline" onClick={() => setView("menu")}>
-                ← {t(`dateFilter.${view}`)}
+                ← {t(view === "range" && monthly ? "dateFilter.rangeMonths" : `dateFilter.${view}`)}
               </button>
 
-              {view === "range" ? (
+              {view === "range" && monthly ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        [t("dateFilter.fromMonth"), from, (m: string) => setFrom(`${m}-01`)],
+                        [t("dateFilter.toMonth"), to, (m: string) => setTo(m === now ? today : lastDayOf(m))],
+                      ] as const
+                    ).map(([label, value, set]) => (
+                      <label key={label} className="flex min-w-0 flex-col gap-1 text-xs font-bold text-soft">
+                        {label}
+                        <select className={cn(inputCls, "!px-2.5")} value={value.slice(0, 7)} onChange={(e) => set(e.target.value)}>
+                          {monthList.map((m) => (
+                            <option key={m} value={m}>
+                              {monthLabel(m, locale)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                  {rangeOk ? null : <span className="text-xs text-special">{t("dateFilter.rangeMonthsErr")}</span>}
+                  <Button disabled={!rangeOk} onClick={() => go({ per: "range", from, to })}>
+                    {t("dateFilter.apply")}
+                  </Button>
+                </>
+              ) : view === "range" ? (
                 <>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="flex min-w-0 flex-col gap-1 text-xs font-bold text-soft">
@@ -160,7 +194,7 @@ export function DateFilter({ win, today }: { win: InsightWindow; today: string }
                     <span className="flex-none">{t("dateFilter.last")}</span>
                     <input type="number" min={1} max={999} aria-label={t("dateFilter.amount")} className={cn(inputCls, "!w-20 !px-2.5")} value={n} onChange={(e) => setN(e.target.value)} />
                     <select aria-label={t("dateFilter.unit")} className={cn(inputCls, "min-w-0 flex-1")} value={unit} onChange={(e) => setUnit(e.target.value as RelUnit)}>
-                      {REL_UNITS.map((u) => (
+                      {units.map((u) => (
                         <option key={u} value={u}>
                           {t(`dateFilter.units.${u}`)}
                         </option>
@@ -180,13 +214,15 @@ export function DateFilter({ win, today }: { win: InsightWindow; today: string }
 
               {view === "exclude" ? (
                 <>
-                  <span className="text-xs text-muted">{t("dateFilter.excludeHint")}</span>
+                  <span className="text-xs text-muted">{t(monthly ? "dateFilter.excludeMonthsHint" : "dateFilter.excludeHint")}</span>
                   {(
                     [
                       [t("dateFilter.exDays"), [1, 2, 3, 4, 5, 6, 0], exDays, setExDays, dayName],
                       [t("dateFilter.exMonths"), Array.from({ length: 12 }, (_, i) => i + 1), exMonths, setExMonths, monthName],
                     ] as const
-                  ).map(([title, values, picked, set, label]) => (
+                  )
+                    .slice(monthly ? 1 : 0)
+                    .map(([title, values, picked, set, label]) => (
                     <fieldset key={title} className="m-0 border-0 p-0">
                       <legend className="mb-1.5 p-0 text-xs font-bold text-soft">{title}</legend>
                       <div className="flex flex-wrap gap-1.5">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { ErrorNote, Field, btnCls, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
@@ -48,14 +48,12 @@ const ddmmyyyy = (d: string) => d.split("-").reverse().join("/");
 export function DailyReport({
   from,
   to,
-  per,
   samples,
   filled,
   cases,
 }: {
   from: string;
   to: string;
-  per: string;
   /** Per Patrel: samples within the dates, and the month-to-date total ("dikirim"). */
   samples: { name: string; sample: number; acc: number }[];
   /** Survey answers received within the dates (Hasil survei). */
@@ -64,6 +62,7 @@ export function DailyReport({
 }) {
   const { t, locale } = useI18n();
   const router = useRouter();
+  const sp = useSearchParams();
   const [greeting, setGreeting] = useState(t("perf.greetingDefault"));
   const [inc, setInc] = useState({ survey: true, cases: true, status: true });
   const [extra, setExtra] = useState("");
@@ -86,7 +85,13 @@ export function DailyReport({
   if (extra.trim()) lines.push("", "Informasi tambahan:", extra.trim());
   lines.push("", "Terima kasih.");
   const report = lines.join("\n");
-  const go = (f: string, tt: string) => router.push(`/performance?${new URLSearchParams({ per, from: f, to: tt < f ? f : tt })}`);
+  // The report's own dates; the filter on top of the page stays as it is.
+  const go = (f: string, tt: string) => {
+    const p = new URLSearchParams(sp.toString());
+    p.set("rfrom", f);
+    p.set("rto", tt < f ? f : tt);
+    router.push(`/performance?${p.toString()}`, { scroll: false });
+  };
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <div className="flex flex-col gap-3">

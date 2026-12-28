@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
   if (!user || !can(user.role.permissions, "history", "X")) return new Response("Forbidden", { status: 403 });
   const { t } = await getI18n();
   const sp = request.nextUrl.searchParams;
-  const f = readHistoryFilter((k) => sp.get(k));
+  const f = readHistoryFilter(Object.fromEntries(sp));
   const rows = (await fetchHistory(user, f, { limit: 20_000, verified: true })).filter((r) => isUnobjective(r) === f.unobjective);
   const now = new Date();
   const header = ["thInput", "thId", "thTreatDate", "thSource", "thPatient", "thBranch", "thDoctor", "thSpec", "thType", "thClass", "thUnit", "thDomain", "thCat", "thTreatment", "thSev", "thStatus", "thScore", "thTrx", "thFeedback", "rSummary", "rChronology", "rSolution", "rRoot"].map((k) =>

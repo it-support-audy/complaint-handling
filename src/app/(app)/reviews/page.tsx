@@ -2,14 +2,16 @@ import Link from "next/link";
 import { and, asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HeaderTools } from "@/components/header-tools";
-import { PeriodSlicer } from "@/components/period-slicer";
+import { DateFilter } from "@/components/date-filter";
+import { FilterBar } from "@/components/filter-bar";
+import { BranchFilter } from "@/components/report-filters";
 import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
-import { monthKey } from "@/lib/period";
+import { dayKey, insightParams, insightWindow, previousWindow } from "@/lib/period";
 import { can, canSyncReviews, hasCards, type ModuleKey } from "@/lib/rbac";
 import { GOOD_PER_BAD, replyOpen, replyState, reviewStatus, type ReviewStatus } from "@/lib/reviews";
-import { parseSlicer, previousKeys, slicerQuery } from "@/lib/slicer";
+import { queryOf, readBranches } from "@/lib/branch-filter";
 import { branchesForUser } from "@/server/queries";
 import { reviewRows } from "@/server/reviews";
 import { syncStatus } from "@/server/review-sync";
@@ -28,17 +30,18 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const see = (card: ModuleKey) => can(perms, card, "V");
   const branchList = await branchesForUser(user);
   const allIds = branchList.map((b) => b.id);
-  const sl = parseSlicer(sp, allIds);
-  const ids = sl.branchIds;
-  const pickedBranches = ids.length < allIds.length ? ids : [];
+  const today = dayKey(new Date());
+  const win = insightWindow(sp, today);
+  const { ids, picked } = readBranches(sp, allIds);
   const stars = [1, 2, 3, 4, 5].includes(Number(sp.stars)) ? Number(sp.stars) : 0;
   const sf = FILTERS.find((f) => f === sp.sf) ?? "all";
   const needle = (sp.q ?? "").trim().slice(0, 100).toLowerCase();
-  const prevKeys = previousKeys(sl.keys);
+  // "vs previous period" only when no days are left out and there is a period before it.
+  const before = win.per === "all" || win.exDays.length || win.exMonths.length ? null : { ...win, ...previousWindow(win) };
   const [rows, prev, mentions, templates, gbp, sync] = await Promise.all([
-    reviewRows(sl.keys, ids),
-    prevKeys ? reviewRows(prevKeys, ids) : Promise.resolve(null),
-    mostMentioned(sl.keys, ids, 10),
+    reviewRows(win, ids),
+    before ? reviewRows(before, ids) : Promise.resolve(null),
+    mostMentioned(win, ids, 10),
     db
       .select({ id: schema.kbArticles.id, title: schema.kbArticles.title, body: schema.kbArticles.body })
       .from(schema.kbArticles)
@@ -63,7 +66,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const delta = (cur: number, before: number | undefined) => (before ? ((cur - before) / before) * 100 : before === 0 && cur ? 100 : null);
   const bad = rows.filter((r) => r.rating <= 3).length;
   const noReply = rows.filter((r) => statusOf(r) === "noreply").length;
-  const vs = sl.keys.length === 1 ? t("reviews.vsLast") : t("reviews.vsPrevPeriod");
+  const vs = win.keys.length === 1 && before?.from.endsWith("-01") ? t("reviews.vsLast") : t("reviews.vsPrevPeriod");
   const kpis = [
     { label: t("reviews.k1"), value: `${fmt1(avg(rows))} ★`, d: prev ? (avg(prev) ? (((avg(rows) ?? 0) - avg(prev)!) / avg(prev)!) * 100 : null) : null, good: "up" as const },
     { label: t("reviews.k2"), value: rows.length, d: prev ? delta(rows.length, prev.length) : null, good: "up" as const },
@@ -113,8 +116,8 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const gbpAt = gbp.map((g) => g.at).filter((d): d is Date => Boolean(d)).sort((a, b) => b.getTime() - a.getTime())[0];
   const sum = sumOf(target.map((r) => ({ bad: r.bad, goal: r.goal, got: Math.min(r.good, r.goal), remain: r.remain })));
   const q = (extra: Record<string, string | number | undefined>) =>
-    "/reviews?" + slicerQuery(sl, pickedBranches, { stars: stars || undefined, sf: sf === "all" ? undefined : sf, q: needle || undefined, ...extra });
-  const exportQs = slicerQuery(sl, pickedBranches);
+    "/reviews?" + queryOf({ ...insightParams(win), b: picked?.join(","), stars, sf: sf === "all" ? undefined : sf, q: needle, ...extra });
+  const exportQs = queryOf({ ...insightParams(win), b: picked?.join(",") });
   const canEdit = can(perms, "reviewsList", "E");
   const canExport = can(perms, "reviewsList", "X");
   // The list grows 50 cards at a time, so a month with hundreds of reviews stays light.
@@ -138,21 +141,29 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
     unidStatus: r.unidStatus,
     mapsUrl: r.mapsUrl,
   }));
-  const thisYear = Number(monthKey().slice(0, 4));
 
   return (
     <>
-      <PageHeader title="Google Reviews" sub={t("reviews.sub")} tools={<HeaderTools />}>
-        <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={branchList.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches} />
-        {canExport ? (
-          <a href={`/api/export/reviews?${exportQs}`} className={btnCls("outline")}>
-            {t("common.exportAll")}
-          </a>
-        ) : null}
-        {can(perms, "reviews", "C") ? <InputMenu /> : null}
-      </PageHeader>
+      <PageHeader title="Google Reviews" sub={t("reviews.sub")} tools={<HeaderTools />} />
       {!hasCards(perms, "reviews") ? <NoCards text={t("common.noCards")} /> : null}
-      <span className="-mt-2 text-[13px] text-muted">{t("reviews.fNote")}</span>
+
+      <FilterBar
+        hint={t("reviews.fNote")}
+        resetHref={win.per !== "month" || win.exDays.length || win.exMonths.length || picked ? "/reviews" : undefined}
+        actions={
+          <>
+            {can(perms, "reviews", "C") ? <InputMenu /> : null}
+            {canExport ? (
+              <a href={`/api/export/reviews?${exportQs}`} className={btnCls("outline")}>
+                {t("common.exportAll")}
+              </a>
+            ) : null}
+          </>
+        }
+      >
+        <DateFilter win={win} today={today} />
+        <BranchFilter value={picked ?? []} options={branchList.map((b) => ({ value: b.id, label: b.name }))} />
+      </FilterBar>
       {sync.connected ? <ReviewSyncBar status={sync} canSync={canSyncReviews(perms)} canManage={can(perms, "integGbp", "V")} /> : null}
 
       {see("reviewsKpi") ? (

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { and, asc, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { DateFilter } from "@/components/date-filter";
+import { FilterBar } from "@/components/filter-bar";
 import { ReportFilters } from "@/components/report-filters";
 import { Donut, GroupedBars, PALETTE, ShareBar } from "@/components/charts";
 import { HeaderTools } from "@/components/header-tools";
@@ -9,7 +10,7 @@ import { Card, Kpi, PageHeader, Pill, btnCls, cn, NoCards } from "@/components/u
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
 import { SPECIALISTS, rupiah, specialistOf } from "@/lib/domain";
-import { dayInWindow, dayKey, insightParams, insightWindow, monthInWindow, monthKey, monthLabel, monthRange, notExcluded, previousWindow, shiftMonth, surveyInWindow } from "@/lib/period";
+import { dayInWindow, dayKey, insightParams, insightWindow, lastDayOf, monthInWindow, monthKey, monthLabel, notExcluded, previousWindow, shiftMonth, surveyInWindow } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { SURVEY_TAGS, aspectColors, isAppreciation, isInput, nps } from "@/lib/survey";
@@ -45,8 +46,6 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   const trendLen = Math.min(12, Math.max(6, win.keys.length));
   const trendFirst = shiftMonth(month, -(trendLen - 1));
   const first = winFirst < trendFirst ? winFirst : trendFirst;
-  const [, monthEnd] = monthRange(month);
-  const lastDay = new Date(monthEnd.getTime() - 86_400_000);
   const doctorQ = sp.doctor || undefined;
   const f: HistoryFilter = {
     doctor: doctorQ,
@@ -56,9 +55,8 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     category: sp.category || undefined,
     unit: sp.unit || undefined,
     branch: branchId,
-    period: "custom",
-    from: `${first}-01`,
-    to: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(lastDay),
+    // Wider than the period: the trends need the months before it.
+    win: { from: `${first}-01`, to: lastDayOf(month), exDays: win.exDays, exMonths: win.exMonths },
   };
   const months = Array.from({ length: trendLen }, (_, i) => shiftMonth(trendFirst, i));
   const [allCases, doctors, domains, units, allSurveys, sop, comps, categories] = await Promise.all([
@@ -259,32 +257,24 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
       <PageHeader title={t("insights.title")} sub={t("insights.sub")} tools={<HeaderTools />} />
       {!hasCards(perms, "insights") ? <NoCards text={t("common.noCards")} /> : null}
 
-      <Card className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <DateFilter win={win} today={today} />
-          <ReportFilters
-            doctor={f.doctor ?? ""}
-            spec={f.spec ?? ""}
-            category={f.category ?? ""}
-            unit={f.unit ?? ""}
-            branch={branchId ?? ""}
-            doctors={doctors.map((d) => d.name ?? "").filter(Boolean)}
-            categories={categories.map((c) => ({
-              value: c.id,
-              label: c.label,
-              hint: domains.find((d) => d.id === c.parentId)?.label,
-            }))}
-            units={units.map((u) => ({ value: u.id, label: u.name }))}
-            branches={branchList.map((b) => ({ value: b.id, label: b.name }))}
-          />
-          {filtered ? (
-            <Link href={`/insights?${new URLSearchParams(winQs).toString()}`} className={btnCls("ghost", "sm")}>
-              {t("history.reset")}
-            </Link>
-          ) : null}
-        </div>
-        <span className="text-xs text-muted">{t("insights.syncNote")}</span>
-      </Card>
+      <FilterBar hint={t("insights.syncNote")} resetHref={filtered ? `/insights?${new URLSearchParams(winQs).toString()}` : undefined}>
+        <DateFilter win={win} today={today} />
+        <ReportFilters
+          doctor={f.doctor ?? ""}
+          spec={f.spec ?? ""}
+          category={f.category ?? ""}
+          unit={f.unit ?? ""}
+          branch={branchId ?? ""}
+          doctors={doctors.map((d) => d.name ?? "").filter(Boolean)}
+          categories={categories.map((c) => ({
+            value: c.id,
+            label: c.label,
+            hint: domains.find((d) => d.id === c.parentId)?.label,
+          }))}
+          units={units.map((u) => ({ value: u.id, label: u.name }))}
+          branches={branchList.map((b) => ({ value: b.id, label: b.name }))}
+        />
+      </FilterBar>
 
       {see("insKpi") ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">

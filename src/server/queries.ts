@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "@/db";
 import { slaState, type Priority, type SlaState, type Source } from "@/lib/domain";
@@ -7,6 +7,7 @@ import { fmtDuration, type T } from "@/i18n/shared";
 import type { DataViewModule } from "@/lib/rbac";
 import { countsAsComplaint } from "./history";
 import { withVisibility, type CurrentUser } from "./session";
+import { inWindow, type DateWindow } from "./window";
 
 const { complaints, complaintMembers, complaintPosts, patients, branches, users, areas } = schema;
 
@@ -17,10 +18,11 @@ export type ComplaintFilter = {
   mod: DataViewModule;
   status?: "open" | "closed";
   branchId?: string;
-  /** Several branches (the period slicer); ignored when branchId is set. */
+  /** Several branches (the branch filter); ignored when branchId is set. */
   branchIds?: string[];
   from?: Date;
-  to?: Date;
+  /** Date filter on the day the complaint was recorded. */
+  win?: DateWindow;
   /** Only cases the user is a member of. */
   mine?: boolean;
   /** Leave out unobjective complaints, for pages that count. */
@@ -35,7 +37,7 @@ export async function fetchComplaints(user: CurrentUser, f: ComplaintFilter) {
     f.status ? eq(complaints.status, f.status) : undefined,
     f.branchId ? eq(complaints.branchId, f.branchId) : f.branchIds ? inArray(complaints.branchId, f.branchIds.length ? f.branchIds : [NIL_UUID]) : undefined,
     f.from ? gte(complaints.createdAt, f.from) : undefined,
-    f.to ? lt(complaints.createdAt, f.to) : undefined,
+    f.win ? inWindow(complaints.createdAt, f.win) : undefined,
     f.counted ? countsAsComplaint(complaints.id) : undefined,
     f.mine
       ? sql`exists (select 1 from ${complaintMembers} where ${complaintMembers.complaintId} = ${complaints.id} and ${complaintMembers.userId} = ${user.id} and ${complaintMembers.pending} = false)`

@@ -2,22 +2,24 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { AutoForm } from "@/components/auto-form";
-import { PeriodSlicer } from "@/components/period-slicer";
+import { DateFilter } from "@/components/date-filter";
+import { FilterBar } from "@/components/filter-bar";
 import { HeaderTools } from "@/components/header-tools";
 import { HideableCard } from "@/components/hideable-card";
+import { BranchFilter, FilterSelect, ReportFilters } from "@/components/report-filters";
 import { Card, Kpi, PageHeader, btnCls, cn, NoCards } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
 import { fmtDate } from "@/i18n/shared";
-import { monthKey, monthLabel } from "@/lib/period";
-import { parseSlicer, slicerQuery } from "@/lib/slicer";
+import { queryOf, readBranches } from "@/lib/branch-filter";
+import { SPECIALISTS, specialistOf } from "@/lib/domain";
+import { dayKey, insightParams, insightWindow, monthLabel } from "@/lib/period";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { LUXURY_ONLY, SURVEY_LOW, SURVEY_MIN_AVG, SURVEY_UNITS, avgScore, fmtScore, isAppreciation, isInput, minScore, needsReview } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
 import { SHEET_STALE_MS, listSheetSettings } from "@/server/survey-sheet";
 import { listWorkbooks, sheetsAccount } from "@/server/survey-workbook";
-import { mostMentioned, surveyRows } from "@/server/surveys";
+import { mostMentioned, surveyDoctors, surveyRows } from "@/server/surveys";
 import { BatchList, ResponseTable, SheetConnect, SurveyImport } from "./survey-client";
 
 /** Connecting a spreadsheet (a server action of this page) reads for up to 25 seconds. */
@@ -25,8 +27,6 @@ export const maxDuration = 60;
 
 /** Set in the browser of someone who hid the Google Sheets card. */
 const HIDE_SHEETS = "survey_sheets_hidden";
-
-const selectCls = "h-11 rounded-full border border-line-strong bg-white px-4 text-sm";
 
 export default async function SurveysPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requirePermission("survey");
@@ -39,10 +39,14 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const { branches, users, surveyBatches } = schema;
   const allowed = await branchesForUser(user);
   const allowedIds = allowed.map((b) => b.id);
-  const sl = parseSlicer(sp, allowedIds);
+  const today = dayKey(new Date());
+  const win = insightWindow(sp, today);
+  const { ids, picked } = readBranches(sp, allowedIds);
+  // A chosen doctor decides the specialist.
+  const doctor = (sp.doctor ?? "").trim() || undefined;
+  const spec = doctor ? specialistOf(doctor) || undefined : SPECIALISTS.find((s) => s === sp.spec);
   // A single month is still needed for the CSV import target: the last month picked.
-  const month = sl.keys[sl.keys.length - 1] ?? monthKey();
-  const thisYear = Number(monthKey().slice(0, 4));
+  const month = win.keys[win.keys.length - 1];
   const meta = allowedIds.length
     ? await db
         .select({ id: branches.id, name: branches.name, tier: branches.tier, picName: users.name, picId: branches.picUserId })
@@ -53,19 +57,19 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     : [];
   const pics = [...new Map(meta.filter((m) => m.picId).map((m) => [m.picId!, m.picName ?? ""])).entries()];
   const pic = pics.some(([id]) => id === sp.pic) ? sp.pic : undefined;
-  const scopeIds = meta.filter((m) => (!pic || m.picId === pic) && sl.branchIds.includes(m.id)).map((m) => m.id);
+  const scopeIds = meta.filter((m) => (!pic || m.picId === pic) && ids.includes(m.id)).map((m) => m.id);
   // Branch whose answers are open below the recap ("d" = detail).
   const branchId = scopeIds.includes(sp.d ?? "") ? sp.d : undefined;
-  const pickedBranches = sl.branchIds.length === allowedIds.length ? undefined : sl.branchIds;
-  const [rows, mentions, batches, sheets, books, account] = await Promise.all([
-    surveyRows(sl.keys, scopeIds),
-    mostMentioned(sl.keys, scopeIds),
+  const [rows, doctors, mentions, batches, sheets, books, account] = await Promise.all([
+    surveyRows(win, scopeIds, { doctor, spec }),
+    surveyDoctors(win, scopeIds),
+    mostMentioned(win, scopeIds, 8, { doctor, spec }),
     can(perms, "surveySheet", "E")
       ? db
           .select({ id: surveyBatches.id, fileName: surveyBatches.fileName, rowCount: surveyBatches.rowCount, importedAt: surveyBatches.importedAt, by: users.name })
           .from(surveyBatches)
           .innerJoin(users, eq(users.id, surveyBatches.importedById))
-          .where(and(inArray(surveyBatches.month, sl.keys)))
+          .where(and(inArray(surveyBatches.month, win.keys)))
           .orderBy(desc(surveyBatches.importedAt))
       : Promise.resolve([]),
     listSheetSettings(),
@@ -104,38 +108,36 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
       const all = list.map((r) => avgScore(r.scores)).filter((n): n is number => n !== null);
       return { ...m, units, luxury, total: all.length ? all.reduce((a, b) => a + b, 0) / all.length : null, n: list.length };
     })
+    // With a doctor or specialist chosen, only the branches they were rated in.
+    .filter((r) => r.n || !(doctor || spec))
     .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
-  const q = (extra: Record<string, string | undefined>) => "/surveys?" + slicerQuery(sl, pickedBranches, { pic, ...extra });
+  const filter = { ...insightParams(win), doctor, spec, b: picked?.join(",") };
+  const q = (extra: Record<string, string | undefined>) => "/surveys?" + queryOf({ ...filter, pic, ...extra });
   /** Opens the answers of a branch and goes to them: they are below the recap. */
   const detail = (id: string) => `${q({ d: id })}#jawaban`;
   const current = branchId ? meta.find((m) => m.id === branchId) : undefined;
 
   return (
     <>
-      <PageHeader title={t("survey.title")} sub={t("survey.sub")} tools={<HeaderTools />}>
-        <PeriodSlicer year={sl.year} months={sl.months} years={[thisYear, thisYear - 1, thisYear - 2]} branches={allowed.map((b) => ({ id: b.id, name: b.name }))} branchIds={pickedBranches ?? []} />
-        {pics.length > 1 ? (
-        <AutoForm action="/surveys" className="flex flex-wrap items-center gap-2.5">
-          <input type="hidden" name="y" value={sl.year} />
-          <input type="hidden" name="m" value={sl.allMonths ? "all" : sl.months.join(",")} />
-          {pickedBranches ? <input type="hidden" name="b" value={pickedBranches.join(",")} /> : null}
-            <select name="pic" defaultValue={pic ?? ""} aria-label={t("survey.fPic")} className={selectCls}>
-              <option value="">{t("survey.allPic")}</option>
-              {pics.map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-        </AutoForm>
-        ) : null}
-        {can(perms, "survey", "X") ? (
-          <a href={`/api/export/surveys?${slicerQuery(sl, pic ? scopeIds : pickedBranches)}`} className={btnCls("outline")}>
-            {t("common.exportAll")}
-          </a>
-        ) : null}
-      </PageHeader>
+      <PageHeader title={t("survey.title")} sub={t("survey.sub")} tools={<HeaderTools />} />
       {!hasCards(perms, "survey") ? <NoCards text={t("common.noCards")} /> : null}
+
+      <FilterBar
+        hint={t("survey.filterHint")}
+        resetHref={win.per !== "month" || win.exDays.length || win.exMonths.length || doctor || spec || pic || picked ? "/surveys" : undefined}
+        actions={
+          can(perms, "survey", "X") ? (
+            <a href={`/api/export/surveys?${queryOf({ ...filter, pic })}`} className={btnCls("outline")}>
+              {t("common.exportAll")}
+            </a>
+          ) : null
+        }
+      >
+        <DateFilter win={win} today={today} />
+        <ReportFilters doctor={doctor ?? ""} spec={spec ?? ""} doctors={doctor && !doctors.includes(doctor) ? [doctor, ...doctors] : doctors} />
+        {pics.length > 1 ? <FilterSelect name="pic" label={t("survey.fPic")} value={pic ?? ""} options={pics.map(([value, label]) => ({ value, label }))} allLabel={t("survey.allPic")} /> : null}
+        <BranchFilter value={picked ?? []} options={allowed.map((b) => ({ value: b.id, label: b.name }))} />
+      </FilterBar>
 
       {see("surveyKpi") ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
