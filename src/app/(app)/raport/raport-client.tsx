@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { ErrorNote, Modal, btnCls, cn } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
-import { importPatientsAction, notifyRaportAction, setPatientsAction } from "@/server/actions/reports";
+import { importPatientsAction, notifyRaportAction, setPatientsAction, type PatientsImport as Result } from "@/server/actions/reports";
 
 export function PatientsInput({ branchId, month, value, typed }: { branchId: string; month: string; value: number; typed: boolean }) {
   const { t } = useI18n();
@@ -57,26 +57,26 @@ export function NotifyButton({ month, summaries }: { month: string; summaries: {
   );
 }
 
-/** Import of the number of patients (CSV: Cabang, Jumlah pasien) for the shown month. */
+/** Import of the number of respondents (Excel or CSV: Cabang, Respon) for the shown month. */
 export function PatientsImport({ month, monthText, branches }: { month: string; monthText: string; branches: string[] }) {
   const { t } = useI18n();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, start] = useTransition();
-  const [msg, setMsg] = useState("");
+  const [done, setDone] = useState<Result | null>(null);
   const [err, setErr] = useState("");
   const template = () => {
     const esc = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-    const csv = ["Cabang,Jumlah pasien", ...branches.map((b) => `${esc(b)},`)].join("\n");
+    const csv = ["Cabang,Respon", ...branches.map((b) => `${esc(b)},`)].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `jumlah-pasien-${month}.csv`;
+    a.download = `respon-pasien-${month}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
   return (
     <>
-      <button type="button" className={btnCls("outline", "sm")} onClick={() => (setOpen(true), setMsg(""), setErr(""))}>
+      <button type="button" className={btnCls("outline", "sm")} onClick={() => (setOpen(true), setDone(null), setErr(""))}>
         {t("raport.importBtn")}
       </button>
       {open ? (
@@ -87,25 +87,58 @@ export function PatientsImport({ month, monthText, branches }: { month: string; 
             </button>
             <input
               type="file"
-              accept=".csv,text/csv"
+              accept=".xlsx,.csv,text/csv"
+              aria-label={t("raport.importBtn")}
               disabled={busy}
               className="text-sm"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";
                 if (!f) return;
-                setMsg("");
+                setDone(null);
                 setErr("");
                 start(async () => {
-                  const res = await importPatientsAction(month, await f.text());
+                  const form = new FormData();
+                  form.set("file", f);
+                  const res = f.size > 900_000 ? { ok: false as const, error: "raport.errFile" } : await importPatientsAction(month, form);
                   if (res.ok) {
-                    setMsg(t("raport.imported", { n: res.imported, skip: res.skipped }));
+                    setDone(res);
                     router.refresh();
                   } else setErr(t(res.error));
                 });
               }}
             />
-            {msg ? <span className="text-[13px] font-semibold text-ok">{msg}</span> : null}
+            {done ? (
+              <div className="flex flex-col gap-3 text-[13px]" role="status">
+                <span className="font-semibold text-ok">{t("raport.imported", { n: done.imported })}</span>
+                {done.unknown.length ? <span className="text-special">{t("raport.unknown", { n: done.unknown.length, names: done.unknown.join(", ") })}</span> : null}
+                {done.differ.length ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-soft">{t("raport.differ", { n: done.differ.length })}</span>
+                    <div className="max-h-56 overflow-y-auto rounded-xl border border-line">
+                      <table className="w-full border-collapse text-[13px]">
+                        <thead>
+                          <tr className="border-b border-line text-left text-xs text-muted">
+                            <th className="px-3 py-2 font-bold">{t("raport.cBranch")}</th>
+                            <th className="px-3 py-2 text-center font-bold">{t("raport.differFile")}</th>
+                            <th className="px-3 py-2 text-center font-bold">{t("raport.differApp")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {done.differ.map((d) => (
+                            <tr key={d.name} className="border-b border-[#EEF4F5] last:border-0">
+                              <td className="px-3 py-1.5 font-bold">{d.name}</td>
+                              <td className="px-3 py-1.5 text-center">{d.sheet}</td>
+                              <td className="px-3 py-1.5 text-center">{d.app}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {err ? <ErrorNote>{err}</ErrorNote> : null}
           </div>
         </Modal>
