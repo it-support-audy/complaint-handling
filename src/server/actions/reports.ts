@@ -155,6 +155,9 @@ export async function verifyCaseAction(complaintId: string): Promise<ActionResul
   return guarded(async () => {
     const me = await actionUser("perfTax", "E");
     const id = uuid.parse(complaintId);
+    const allowed = (await branchesForUser(me)).map((b) => b.id);
+    const [own] = allowed.length ? await db.select({ id: complaints.id }).from(complaints).where(and(eq(complaints.id, id), inArray(complaints.branchId, allowed))) : [];
+    if (!own) return fail("common.forbidden");
     const now = new Date();
     await db.transaction(async (tx) => {
       // A second click (or a second checker) keeps the first verification.

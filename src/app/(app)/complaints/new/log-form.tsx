@@ -13,10 +13,10 @@ import { CATEGORIES, FORM_SOURCES, PRIORITIES, SEVERITIES, SLA_DAYS, jakartaDay,
 import { textToDoc, type RichNode } from "@/lib/rich";
 import type { LogDraft } from "@/server/raise-draft";
 import { FileAttach, type Attachment } from "@/components/file-attach";
+import type { FoundPatient } from "@/server/patient-search";
 import { autoMembersAction, createComplaintAction, mergeIntoCaseAction, searchPatientsAction, type PatientCase } from "@/server/actions/complaints";
 import { PatientCases } from "./patient-cases";
 
-type Patient = { id: string; name: string; phone: string | null; mrNumber: string | null };
 type Person = { id: string; name: string; roleName: string; away: "leave" | "dayoff" | null };
 
 function Group({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -63,8 +63,8 @@ export function LogForm({
 
   const [mode, setMode] = useState<"existing" | "new" | "unidentified">(draft?.patient.mode ?? "existing");
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Patient[] | null>(null);
-  const [patient, setPatient] = useState<Patient | null>(null);
+  const [results, setResults] = useState<FoundPatient[] | null>(null);
+  const [patient, setPatient] = useState<FoundPatient | null>(null);
   const [mr, setMr] = useState("");
   const [newPt, setNewPt] = useState({ name: draft?.patient.name ?? "", phone: draft?.patient.phone ?? "", mrNumber: "" });
 
@@ -72,6 +72,9 @@ export function LogForm({
   const [files, setFiles] = useState<Attachment[]>([]);
   const [callback, setCallback] = useState("");
   const [extra, setExtra] = useState<string[]>([]);
+
+  /** MR number and phone; the phone number of another branch's patient comes masked. */
+  const ptInfo = (p: FoundPatient) => [p.mrNumber, p.phone, p.other ? t("log.ptOther") : ""].filter(Boolean).join(" · ");
 
   // Patient search, debounced.
   useEffect(() => {
@@ -97,7 +100,7 @@ export function LogForm({
     };
   }, [branchId, severity, priority]);
 
-  const choosePatient = (p: Patient) => {
+  const choosePatient = (p: FoundPatient) => {
     setPatient(p);
     setMr(p.mrNumber ?? "");
     setResults(null);
@@ -208,7 +211,7 @@ export function LogForm({
                   <Avatar name={patient.name} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="text-sm font-bold">{patient.name}</span>
-                    <span className="text-xs text-soft">{[patient.mrNumber, patient.phone].filter(Boolean).join(" · ") || t("common.none")}</span>
+                    <span className="text-xs text-soft">{ptInfo(patient) || t("common.none")}</span>
                   </span>
                   <Button variant="outline" size="sm" onClick={clearPatient}>
                     {t("common.edit")}
@@ -237,7 +240,7 @@ export function LogForm({
                         <Avatar name={p.name} size={28} />
                         <span className="flex min-w-0 flex-col">
                           <span className="text-sm font-bold">{p.name}</span>
-                          <span className="text-xs text-muted">{[p.mrNumber, p.phone].filter(Boolean).join(" · ")}</span>
+                          <span className="text-xs text-muted">{ptInfo(p)}</span>
                         </span>
                       </button>
                     ))}

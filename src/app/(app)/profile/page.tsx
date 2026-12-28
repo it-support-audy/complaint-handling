@@ -11,7 +11,8 @@ import { getEmergency, onLeaveIds } from "@/server/away";
 import { requireUser } from "@/server/session";
 import { EmergencyForm, LeaveForm, LeaveDelete, PasswordForm, WeeklyOff } from "./profile-client";
 
-export default async function ProfilePage() {
+export default async function ProfilePage({ searchParams }: { searchParams: Promise<{ pw?: string }> }) {
+  const { pw } = await searchParams;
   const user = await requireUser();
   const { t, locale, dict } = await getI18n();
   const { users, userLeaves, branches, userBranches, roles } = schema;
@@ -102,7 +103,7 @@ export default async function ProfilePage() {
         <div className="flex flex-col gap-4">
           <Card className="flex flex-col gap-2">
             <h2 className="m-0 text-base font-extrabold">{t("profile.pwTitle")}</h2>
-            <PasswordForm />
+            <PasswordForm key={pw} saved={Boolean(pw)} />
           </Card>
           <Card className="flex flex-col gap-2">
             <h2 className="m-0 text-base font-extrabold">{t("profile.previewTitle")}</h2>

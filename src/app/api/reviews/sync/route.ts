@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import { can, canSyncReviews } from "@/lib/rbac";
 import { REVIEWS_STALE_MS, syncReviews } from "@/server/review-sync";
 import { getCurrentUser } from "@/server/session";
+import { logError } from "@/server/log";
 
 export const maxDuration = 300;
 
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
     // Google's own words can name the project; only the people who manage the connection see them.
     return Response.json({ ...r, since: since.toISOString(), detail: can(perms, "integGbp", "V") ? detail : "" });
   } catch (e) {
-    console.error(e);
+    logError("reviews sync", e);
     return Response.json({ error: "common.failed" }, { status: 500 });
   }
 }

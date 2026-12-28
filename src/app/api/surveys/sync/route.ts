@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { can } from "@/lib/rbac";
 import { getCurrentUser } from "@/server/session";
+import { logError } from "@/server/log";
 import { SHEET_STALE_MS } from "@/server/survey-sheet";
 import { syncWorkbooks } from "@/server/survey-workbook";
 
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
     if (r.added || r.updated) revalidatePath("/surveys");
     return Response.json(r);
   } catch (e) {
-    console.error(e);
+    logError("surveys sync", e);
     return Response.json({ error: "common.failed" }, { status: 500 });
   }
 }

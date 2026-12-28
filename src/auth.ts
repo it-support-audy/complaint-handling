@@ -4,7 +4,15 @@ import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
+import { sessionStamp } from "@/server/session-stamp";
 import { clearFailures, clientIp, lockedMinutes, loginKeys, recordFailure } from "@/server/login-limit";
+
+declare module "next-auth" {
+  interface User {
+    /** See sessionStamp(). */
+    stamp?: string;
+  }
+}
 
 const credentialsSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -41,17 +49,22 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
         await clearFailures(email);
         await db.update(schema.users).set({ lastLoginAt: new Date() }).where(eq(schema.users.id, user.id));
-        return { id: user.id, name: user.name, email: user.email };
+        return { id: user.id, name: user.name, email: user.email, stamp: sessionStamp(user.passwordHash) };
       },
     }),
   ],
   callbacks: {
     jwt({ token, user }) {
-      if (user?.id) token.sub = user.id;
+      // Only a sign-in sets the stamp; an old cookie can never pick up a newer one.
+      if (user?.id) {
+        token.sub = user.id;
+        token.stamp = user.stamp;
+      }
       return token;
     },
     session({ session, token }) {
       if (token.sub) session.user.id = token.sub;
+      if (typeof token.stamp === "string") session.user.stamp = token.stamp;
       return session;
     },
   },

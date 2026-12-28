@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { connectionLost } from "@/db/pool";
 import { getI18n } from "@/i18n/server";
+import { logError } from "./log";
 import { ForbiddenError, type CurrentUser } from "./session";
 
 export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -11,19 +12,12 @@ export async function audit(user: CurrentUser, action: string, entity: string, e
   await db.insert(schema.auditLog).values({ userId: user.id, action, entity, entityId, detail: detail ?? null });
 }
 
-type DbError = Error & { code?: string; table?: string; column?: string; constraint?: string };
-
 /**
  * An error nobody planned for. The user sees that it is not their input, with a code that tells IT
  * the reason (PostgreSQL's SQLSTATE, e.g. 42703 = missing column, or the name of a code error).
- * The log leaves out Drizzle's own message, as it repeats the values: names and phone numbers of patients.
  */
 export async function unexpected(e: unknown): Promise<{ ok: false; error: string }> {
-  let root = e as DbError & { cause?: unknown };
-  while (root?.cause && typeof root.cause === "object") root = root.cause as typeof root;
-  const code = root?.code ?? root?.name ?? "?";
-  const { message, table, column, constraint, stack } = root ?? {};
-  console.error(`[action] ${code}: ${message}`, { table, column, constraint, query: (e as { query?: string })?.query?.slice(0, 500), stack });
+  const code = logError("action", e);
   if (connectionLost(e)) return fail("common.offline");
   const { t } = await getI18n();
   // Already a sentence, not a key: t() in the browser shows text it does not know as it is.

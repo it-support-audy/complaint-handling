@@ -1,11 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { RedirectType, redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { LEAVE_REASONS, PATREL_OFF } from "@/lib/domain";
 import bcrypt from "bcryptjs";
+import { signIn } from "@/auth";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { clearFailures, lockedMinutes, loginKeys, recordFailure } from "@/server/login-limit";
 import { actionUser, getCurrentUser } from "@/server/session";
@@ -24,9 +26,13 @@ const passwordSchema = z.object({
   next: z.string().min(8).max(200),
 });
 
-/** The signed-in user changes their own password. Wrong current passwords count toward the login lock. */
+/**
+ * The signed-in user changes their own password. Wrong current passwords count toward the login lock.
+ * A new password ends every session, so this browser is signed in again with it; the others are not.
+ * Goes back to the profile with ?pw=: a redirect is the first thing that reads the new session cookie.
+ */
 export async function changePasswordAction(current: string, next: string): Promise<ActionResult> {
-  return guarded(async () => {
+  const res = await guarded(async () => {
     const u = await me();
     const parsed = passwordSchema.safeParse({ current, next });
     if (!parsed.success) return fail("profile.pwErrShort");
@@ -42,8 +48,12 @@ export async function changePasswordAction(current: string, next: string): Promi
     await db.update(users).set({ passwordHash: await bcrypt.hash(v.next, 10) }).where(eq(users.id, u.id));
     await clearFailures(row.email);
     await audit(u, "password.change", "user", u.id);
+    // The password is saved by now: when signing in again fails (this IP is locked), the login page follows.
+    await signIn("credentials", { email: row.email, password: v.next, redirect: false }).catch(() => null);
     return { ok: true };
   });
+  if (!res.ok) return res;
+  redirect(`/profile?pw=${Date.now()}`, RedirectType.replace);
 }
 
 function touch() {

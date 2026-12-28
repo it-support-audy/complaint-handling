@@ -6,7 +6,6 @@ const { attachments } = schema;
 /** 4 MB: requests to a Vercel function are capped at 4.5 MB. */
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;
 export const MAX_FILES = 5;
-export const ALLOWED_MIME = ["image/jpeg", "image/png", "image/webp", "application/pdf"] as const;
 
 export type AttachmentInfo = { id: string; name: string; size: number; mime: string };
 

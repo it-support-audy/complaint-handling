@@ -14,7 +14,7 @@ const LIMIT = 50;
 export type MatchReason = "patient" | "mr" | "phone" | "name";
 
 // The same rules as phoneKey, mrKey and nameKey, for the stored values.
-const phoneSql = sql`regexp_replace(regexp_replace(coalesce(${patients.phone}, ''), '[^0-9]', '', 'g'), '^0*(62)?0*', '')`;
+export const phoneSql = sql`regexp_replace(regexp_replace(coalesce(${patients.phone}, ''), '[^0-9]', '', 'g'), '^0*(62)?0*', '')`;
 const mrSql = sql`regexp_replace(upper(coalesce(${patients.mrNumber}, '')), '[^A-Z0-9]', '', 'g')`;
 const nameSql = sql`regexp_replace(btrim(regexp_replace(lower(${patients.name}), '[^a-z0-9]+', ' ', 'g')), ${`^(${NAME_TITLES}) `}, '')`;
 

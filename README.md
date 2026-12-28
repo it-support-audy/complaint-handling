@@ -95,7 +95,7 @@ Setiap pengguna punya satu role. Role menentukan:
 
 - Hak per menu (Lihat / Buat / Ubah / Hapus / Export / Approve). Approve pada Detail kasus berarti boleh menutup kasus. Export = tombol "Export semua (.xlsx)" di Dashboard, Pengguna, dan Cabang.
 - Hak per kartu di dalam menu: klik "kartu" di samping nama menu untuk mengatur tiap kartunya (baris └). Kartu hanya berlaku kalau menunya boleh dilihat. Daftar menu dan kartu ada di `MODULES` (`src/lib/rbac.ts`). Catat komplain, Pengguna, dan Cabang tidak dipecah karena isinya satu form / satu tabel.
-- Cakupan data komplain: kasus sendiri, cabang, area, atau semua cabang. Pengguna selalu bisa melihat kasus yang ia buat atau ia ikuti.
+- Cakupan data komplain: kasus sendiri, cabang, area, atau semua cabang. Cakupan “Kasus sendiri” dan “Cabang” memakai cabang yang diisi di Pengguna; tanpa cabang, pengguna tidak punya akses cabang mana pun (ditandai “Belum ada cabang”). Pengguna selalu bisa melihat kasus yang ia buat atau ia ikuti.
 - Otomatis masuk ke setiap kasus baru dalam cakupannya (mis. SPV Patrel), dengan dua pengecualian: role **Patrel** hanya masuk ke kasus cabang yang ditugaskan kepadanya (Pengguna › Cabang), dan **Head of Patrel** serta **Asisten Manajer** hanya masuk ke kasus Hard / Special atau prioritas Critical / High.
 - "Data yang tampil" per menu (Dashboard, Kasus saya, Detail kasus): semua data dalam cakupan, atau data sendiri saja.
 
@@ -174,6 +174,9 @@ Google Form dibaca lewat Google Sheet yang disambungkan atau import CSV. Google 
 ## Keamanan & otomasi (Fase 3)
 
 - **Pembatasan percobaan login**: 5 kali gagal untuk satu email dalam 15 menit, atau 30 kali gagal dari satu IP, mengunci login selama 15 menit (dicatat di audit log `login.locked`). Berlaku juga untuk panggilan langsung ke endpoint Auth.js. Login berhasil menghapus hitungan email itu; admin yang mengganti kata sandi pengguna di menu Pengguna juga membuka kuncinya.
+- **Sesi**: berlaku 12 jam dan terikat pada kata sandi (`src/server/session-stamp.ts`). Kata sandi yang diganti sendiri atau direset admin langsung mengakhiri semua sesi lama; perangkat yang dipakai mengganti kata sandi tetap masuk. Akun yang dinonaktifkan langsung keluar.
+- **Lampiran**: jenis file dibaca dari isinya, bukan dari namanya (`src/lib/file-type.ts`). Kebijakan CSP untuk file ada di `next.config.ts`, karena header di sana menggantikan header dari route.
+- **Log server**: error ditulis lewat `logError` (`src/server/log.ts`), tanpa nilai data pasien.
 - **Ringkasan AI kasus** (opsional, aktif bila `ANTHROPIC_API_KEY` diisi): tombol di Detail kasus meringkas kronologi, percakapan, kompensasi, dan penyelesaian lewat Claude API (model bawaan `claude-opus-5-5`, ganti dengan `ANTHROPIC_MODEL`). Nama, telepon, No. MR, dan email pasien diganti placeholder sebelum dikirim; nama staf tetap dikirim. Hasil disimpan per kasus dan diberi tanda bila ada post baru sesudahnya.
 - **Pengingat SLA** (opsional, aktif bila `CRON_SECRET` diisi): Vercel Cron memanggil `/api/cron/sla` tiap hari pukul 08.00 WIB (`vercel.json`). Anggota kasus dan pemilik mendapat notifikasi in-app bila SLA solusi / penyelesaian tinggal < 24 jam atau terlewat, dan bila janji telepon balik terlewat. Tiap jenis pengingat dikirim sekali per kasus. Paket Vercel Hobby hanya boleh cron harian; di Pro jadwalnya bisa dibuat per jam.
 

@@ -19,6 +19,9 @@ const csp = [
   ...(onVercel ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 
+/** For uploaded files: nothing in them may run or load anything. */
+const fileCsp = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
+
 const securityHeaders = [
   { key: "Content-Security-Policy", value: csp },
   { key: "X-Frame-Options", value: "DENY" },
@@ -34,7 +37,11 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@electric-sql/pglite"],
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    return [
+      { source: "/(.*)", headers: securityHeaders },
+      // The last match wins. These headers also replace what a route sets itself, so the policy cannot be set there.
+      { source: "/api/attachments/:id", headers: [{ key: "Content-Security-Policy", value: fileCsp }] },
+    ];
   },
   turbopack: {
     rules: {

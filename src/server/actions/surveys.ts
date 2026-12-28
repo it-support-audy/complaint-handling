@@ -106,6 +106,8 @@ export async function syncSurveySheetAction(force: boolean): Promise<ActionResul
 export async function deleteSurveyBatchAction(id: string): Promise<ActionResult> {
   return guarded(async () => {
     const me = await actionUser("surveySheet", "E");
+    // An imported file holds the answers of many branches, so only roles that see all of them may delete it.
+    if (me.role.scope !== "all") return fail("common.forbidden");
     await db.delete(surveyBatches).where(eq(surveyBatches.id, z.uuid().parse(id)));
     await audit(me, "delete", "survey_batch", id);
     revalidatePath("/surveys");

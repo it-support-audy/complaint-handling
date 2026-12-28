@@ -9,6 +9,13 @@ export function phoneKey(s: string | null | undefined): string {
   return digits.length >= 8 ? digits : "";
 }
 
+/** 0812-3456-7890 → 0812••••890: enough to check with the patient, not enough to call them. */
+export function maskPhone(s: string | null | undefined): string | null {
+  const digits = (s ?? "").replace(/[^0-9]/g, "");
+  if (!digits) return null;
+  return digits.length < 9 ? "••••" : `${digits.slice(0, 4)}••••${digits.slice(-3)}`;
+}
+
 export function mrKey(s: string | null | undefined): string {
   const k = (s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   return k.length >= 4 && !/^0+$/.test(k) ? k : "";

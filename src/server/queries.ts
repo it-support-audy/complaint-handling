@@ -116,13 +116,12 @@ export function slaInfo(
   return { state, text: state === "breach" ? t("sla.over", { t: dur }) : t("sla.left", { t: dur }) };
 }
 
-/** Branches the user may pick or filter by (their data scope), active first. */
+/** Branches the user may pick or filter by (their data scope), active first. Scopes "branch" and "own" have only the branches set for the user. */
 export async function branchesForUser(user: CurrentUser, onlyActive = false) {
   const conds: (SQL | undefined)[] = [onlyActive ? eq(branches.active, true) : undefined];
   if (user.role.scope === "area") conds.push(user.areaId ? eq(branches.areaId, user.areaId) : sql`false`);
   if (user.role.scope === "branch" || user.role.scope === "own") {
-    if (user.branchIds.length) conds.push(inArray(branches.id, user.branchIds));
-    else if (user.role.scope === "branch") conds.push(sql`false`);
+    conds.push(user.branchIds.length ? inArray(branches.id, user.branchIds) : sql`false`);
   }
   return db
     .select({ id: branches.id, code: branches.code, name: branches.name, areaName: areas.name, active: branches.active })

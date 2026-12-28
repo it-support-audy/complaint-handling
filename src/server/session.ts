@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { db, schema } from "@/db";
 import { can, type Action, type DataView, type DataViewModule, type ModuleKey, type Permissions } from "@/lib/rbac";
 import type { Scope, Team } from "@/lib/domain";
+import { sessionStamp } from "./session-stamp";
 
 const { users, complaints, complaintMembers, branches, appSettings } = schema;
 
@@ -26,7 +27,7 @@ export const getOpenOnlyAssigned = cache(async () => {
   return row ? row.value === true : true;
 });
 
-/** Reads the session and re-loads the user, so role changes and deactivation apply at once. */
+/** Reads the session and re-loads the user, so role changes, deactivation and a new password apply at once. */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await auth();
   const id = session?.user?.id;
@@ -39,7 +40,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     }),
     getOpenOnlyAssigned(),
   ]);
-  if (!row || !row.active) return null;
+  if (!row || !row.active || session.user?.stamp !== sessionStamp(row.passwordHash)) return null;
   return {
     id: row.id,
     name: row.name,

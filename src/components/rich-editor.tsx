@@ -25,6 +25,8 @@ async function uploadImage(file: File): Promise<{ src: string } | { error: strin
   const res = await fetch("/api/attachments", { method: "POST", body }).catch(() => null);
   const json = res ? await res.json().catch(() => null) : null;
   if (!res?.ok || !json?.id) return { error: json?.error ?? "common.failed" };
+  // The server goes by the content: a PDF with an image's name is a PDF.
+  if (!IMAGE_TYPES.includes(json.mime)) return { error: "files.badType" };
   return { src: `/api/attachments/${json.id}` };
 }
 

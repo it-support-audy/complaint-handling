@@ -30,6 +30,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const body = file.data ? new Uint8Array(file.data) : file.driveId ? await openFromDrive(file.driveId) : null;
   if (!body) return new Response("The file could not be read from Google Drive", { status: 502, headers: { "Cache-Control": "no-store" } });
 
+  // next.config.ts adds the security headers, with a stricter policy for files.
   const inline = file.mime.startsWith("image/");
   return new Response(body, {
     headers: {
@@ -37,7 +38,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       "Content-Length": String(file.size),
       "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
       "Cache-Control": "private, max-age=300",
     },
   });

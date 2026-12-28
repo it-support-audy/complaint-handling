@@ -146,23 +146,21 @@ export function EmergencyForm({ name, wa }: { name: string; wa: string }) {
   );
 }
 
-export function PasswordForm() {
+/** `saved`: the page was opened by a password that was just changed. */
+export function PasswordForm({ saved }: { saved: boolean }) {
   const { t } = useI18n();
   const [busy, start] = useTransition();
-  const empty = { current: "", next: "", confirm: "" };
-  const [f, setF] = useState(empty);
+  const [f, setF] = useState({ current: "", next: "", confirm: "" });
   const [error, setError] = useState("");
-  const [done, setDone] = useState(false);
-  const set = (k: keyof typeof empty) => (e: React.ChangeEvent<HTMLInputElement>) => (setF({ ...f, [k]: e.target.value }), setError(""), setDone(false));
+  const [done, setDone] = useState(saved);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => (setF({ ...f, [k]: e.target.value }), setError(""), setDone(false));
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (f.next.length < 8) return setError(t("profile.pwErrShort"));
     if (f.next !== f.confirm) return setError(t("profile.pwErrMatch"));
     start(async () => {
       const res = await changePasswordAction(f.current, f.next);
-      if (!res.ok) return setError(t(res.error));
-      setF(empty);
-      setDone(true);
+      if (!res.ok) setError(t(res.error));
     });
   };
   return (

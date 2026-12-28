@@ -14,7 +14,7 @@ import { DAY_RE, dayStart, insightParams, insightWindow } from "@/lib/period";
 import { can } from "@/lib/rbac";
 import { avg as avgMs, frtStats } from "@/server/frt";
 import { countsAsComplaint } from "@/server/history";
-import { completionInput, doctorNames } from "@/server/queries";
+import { branchesForUser, completionInput, doctorNames } from "@/server/queries";
 import { aiEnabled } from "@/server/ai-summary";
 import { requirePermission } from "@/server/session";
 import { inWindow } from "@/server/window";
@@ -48,6 +48,9 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const team = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.team, "patrel"), eq(users.active, true))).orderBy(asc(users.name));
   const teamIds = team.map((u) => u.id);
   const creator = alias(users, "creator");
+  // The cases a checker may verify: those of their branches.
+  const queueBranches = user.role.scope === "all" ? null : (await branchesForUser(user)).map((b) => b.id);
+  const inQueue = queueBranches ? (queueBranches.length ? inArray(complaints.branchId, queueBranches) : sql`false`) : undefined;
   const dom = alias(taxonomyNodes, "dom");
   const cat = alias(taxonomyNodes, "cat");
   const [stats, samples, notes, rangeSamples, daySamples, cases, queue, accSamples, surveyCount, frtCases, waiting] = await Promise.all([
@@ -129,7 +132,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           .leftJoin(taxonomyUnits, eq(taxonomyUnits.id, completions.unitId))
           .leftJoin(dom, eq(dom.id, completions.domainId))
           .leftJoin(cat, eq(cat.id, completions.categoryId))
-          .where(isNull(completions.verifiedAt))
+          .where(and(isNull(completions.verifiedAt), inQueue))
           // Longest waiting first: a case reaches Riwayat komplain only once it is verified.
           .orderBy(asc(completions.completedAt))
           .limit(QUEUE_ROWS)
@@ -161,7 +164,8 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       ? db
           .select({ n: count() })
           .from(completions)
-          .where(isNull(completions.verifiedAt))
+          .innerJoin(complaints, eq(complaints.id, completions.complaintId))
+          .where(and(isNull(completions.verifiedAt), inQueue))
           .then((r) => r[0]?.n ?? 0)
       : 0,
   ]);

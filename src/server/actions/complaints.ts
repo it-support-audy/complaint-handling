@@ -6,7 +6,7 @@ import { after } from "next/server";
 import { mailCaseMembers } from "@/server/mailer";
 import { sendChatPing } from "@/server/gchat";
 import { validTaxonomyChain } from "@/server/taxonomy-chain";
-import { and, desc, eq, ilike, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import {
@@ -32,6 +32,7 @@ import type { PatientQuery } from "@/lib/patient-match";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
 import { UNIDENTIFIED_NAME, findPatientCases, type MatchReason } from "@/server/patient-cases";
+import { searchPatients, type FoundPatient } from "@/server/patient-search";
 import { moveFiles, removeFromDrive } from "@/server/drive";
 import { guarded } from "@/server/guard";
 import { autoJoinUserIds, createComplaintRecord, deleteComplaintRecord } from "@/server/complaint-service";
@@ -79,17 +80,10 @@ function storeFiles(...ids: string[][]) {
 
 /* ---------------- log a complaint ---------------- */
 
-export async function searchPatientsAction(q: string) {
+export async function searchPatientsAction(q: string): Promise<FoundPatient[]> {
   const user = await userWith("log", "C");
-  const needle = String(q ?? "").trim().slice(0, 60);
-  if (!user || needle.length < 2) return [];
-  const like = `%${needle.replace(/[%_\\]/g, "\\$&")}%`;
-  return db
-    .select({ id: patients.id, name: patients.name, phone: patients.phone, mrNumber: patients.mrNumber })
-    .from(patients)
-    .where(or(ilike(patients.name, like), ilike(patients.phone, like), ilike(patients.mrNumber, like)))
-    .orderBy(patients.name)
-    .limit(8);
+  if (!user) return [];
+  return searchPatients(String(q ?? ""), user.role.scope === "all" ? null : (await branchesForUser(user)).map((b) => b.id));
 }
 
 const patientQuery = z.object({ id: uuid.optional(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), mrNumber: z.string().max(40).optional() });
@@ -259,12 +253,13 @@ async function createComplaint(input: z.input<typeof newComplaintSchema>): Promi
 
   const allowed = await branchesForUser(user, true);
   if (!allowed.some((b) => b.id === v.branchId)) return fail("common.forbidden");
+  let mrChange: { id: string; before: string | null; after: string } | null = null;
   if (v.patient.mode === "existing") {
     const [p] = await db.select({ id: patients.id, mrNumber: patients.mrNumber }).from(patients).where(eq(patients.id, v.patient.id));
     if (!p) return fail("log.errRequired");
     // The MR number is typed in by hand (from CIS), also for a patient who registered after their first complaint.
     const mr = v.patient.mrNumber;
-    if (mr && mr !== p.mrNumber) await db.update(patients).set({ mrNumber: mr }).where(eq(patients.id, p.id));
+    if (mr && mr !== p.mrNumber) mrChange = { id: p.id, before: p.mrNumber, after: mr };
   }
   const extra = v.extraMemberIds.length
     ? await db.select({ id: users.id }).from(users).where(and(inArray(users.id, v.extraMemberIds), eq(users.active, true)))
@@ -295,6 +290,10 @@ async function createComplaint(input: z.input<typeof newComplaintSchema>): Promi
     extraMemberIds: extraIds,
     createdById: user.id,
   });
+  if (mrChange) {
+    await db.update(patients).set({ mrNumber: mrChange.after }).where(eq(patients.id, mrChange.id));
+    await db.insert(auditLog).values({ userId: user.id, action: "edit", entity: "patient", entityId: mrChange.id, detail: { patientMr: [mrChange.before, mrChange.after], complaint: code } });
+  }
   if (origin) await linkOrigin(user, origin, id, code);
   after(() => mailCaseMembers(id, notified, user.name, "new"));
   await linkAttachments(db, user.id, v.attachmentIds, { complaintId: id });

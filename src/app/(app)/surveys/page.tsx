@@ -62,7 +62,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     surveyRows(win, scopeIds, { doctor, spec }),
     surveyDoctors(win, scopeIds),
     mostMentioned(win, scopeIds, 8, { doctor, spec }),
-    can(perms, "surveySheet", "E")
+    can(perms, "surveySheet", "E") && user.role.scope === "all"
       ? db
           .select({ id: surveyBatches.id, fileName: surveyBatches.fileName, rowCount: surveyBatches.rowCount, importedAt: surveyBatches.importedAt, by: users.name })
           .from(surveyBatches)

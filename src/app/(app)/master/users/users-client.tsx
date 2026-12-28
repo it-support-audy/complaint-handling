@@ -56,6 +56,8 @@ export function UsersClient({
       (u) => (!roleFilter || u.roleId === roleFilter) && (!needle || u.name.toLowerCase().includes(needle) || u.email.toLowerCase().includes(needle)),
     );
   }, [users, q, roleFilter]);
+  /** Roles limited to the user's own branches: without a branch they open nothing. */
+  const lacksBranch = (u: { roleId: string; branchIds: string[] }) => !u.branchIds.length && ["branch", "own"].includes(roles.find((r) => r.id === u.roleId)?.scope ?? "");
   const branchName = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches]);
 
   const open = (u?: UserRow) => {
@@ -139,11 +141,15 @@ export function UsersClient({
                   <td className="px-2 py-2.5">{u.roleName}</td>
                   <td className="px-2 py-2.5">{t(`enums.team.${u.team}`)}</td>
                   <td className="px-2 py-2.5 text-soft">
-                    {u.branchIds.length === 0
-                      ? t("common.none")
-                      : u.branchIds.length <= 2
-                        ? u.branchIds.map((id) => branchName.get(id)).join(", ")
-                        : t("users.nBranches", { n: u.branchIds.length })}
+                    {lacksBranch(u) ? (
+                      <Pill tone="warn">{t("users.needBranch")}</Pill>
+                    ) : u.branchIds.length === 0 ? (
+                      t("common.none")
+                    ) : u.branchIds.length <= 2 ? (
+                      u.branchIds.map((id) => branchName.get(id)).join(", ")
+                    ) : (
+                      t("users.nBranches", { n: u.branchIds.length })
+                    )}
                   </td>
                   <td className="px-2 py-2.5 text-soft">{u.lastLogin || t("users.never")}</td>
                   <td className="px-2 py-2.5">
@@ -237,7 +243,7 @@ export function UsersClient({
                   );
                 })}
               </div>
-              <span className="font-normal text-muted">{t("users.fBranchesHint")}</span>
+              <span className={lacksBranch(draft) ? "font-bold text-warn" : "font-normal text-muted"}>{t("users.fBranchesHint")}</span>
             </div>
             <Field label={draft.id ? t("users.fPasswordEdit") : t("users.fPassword")} hint={t("users.fPasswordHint")} required={!draft.id}>
               <input className={inputCls} type="password" autoComplete="new-password" value={draft.password} onChange={(e) => set("password", e.target.value)} />
