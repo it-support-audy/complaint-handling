@@ -6,6 +6,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { avgScore, needsReview } from "@/lib/survey";
+import { dayOrder, parseDateCell, toCsv } from "@/lib/csv";
 import { branchMatcher, cellDate, formColumns, readTab, splitContact, tabMonth, tabTitle } from "@/lib/survey-tabs";
 
 process.env.PGLITE_DIR = "memory://";
@@ -100,6 +101,10 @@ test("tab titles: branch, month and year, also when cut off or only in the sprea
   assert.equal(tabMonth("Kelapa Gading Boulevard (Desemb", "HASIL SURVEY - 2026"), "2026-12");
   assert.equal(tabMonth("Kuningan", "Hasil Survey Januari 2027"), "2027-01");
   assert.equal(tabMonth("Kuningan", "Hasil Survey"), null);
+  // Tabs for a whole year, also in a spreadsheet that names two months.
+  for (const t of ["Kuningan 2026", "Kuningan (2026)", "Kuningan (Jan - Des 2026)", "Kuningan Januari s/d Desember 2026"]) assert.deepEqual(tabTitle(t), { name: "Kuningan", month: null, year: 2026 }, t);
+  assert.equal(tabTitle("Pantai Indah Kapuk 2").name, "Pantai Indah Kapuk 2");
+  assert.equal(tabMonth("Kuningan", "Survey Januari - Desember 2026"), null);
 });
 
 test("branches are found by name, never by code", () => {
@@ -135,13 +140,13 @@ test("the Patient Relation score is not part of the average, but a low one needs
   assert.equal(needsReview({ scores: { rcp: 5, patrel: 2 }, tag: null, complaintId: null }), true);
 });
 
-test("every tab goes to its branch and month; reading again adds nothing", async () => {
+test("every answer goes to the month it was given in; reading again adds nothing", async () => {
   const [now, before, old] = [await month(), await month(-1), await month(-4)];
   google.tabs = { "Summary Desember": [["x"]], [tab("Kuningan", now)]: [HEAD, answer(`${now}-01T10:00:00.5`, "A"), answer(`${now}-01T10:00:01`, "B")], [tab("PIK", before)]: [HEAD, answer(`${now}-01T00:10:00`, "C")], [tab("Karawang", old)]: [HEAD, answer(`${old}-05T10:00:00`, "D")] };
   assert.deepEqual(await m.connectWorkbook(ID, userId, 20_000), { ok: true, added: 4, updated: 0, left: 0, title: google.title });
   const got = await rows();
-  // The month is that of the tab, also for an answer given after the month ended.
-  assert.deepEqual(new Set(got.map((r) => `${r.branchId} ${r.month}`)), new Set([`${branch.Kuningan} ${now}`, `${branch["Pantai Indah Kapuk"]} ${before}`, `${branch.Karawang} ${old}`]));
+  // The answer in last month's tab was given after midnight on the 1st, so it counts for this month.
+  assert.deepEqual(new Set(got.map((r) => `${r.branchId} ${r.month}`)), new Set([`${branch.Kuningan} ${now}`, `${branch["Pantai Indah Kapuk"]} ${now}`, `${branch.Karawang} ${old}`]));
   google.asked = [];
   assert.deepEqual(await m.syncWorkbooks("auto", 20_000), { added: 0, updated: 0, left: 0, error: null });
   assert.deepEqual(google.asked.sort(), [tab("Kuningan", now), tab("PIK", before)].sort(), "old months are read once");
@@ -219,6 +224,94 @@ test("several spreadsheets, one per month and without a month in the tab names",
   await m.connectWorkbook(`${ID}2`, userId, 20_000);
   assert.deepEqual((await rows()).map((r) => r.month), [before, now]);
   assert.equal((await m.listWorkbooks()).length, 2);
+});
+
+test("one tab per branch for a whole year: every answer in its own month, later only recent ones are compared", async () => {
+  const [now, before, old] = [await month(), await month(-1), await month(-5)];
+  const kuningan = [HEAD, answer(`${old}-05T10:00:00`, "A"), answer(`${before}-28T10:00:00`, "B"), answer(`${now}-01T00:00:01`, "C")];
+  google.tabs = { Kuningan: kuningan, "Karawang 2026": [HEAD, answer(`${old}-28T23:59:59`, "D")] };
+  await m.connectWorkbook(ID, userId, 20_000);
+  assert.deepEqual((await rows()).map((r) => [r.branchId, r.month]), [[branch.Kuningan, old], [branch.Karawang, old], [branch.Kuningan, before], [branch.Kuningan, now]]);
+  const w = await book();
+  assert.deepEqual([w.counts, w.months, w.pending], [{ "?1": 4 }, { "?1": [old, before, now] }, []]);
+  kuningan.push(answer(`${now}-01T09:00:00`, "E"), answer(`${old}-06T10:00:00`, "F"));
+  assert.equal((await m.syncWorkbooks("auto", 20_000)).added, 1, "the late row of an old month waits for a full sync");
+  assert.equal((await book()).counts["?1"], 6);
+  assert.equal((await m.syncWorkbooks("full", 20_000)).added, 1);
+  // A tab that is new in the spreadsheet is read whole, next to one that was read before.
+  google.tabs.PIK = [HEAD, answer(`${old}-07T10:00:00`, "G")];
+  assert.equal((await m.syncWorkbooks("auto", 20_000)).added, 1);
+  assert.equal((await m.syncWorkbooks("full", 20_000)).updated, 0);
+});
+
+test("after months without a working connection, nothing in between is missed", async () => {
+  const [now, before, old] = [await month(), await month(-1), await month(-5)];
+  google.tabs = { Kuningan: [HEAD, answer(`${old}-05T10:00:00`, "A")], [tab("Karawang", old)]: [HEAD, answer(`${old}-05T10:00:00`, "B")] };
+  await m.connectWorkbook(ID, userId, 20_000);
+  const { db, schema } = dbMod;
+  await db.update(schema.appSettings).set({ value: { ...(await book()), okAt: `${old}-06T00:00:00.000Z` } }).where(orm.like(schema.appSettings.key, "surveyWorkbook:%"));
+  google.tabs = { Kuningan: [HEAD, answer(`${old}-05T10:00:00`, "A"), answer(`${old}-20T10:00:00`, "C"), answer(`${before}-20T10:00:00`, "D")], [tab("Karawang", old)]: [HEAD, answer(`${old}-05T10:00:00`, "B"), answer(`${old}-21T10:00:00`, "E")] };
+  assert.equal((await m.syncWorkbooks("auto", 20_000)).added, 3);
+  assert.ok((await book()).okAt! > `${now}-01`);
+});
+
+test("a year of many branches is read in parts and goes on where it stopped", async () => {
+  const now = await month();
+  google.tabs = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`Kuningan ${2000 + i}`, [HEAD, answer(`${now}-01T10:00:${String(i).padStart(2, "0")}`, `P${i}`)]]));
+  await m.connectWorkbook(ID, userId, -1);
+  assert.deepEqual((await book()).pending, ["?3", "?2", "?1"]);
+  assert.deepEqual(await m.syncWorkbooks("rest", 20_000), { added: 45, updated: 0, left: 0, error: null });
+  google.tabs = { "Kuningan 2000": google.tabs["Kuningan 2000"] };
+  await m.syncWorkbooks("auto", 20_000);
+  assert.deepEqual((await book()).counts, { "?1": 1 });
+});
+
+test("dates written the American way are recognised by the whole column", () => {
+  assert.equal(dayOrder(["12/1/2026 10:00:00", "12/28/2026 9:00:00", ""]), "mdy");
+  assert.equal(dayOrder(["12/1/2026", "28/12/2026"]), "dmy");
+  assert.equal(dayOrder(["1/2/2026"]), "dmy");
+  assert.equal(parseDateCell("12/1/2026 10:00:00", "mdy")?.toISOString(), "2026-12-01T03:00:00.000Z");
+  assert.equal(parseDateCell("12/1/2026 10:00:00")?.toISOString(), "2026-01-12T03:00:00.000Z");
+});
+
+const TITLES = ["Timestamp", "Cabang", "RCP", "Dokter Gigi", "Nama"];
+const importCsv = async (list: (string | number)[][], name = "setahun.csv") => (await import("./survey-sheet")).importSurveyCsv(toCsv([TITLES, ...list]), name, userId);
+
+test("a CSV of a whole year: months from the timestamp, nothing twice", async () => {
+  const file = [["1/31/2026 23:59:59", "Kuningan", 5, 5, "A"], ["2/1/2026 0:00:00", "Kuningan", 5, 4, "B"], ["12/1/2026 9:05:07", "Karawang", 3, 5, "C"], ["12/1/2026 9:05:07", "Tidak Ada", 5, 5, "D"], ["", "Kuningan", 5, 5, "E"], ["2/3/2026 10:00:00", "Kuningan", "", "", "F"]];
+  assert.deepEqual(await importCsv(file), { ok: true, months: { "2026-01": 1, "2026-02": 1, "2026-12": 1 }, known: 0, imported: 3, skipped: 2, noTime: 1, unknown: ["Tidak Ada"] });
+  assert.deepEqual((await rows()).map((r) => [r.month, r.respondentName]), [["2026-01", "A"], ["2026-02", "B"], ["2026-12", "C"]]);
+  assert.equal((await dbMod.db.select().from(dbMod.schema.surveyBatches)).length, 3);
+  const again = await importCsv([...file, ["12/2/2026 8:00:00", "Kuningan", 5, 5, "G"]]);
+  assert.deepEqual(again.ok && [again.imported, again.known, again.months], [1, 3, { "2026-12": 1 }]);
+  assert.deepEqual(await (await import("./survey-sheet")).importSurveyCsv(toCsv([["Cabang", "RCP"], ["Kuningan", 5]]), "x.csv", userId), { ok: false, error: "survey.errTimeCol" });
+});
+
+test("a CSV knows the answers of a connected spreadsheet, and patients who answered in the same minute", async () => {
+  google.tabs = { Kuningan: [HEAD, answer("2026-03-01T10:00:00.700", "A"), answer("2026-03-01T10:00:01.200", "B")] };
+  await m.connectWorkbook(ID, userId, 20_000);
+  const same = await importCsv([["01/03/2026 10:00:01", "Kuningan", 5, 5, "B"], ["01/03/2026 10:00:00", "Kuningan", 5, 5, "A"], ["13/03/2026 10:00:00", "Kuningan", 5, 5, "C"]]);
+  assert.deepEqual(same.ok && [same.imported, same.known], [1, 2]);
+  const minute = [["13/04/2026 9:05", "Kuningan", 5, 5, ""], ["13/04/2026 9:05", "Kuningan", 5, 5, ""], ["13/04/2026 9:05", "Kuningan", 4, 5, "D"]];
+  const first = await importCsv(minute);
+  assert.deepEqual(first.ok && [first.imported, first.known], [3, 0]);
+  const second = await importCsv([...minute, ["13/04/2026 9:05", "Kuningan", 5, 5, ""]]);
+  assert.deepEqual(second.ok && [second.imported, second.known], [1, 3]);
+});
+
+test("the migration moves stored answers to the month of their timestamp", async () => {
+  const { db, schema } = dbMod;
+  const imported = new Date("2026-12-02T03:00:00Z");
+  const [batch] = await db.insert(schema.surveyBatches).values({ month: "2026-11", fileName: "x", rowCount: 5, importedById: userId, importedAt: imported }).returning();
+  const add = (respondentName: string, at: string, sourceKey: string | null) => db.insert(schema.surveyResponses).values({ batchId: batch.id, branchId: branch.Kuningan, month: "2026-11", submittedAt: new Date(at), scores: { rcp: 5 }, respondentName, sourceKey });
+  await add("sheet, 1 Des 00:10 WIB", "2026-11-30T17:10:00Z", "k1");
+  await add("sheet, 30 Nov 23:50 WIB", "2026-11-30T16:50:00Z", "k2");
+  await add("csv, 1 Des", "2026-12-01T05:00:00Z", null);
+  await add("csv tanpa waktu", "2026-12-02T03:00:01Z", null);
+  await add("csv tanggal terbalik", "2026-02-11T05:00:00Z", null);
+  const { readFile } = await import("node:fs/promises");
+  await db.execute(orm.sql.raw(await readFile("drizzle/0023_survey_month_from_timestamp.sql", "utf8")));
+  assert.deepEqual(Object.fromEntries((await rows()).map((r) => [r.respondentName, r.month])), { "sheet, 1 Des 00:10 WIB": "2026-12", "sheet, 30 Nov 23:50 WIB": "2026-11", "csv, 1 Des": "2026-12", "csv tanpa waktu": "2026-11", "csv tanggal terbalik": "2026-11" });
 });
 
 test("a run that is cut short goes on where it stopped", async () => {

@@ -6,6 +6,7 @@ import { Fragment, useEffect, useRef, useState, useTransition } from "react";
 import { ErrorNote, Field, Pill, btnCls, cn, inputCls } from "@/components/ui";
 import { SearchSelect } from "@/components/search-select";
 import { useI18n } from "@/i18n/client";
+import { monthLabel } from "@/lib/period";
 import { ASPECT_NAMES, SURVEY_TAGS, aspectColors } from "@/lib/survey";
 import { runWorkbookSync, type BookProgress } from "@/lib/survey-sync-client";
 import {
@@ -13,36 +14,66 @@ import {
   connectWorkbookAction,
   deleteSurveyBatchAction,
   disconnectWorkbookAction,
-  importSurveyAction,
   nameTabAction,
   syncSurveySheetAction,
   tagSurveyAction,
 } from "@/server/actions/surveys";
 
-export function SurveyImport({ month, monthText }: { month: string; monthText: string }) {
-  const { t } = useI18n();
+type ImportResult = { ok: true; imported: number; known: number; skipped: number; noTime: number; unknown: string[]; months: Record<string, number> } | { ok: false; error: string };
+
+/** What one request can carry. */
+const MAX_SENT = 4_000_000;
+
+/** Sends the file packed: a year of answers is too large for one request otherwise. */
+async function sendCsv(file: File): Promise<ImportResult> {
+  const packed = typeof CompressionStream === "function";
+  const body = packed ? await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob() : file;
+  if (body.size > MAX_SENT) return { ok: false, error: "survey.errFile" };
+  const form = new FormData();
+  form.append("file", body, file.name);
+  if (packed) form.append("packed", "gzip");
+  const res = await fetch("/api/surveys/import", { method: "POST", body: form }).catch(() => null);
+  return (await res?.json().catch(() => null)) ?? { ok: false, error: res ? "common.failed" : "common.offline" };
+}
+
+export function SurveyImport() {
+  const { t, locale } = useI18n();
   const router = useRouter();
-  const [busy, start] = useTransition();
+  // A plain state: in a transition the form would stay as it was until the page has been refreshed.
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [file, setFile] = useState<File | null>(null);
-  const run = () => {
+  const run = async () => {
     if (!file) return;
-    start(async () => {
-      const text = await file.text();
-      const res = await importSurveyAction(month, file.name, text);
-      if (!res.ok) return setMsg({ ok: false, text: t(res.error) });
-      setMsg({
-        ok: true,
-        text: t("survey.imported", { n: res.imported, skip: res.skipped }) + (res.unknown.length ? ` ${t("survey.unknownBranches", { list: res.unknown.join(", ") })}` : ""),
-      });
-      setFile(null);
-      router.refresh();
+    setBusy(true);
+    const res = await sendCsv(file);
+    setBusy(false);
+    if (!res.ok) return setMsg({ ok: false, text: t(res.error) });
+    const num = (n: number) => n.toLocaleString(locale === "id" ? "id-ID" : "en-US");
+    // Month by month, so dates that were read the wrong way round are noticed.
+    const months = Object.entries(res.months).map(([m, n]) => `${monthLabel(m, locale, true)} ${m.slice(0, 4)}: ${num(n)}`);
+    setMsg({
+      ok: true,
+      text: [
+        t("survey.imported", { n: num(res.imported) }) + (months.length ? ` (${months.join(" · ")})` : ""),
+        res.known ? t("survey.importKnown", { n: num(res.known) }) : "",
+        res.noTime ? t("survey.importNoTime", { n: num(res.noTime) }) : "",
+        res.skipped ? t("survey.importSkipped", { n: num(res.skipped) }) : "",
+        res.unknown.length ? t("survey.unknownBranches", { list: res.unknown.join(", ") }) : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
     });
+    setFile(null);
+    if (input.current) input.current.value = "";
+    router.refresh();
   };
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2.5">
         <input
+          ref={input}
           type="file"
           accept=".csv,text/csv"
           aria-label={t("survey.file")}
@@ -53,7 +84,7 @@ export function SurveyImport({ month, monthText }: { month: string; monthText: s
           }}
         />
         <button type="button" className={btnCls("primary", "sm")} disabled={!file || busy} onClick={run}>
-          {busy ? t("common.saving") : t("survey.importBtn", { month: monthText })}
+          {busy ? t("common.saving") : t("survey.importBtn")}
         </button>
       </div>
       {msg ? msg.ok ? <span className="text-[13px] font-semibold text-ok">{msg.text}</span> : <ErrorNote>{msg.text}</ErrorNote> : null}

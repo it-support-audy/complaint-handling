@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { and, eq, gte, inArray, like, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { monthKey, shiftMonth } from "@/lib/period";
+import { monthKey, monthRange, shiftMonth } from "@/lib/period";
 import { branchMatcher, formColumns, isRecapTab, nameKey, readTab, tabMonth, tabTitle, type TabRow } from "@/lib/survey-tabs";
 import { askGoogle } from "./google-api";
 import { classify, getIntegrations, isState, saveIntegrations, type GoogleError, type TestState } from "./integrations";
 import { open, seal } from "./secret-box";
 
 /**
- * Copies survey answers from Google spreadsheets with one tab per branch and month.
+ * Copies survey answers from Google spreadsheets with one tab per branch, for a month or for a year.
+ *  - The month an answer counts for is that of its timestamp (WIB), whatever the tab is called.
  *  - Any number of spreadsheets can be connected (one per year, one per month, …). They are read with
  *    the Google account connected in Integrations, so they never have to be shared by link.
  *  - Answers are copied into the database and stay there: a row, a tab, the spreadsheet or the
@@ -26,7 +27,7 @@ const NAMES_KEY = "surveyTabNames";
 /** Tabs per request, and requests at a time. */
 const TABS = 20;
 const PARALLEL = 3;
-/** Group of tabs whose month is in no title; it then follows from the answers. */
+/** Tabs whose title names no month, such as one tab for a whole year. They are read in parts: "?1", "?2", … */
 const NO_MONTH = "?";
 export const SKIP_TAB = "skip";
 
@@ -39,10 +40,16 @@ export type Workbook = {
   lastAdded: number;
   /** Text key of what went wrong last time. */
   lastError: string | null;
-  /** Answers per month as read last time; a month that is not in here was never read. */
+  /** Answers per group of tabs (month in the title, or a part of the tabs without one) as read last time; one that is not in here was never read. */
   counts: Record<string, number>;
-  /** Months that still have to be read (again). */
+  /** Months the answers of each group were given in. */
+  months?: Record<string, string[]>;
+  /** Groups that still have to be read (again). */
   pending: string[];
+  /** Tabs without a month of which every answer was stored once; after that only recent ones are compared. */
+  whole?: string[];
+  /** Last time nothing was left to read. */
+  okAt?: string;
   /** Tabs with answers of an unknown branch: name → months. */
   unknown: Record<string, string[]>;
 };
@@ -217,7 +224,8 @@ async function store(answers: Answer[], batchName: string, byUserId: string): Pr
   const find = (a: Answer) => {
     const t = a.submittedAt.getTime();
     const sec = Math.floor(t / 1000) * 1000;
-    const hit = exact.get(`${a.branchId} ${t}`) ?? whole.get(`${a.branchId} ${sec}`) ?? whole.get(`${a.branchId} ${sec + 1000}`);
+    // Without a fraction there is nothing to round: one second later is another patient.
+    const hit = exact.get(`${a.branchId} ${t}`) ?? (t % 1000 ? (whole.get(`${a.branchId} ${sec}`) ?? whole.get(`${a.branchId} ${sec + 1000}`)) : undefined);
     return hit && !used.has(hit.id) ? hit : undefined;
   };
   const fresh = new Map<string, Answer>();
@@ -230,11 +238,12 @@ async function store(answers: Answer[], batchName: string, byUserId: string): Pr
     }
     used.add(h.id);
     const next: Stored = { ...h, scores: { ...h.scores, ...a.scores } };
+    next.month = a.month;
     // An emptied cell does not erase what is stored.
     for (const k of TEXTS) next[k] = a[k] ?? h[k];
     if (!h.tag) Object.assign(next, { tag: a.tag, aspect: a.tag ? a.aspect : h.aspect });
     else if (h.tag === a.tag) next.aspect = h.aspect ?? a.aspect;
-    if (Object.keys(next.scores).some((u) => next.scores[u] !== h.scores[u]) || [...TEXTS, "tag" as const, "aspect" as const].some((k) => next[k] !== h[k])) changed.push(next);
+    if (next.month !== h.month || Object.keys(next.scores).some((u) => next.scores[u] !== h.scores[u]) || [...TEXTS, "tag" as const, "aspect" as const].some((k) => next[k] !== h[k])) changed.push(next);
   }
   let added = 0;
   await db.transaction(async (tx) => {
@@ -260,6 +269,7 @@ async function store(answers: Answer[], batchName: string, byUserId: string): Pr
         .onConflictDoUpdate({
           target: surveyResponses.id,
           set: {
+            month: sql`excluded.month`,
             scores: sql`excluded.scores`,
             doctorName: sql`excluded.doctor_name`,
             comment: sql`excluded.comment`,
@@ -276,20 +286,13 @@ async function store(answers: Answer[], batchName: string, byUserId: string): Pr
   return { added, updated: changed.length };
 }
 
-/** The month most answers were given in, for tabs whose month is in no title. */
-function usualMonth(rows: TabRow[]): string {
-  const n = new Map<string, number>();
-  for (const r of rows) n.set(monthKey(r.submittedAt), (n.get(monthKey(r.submittedAt)) ?? 0) + 1);
-  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? monthKey();
-}
-
 export type BookSync = { ok: true; added: number; updated: number; left: number } | { ok: false; error: string };
 
 /**
- * Reads one spreadsheet, newest month first, until `budgetMs` is used up; `left` months are read by
- * the next call.
- *  - auto: this month, last month, and months never read.
- *  - full: every month again.
+ * Reads one spreadsheet, newest month first, until `budgetMs` is used up; `left` groups of tabs are
+ * read by the next call.
+ *  - auto: this month, last month, what was never read, and the recent answers in tabs of a whole year.
+ *  - full: every answer again.
  *  - rest: only what an earlier call left.
  */
 export async function syncWorkbook(id: string, mode: "auto" | "full" | "rest", budgetMs: number): Promise<BookSync> {
@@ -321,6 +324,9 @@ export async function syncWorkbook(id: string, mode: "auto" | "full" | "rest", b
     const key = tabMonth(tab, book.title) ?? NO_MONTH;
     groups.set(key, [...(groups.get(key) ?? []), { tab, branchId }]);
   }
+  const yearly = groups.get(NO_MONTH) ?? [];
+  groups.delete(NO_MONTH);
+  for (let i = 0; i < yearly.length; i += TABS) groups.set(`${NO_MONTH}${i / TABS + 1}`, yearly.slice(i, i + TABS));
   let unknown = w.unknown;
   if (mode !== "rest" || !w.syncedAt) {
     const heads = await readTabs(account.refresh, id, strange, "!1:1");
@@ -333,12 +339,16 @@ export async function syncWorkbook(id: string, mode: "auto" | "full" | "rest", b
     });
   }
 
-  const recent = shiftMonth(monthKey(), -1);
+  const isYearly = (key: string) => key.startsWith(NO_MONTH);
+  // Counted from the last run that got everything, so a connection that was broken for months misses nothing.
+  const recent = shiftMonth(monthKey(w.okAt ? new Date(w.okAt) : undefined), -1);
+  const whole = new Set(mode === "full" ? [] : w.whole);
   const due = [...groups.keys()]
-    .filter((m) => w.pending.includes(m) || (mode === "full" ? true : mode === "auto" ? m === NO_MONTH || m >= recent || !(m in w.counts) : false))
+    .filter((m) => w.pending.includes(m) || (isYearly(m) && w.pending.includes(NO_MONTH)) || (mode === "full" ? true : mode === "auto" ? isYearly(m) || m >= recent || !(m in w.counts) : false))
     .sort()
     .reverse();
-  await patchWorkbook(id, () => ({ title: book.title, unknown, pending: due }));
+  const current = <T,>(o: Record<string, T> = {}) => Object.fromEntries(Object.entries(o).filter(([k]) => !isYearly(k) || groups.has(k)));
+  await patchWorkbook(id, (now) => ({ title: book.title, unknown, pending: due, whole: [...whole], counts: current(now.counts), months: current(now.months) }));
   let added = 0;
   let updated = 0;
   let left = due.length;
@@ -347,18 +357,21 @@ export async function syncWorkbook(id: string, mode: "auto" | "full" | "rest", b
     const tabs = groups.get(month)!;
     const values = await readTabs(account.refresh, id, tabs.map((t) => t.tab));
     if ("error" in values) return stop(values.error);
-    const answers = tabs.flatMap(({ branchId }, i) => {
-      const rows = readTab(values[i])?.rows ?? [];
-      const key = month === NO_MONTH ? usualMonth(rows) : month;
-      return rows.map((r) => ({ ...r, branchId, month: key }));
-    });
-    const r = await store(answers, `${book.title} · Google Sheets`.slice(0, 200), w.byUserId);
+    const answers = tabs.flatMap(({ tab, branchId }, i) => (readTab(values[i])?.rows ?? []).map((r) => ({ ...r, branchId, month: monthKey(r.submittedAt), tab })));
+    // A year is tens of thousands of answers: once stored, the older ones are left alone until "full".
+    const news = isYearly(month) ? answers.filter((a) => !whole.has(a.tab) || a.submittedAt >= monthRange(recent)[0]) : answers;
+    const r = await store(news, `${book.title} · Google Sheets`.slice(0, 200), w.byUserId);
     added += r.added;
     updated += r.updated;
     left--;
-    await patchWorkbook(id, (now) => ({ counts: { ...now.counts, [month]: answers.length }, pending: now.pending.filter((m) => m !== month) }));
+    await patchWorkbook(id, (now) => ({
+      counts: { ...now.counts, [month]: answers.length },
+      months: { ...now.months, [month]: [...new Set(answers.map((a) => a.month))].sort() },
+      pending: now.pending.filter((m) => m !== month),
+      whole: isYearly(month) ? [...new Set([...(now.whole ?? []), ...tabs.map((t) => t.tab)])] : now.whole,
+    }));
   }
-  await patchWorkbook(id, (now) => ({ syncedAt: new Date().toISOString(), lastError: null, lastAdded: mode === "rest" ? now.lastAdded + added : added }));
+  await patchWorkbook(id, (now) => ({ syncedAt: new Date().toISOString(), ...(left ? {} : { okAt: new Date().toISOString() }), lastError: null, lastAdded: mode === "rest" ? now.lastAdded + added : added }));
   return { ok: true, added, updated, left };
 }
 
@@ -379,8 +392,8 @@ export async function syncWorkbooks(mode: "auto" | "full" | "rest", budgetMs: nu
   const deadline = Date.now() + budgetMs;
   const sum = { added: 0, updated: 0, left: 0, error: null as string | null };
   const due = (await listWorkbooks()).filter((w) => (mode === "rest" ? w.pending.length : !staleMs || w.pending.length || !w.syncedAt || Date.now() - new Date(w.syncedAt).getTime() > staleMs));
-  // Marked first, so that several open pages do not all read at once. "Every month" is noted for the calls that follow.
-  for (const w of due) await patchWorkbook(w.id, (now) => ({ ...(mode === "auto" ? { syncedAt: new Date().toISOString() } : {}), ...(mode === "full" ? { pending: [...new Set([...now.pending, ...Object.keys(now.counts)])] } : {}) }));
+  // Marked first, so that several open pages do not all read at once. "Everything" is noted for the calls that follow.
+  for (const w of due) await patchWorkbook(w.id, (now) => ({ ...(mode === "auto" ? { syncedAt: new Date().toISOString() } : {}), ...(mode === "full" ? { pending: [...new Set([...now.pending, ...Object.keys(now.counts)])], whole: [] } : {}) }));
   for (const w of due) {
     if (Date.now() > deadline) {
       sum.left++;

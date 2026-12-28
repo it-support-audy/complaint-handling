@@ -4,47 +4,14 @@ import { revalidatePath } from "next/cache";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { parseCsv } from "@/lib/csv";
-import { MONTH_RE } from "@/lib/period";
 import { ASPECT_NAMES, SURVEY_TAGS } from "@/lib/survey";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
 import { actionUser } from "@/server/session";
-import { SHEET_STALE_MS, listSheetSettings, parseSurveyRows, saveSheetSetting, sheetCsvUrl, syncSurveySheet, type SheetSetting } from "@/server/survey-sheet";
+import { SHEET_STALE_MS, listSheetSettings, saveSheetSetting, sheetCsvUrl, syncSurveySheet, type SheetSetting } from "@/server/survey-sheet";
 import { SKIP_TAB, connectWorkbook, nameTab, removeWorkbook, workbookId } from "@/server/survey-workbook";
 
 const { branches, surveyBatches, surveyResponses } = schema;
-const MAX_CSV = 3_000_000;
-
-export async function importSurveyAction(
-  month: string,
-  fileName: string,
-  text: string,
-): Promise<ActionResult<{ imported: number; skipped: number; unknown: string[] }>> {
-  return guarded(async () => {
-    const me = await actionUser("surveySheet", "C");
-    if (!MONTH_RE.test(month) || text.length > MAX_CSV) return fail("survey.errFile");
-    const rows = parseCsv(text);
-    if (rows.length < 2) return fail("survey.errEmpty");
-    const parsed = await parseSurveyRows(rows.slice(0, 5001), month);
-    if (!parsed.ok) return fail(parsed.error);
-    // A CSV import has no row identity: the fingerprint is only for sheet sync.
-    const values = parsed.values.map((v) => ({ ...v, sourceKey: null }));
-    if (!values.length) return fail("survey.errNoRows");
-    await db.transaction(async (tx) => {
-      const [batch] = await tx
-        .insert(surveyBatches)
-        .values({ month, fileName: fileName.slice(0, 200), rowCount: values.length, importedById: me.id })
-        .returning({ id: surveyBatches.id });
-      for (let i = 0; i < values.length; i += 500) {
-        await tx.insert(surveyResponses).values(values.slice(i, i + 500).map((v) => ({ ...v, batchId: batch.id })));
-      }
-    });
-    await audit(me, "import", "survey", month, { fileName, rows: values.length, skipped: parsed.skipped });
-    revalidatePath("/surveys");
-    return { ok: true, imported: values.length, skipped: parsed.skipped, unknown: parsed.unknown };
-  });
-}
 
 /**
  * Connects (or, with an empty link, disconnects) a Google Sheet of the survey form and syncs it once.
@@ -75,7 +42,7 @@ export async function connectSurveySheetAction(url: string, branchId: string | n
   });
 }
 
-/** Connects a spreadsheet with one tab per branch and reads for up to 25 seconds; the page goes on with the `left` months. */
+/** Connects a spreadsheet with one tab per branch and reads for up to 25 seconds; the page goes on with what is `left`. */
 export async function connectWorkbookAction(url: string): Promise<ActionResult<{ added: number; left: number }>> {
   return guarded(async () => {
     const me = await actionUser("surveySheet", "C");

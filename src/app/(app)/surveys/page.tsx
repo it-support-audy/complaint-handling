@@ -40,8 +40,6 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const allowed = await branchesForUser(user);
   const allowedIds = allowed.map((b) => b.id);
   const sl = parseSlicer(sp, allowedIds);
-  // A single month is still needed for the CSV import target: the last month picked.
-  const month = sl.keys[sl.keys.length - 1] ?? monthKey();
   const thisYear = Number(monthKey().slice(0, 4));
   const meta = allowedIds.length
     ? await db
@@ -160,15 +158,17 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
             booksStale={booksStale}
             account={{ connected: Boolean(account), email: account?.email ?? null, canConnect: can(perms, "integGbp", "V") }}
             books={books.map((w) => {
-              const months = Object.keys(w.counts).filter((m) => w.counts[m]);
-              const total = months.reduce((n, m) => n + w.counts[m], 0);
+              const groups = Object.keys(w.counts).filter((g) => w.counts[g]);
+              const total = groups.reduce((n, g) => n + w.counts[g], 0);
+              // Connections last read before answers followed their timestamp have no months yet, only tabs.
+              const months = new Set(groups.flatMap((g) => w.months?.[g] ?? [g]));
               return {
                 id: w.id,
                 title: w.title,
                 total,
                 error: w.lastError ?? "",
                 pending: w.pending.length,
-                saved: t("survey.bookSaved", { n: total.toLocaleString(locale === "id" ? "id-ID" : "en-US"), m: months.length }),
+                saved: t("survey.bookSaved", { n: total.toLocaleString(locale === "id" ? "id-ID" : "en-US"), m: months.size }),
                 status: w.syncedAt ? t("survey.sheetStatus", { at: fmtDate(new Date(w.syncedAt), locale, true), n: w.lastAdded }) : t("survey.sheetNever"),
                 unknown: Object.entries(w.unknown).map(([name, list]) => ({ name, months: list.map((m) => (m === "?" ? "—" : monthLabel(m, locale, true))).join(", ") })),
               };
@@ -192,7 +192,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                     {t("survey.template")}
                   </a>
                 </div>
-                <SurveyImport month={month} monthText={monthLabel(month, locale)} />
+                <SurveyImport />
               </div>
             </details>
           ) : null}

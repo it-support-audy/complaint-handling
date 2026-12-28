@@ -69,14 +69,27 @@ export function csvResponse(fileName: string, rows: (string | number | null | un
   });
 }
 
+export type DayOrder = "dmy" | "mdy";
+/**
+ * 12/1/2026 is 12 January, or 1 December in a sheet with US settings. One date with a number above 12
+ * tells which of the two a whole column uses; without one it is day first, as in Indonesia.
+ */
+export function dayOrder(cells: string[]): DayOrder {
+  const parts = cells.flatMap((c) => {
+    const m = c.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-]\d{4}/);
+    return m ? [[Number(m[1]), Number(m[2])]] : [];
+  });
+  return !parts.some(([a]) => a > 12) && parts.some(([, b]) => b > 12) ? "mdy" : "dmy";
+}
+
 /** Parse a date cell: 2026-11-28, 28/11/2026, 28/11/2026 14:05:00 or 11/28/2026 (when day > 12 is impossible). */
-export function parseDateCell(v: string): Date | null {
+export function parseDateCell(v: string, order: DayOrder = "dmy"): Date | null {
   const s = v.trim();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (m) return new Date(`${m[1]}-${m[2]}-${m[3]}T${(m[4] ?? "0").padStart(2, "0")}:${m[5] ?? "00"}:${m[6] ?? "00"}+07:00`);
   m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:[ ,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/);
   if (m) {
-    let [d, mo] = [Number(m[1]), Number(m[2])];
+    let [d, mo] = order === "mdy" ? [Number(m[2]), Number(m[1])] : [Number(m[1]), Number(m[2])];
     if (mo > 12 && d <= 12) [d, mo] = [mo, d];
     if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
     const pad = (n: number | string) => String(n).padStart(2, "0");
