@@ -1,14 +1,17 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { readSheet } from "read-excel-file/universal-single-thread";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { parseCsv, headerKey } from "@/lib/csv";
+import { headerKey, parseCsv } from "@/lib/csv";
 import { MONTH_RE } from "@/lib/period";
 import { SOP_KINDS } from "@/lib/raport";
+import { readRespondents, sheetBranch } from "@/lib/raport-file";
 import { audit, fail, guarded, type ActionResult } from "@/server/guard";
 import { branchesForUser } from "@/server/queries";
+import { raportRows } from "@/server/raport";
 import { actionUser } from "@/server/session";
 
 const { raportInputs, perfNotes, surveySamples, completions, sopViolations, notifications, branches, users, complaints, complaintPosts, auditLog } = schema;
@@ -31,42 +34,65 @@ export async function setPatientsAction(branchId: string, m: string, value: numb
   });
 }
 
-/** Import of the number of patients per branch for a month. CSV columns: Cabang (name or code), Jumlah pasien. */
-export async function importPatientsAction(m: string, text: string): Promise<ActionResult<{ imported: number; skipped: number }>> {
+export type PatientsImport = {
+  imported: number;
+  /** Names that are not one of the user's branches. */
+  unknown: string[];
+  /** Branches of which the sheet has another number of complaints than the app; the app's number counts. */
+  differ: { name: string; sheet: number; app: number }[];
+};
+
+/** Import of the number of respondents per branch for a month, from .xlsx or .csv (`file`). */
+export async function importPatientsAction(m: string, form: FormData): Promise<ActionResult<PatientsImport>> {
   return guarded(async () => {
     const me = await actionUser("raportTable", "E");
     const mm = month.parse(m);
-    if (text.length > 1_000_000) return fail("survey.errFile");
-    const rows = parseCsv(text);
-    if (rows.length < 2) return fail("survey.errEmpty");
-    const keys = rows[0].map(headerKey);
-    const idx = (...names: string[]) => keys.findIndex((k) => names.map(headerKey).includes(k));
-    const c = {
-      branch: idx("cabang", "branch", "klinik"),
-      patients: idx("jumlah pasien", "pasien respon", "patients", "total responden", "total respondents"),
-    };
-    if (c.branch < 0 || c.patients < 0) return fail("raport.errCols");
+    const file = form.get("file");
+    if (!(file instanceof File) || file.size > 900_000) return fail("raport.errFile");
+    const rows = await tableOf(file);
+    if (!rows) return fail("raport.errFile");
+    const list = readRespondents(rows);
+    if (!list) return fail("raport.errCols");
     const allowed = await branchesForUser(me);
-    const byKey = new Map(allowed.flatMap((b) => [[b.name.toLowerCase(), b.id] as const, [b.code.toLowerCase(), b.id] as const]));
-    let imported = 0, skipped = 0;
-    for (const r of rows.slice(1, 501)) {
-      const branchId = byKey.get((r[c.branch] ?? "").trim().toLowerCase());
-      const digits = (r[c.patients] ?? "").replace(/[^\d]/g, "");
-      if (!branchId || digits === "") {
-        skipped++;
-        continue;
+    const find = sheetBranch(allowed);
+    const totals = new Map<string, number>();
+    const complaintsOf = new Map<string, number>();
+    const unknown: string[] = [];
+    for (const r of list) {
+      const id = find(r.branch);
+      if (!id) unknown.push(r.branch.slice(0, 80));
+      else if (r.responded !== null) {
+        totals.set(id, r.responded);
+        if (r.complaints !== null) complaintsOf.set(id, r.complaints);
       }
-      const total = Math.min(100_000, Number(digits));
+    }
+    if (totals.size)
       await db
         .insert(raportInputs)
-        .values({ branchId, month: mm, total, updatedById: me.id })
-        .onConflictDoUpdate({ target: [raportInputs.branchId, raportInputs.month], set: { total, updatedById: me.id } });
-      imported++;
-    }
-    await audit(me, "import", "raport_patients", mm, { imported, skipped });
+        .values([...totals].map(([branchId, total]) => ({ branchId, month: mm, total, updatedById: me.id })))
+        .onConflictDoUpdate({ target: [raportInputs.branchId, raportInputs.month], set: { total: sql`excluded.total`, updatedById: me.id } });
+    const now = complaintsOf.size ? await raportRows(mm, [...complaintsOf.keys()]) : [];
+    const differ = now
+      .map((r) => ({ name: r.name, sheet: complaintsOf.get(r.id)!, app: r.complaints }))
+      .filter((r) => r.sheet !== r.app)
+      .sort((x, y) => x.name.localeCompare(y.name));
+    await audit(me, "import", "raport_patients", mm, { imported: totals.size, skipped: list.length - totals.size });
     revalidatePath("/raport");
-    return { ok: true, imported, skipped };
+    return { ok: true, imported: totals.size, unknown, differ };
   });
+}
+
+/** Cells of the first sheet of an .xlsx, or of a .csv; null when the file cannot be read. */
+async function tableOf(file: File): Promise<unknown[][] | null> {
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  // .xlsx is a zip ("PK"); the old .xls starts with D0 CF.
+  if (head[0] === 0xd0 && head[1] === 0xcf) return null;
+  if (head[0] !== 0x50 || head[1] !== 0x4b) return parseCsv(await file.text());
+  try {
+    return await readSheet(file);
+  } catch {
+    return null;
+  }
 }
 
 /** Sends every branch SPV, PIC and Area Manager a notification that the raport is ready. */

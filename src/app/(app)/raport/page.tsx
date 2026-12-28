@@ -7,6 +7,7 @@ import { getI18n } from "@/i18n/server";
 import { list } from "@/i18n/shared";
 import { dayKey, insightParams, monthLabel, raportWindow, windowMonths } from "@/lib/period";
 import { queryOf, readBranches } from "@/lib/branch-filter";
+import { satisfaction } from "@/lib/raport";
 import { can, hasCards, type ModuleKey } from "@/lib/rbac";
 import { branchesForUser } from "@/server/queries";
 import { hasRaport, raportPeriod, spvBoards } from "@/server/raport";
@@ -35,12 +36,16 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
   const [all, spv] = await Promise.all([raportPeriod(keys, ids), spvBoards(keys, ids)]);
   const rows = picked ? all : all.filter(hasRaport);
   const dec = (n: number, d = 2) => (locale === "id" ? n.toFixed(d).replace(".", ",") : n.toFixed(d));
+  const int = (n: number) => n.toLocaleString(locale === "id" ? "id-ID" : "en-US");
   const avgPsi = rows.length ? rows.reduce((a, r) => a + r.psi, 0) / rows.length : 0;
+  // All branches together, with the same formula as each branch.
+  const sum = { patients: rows.reduce((a, r) => a + r.patients, 0), complaints: rows.reduce((a, r) => a + r.complaints, 0) };
+  const total = satisfaction(sum.patients, sum.complaints);
   const kpis = [
     { label: t("raport.k1"), value: rows.length ? dec(avgPsi) : "—", note: t("raport.kn1") },
     { label: t("raport.k2"), value: `${rows.filter((r) => r.points === 40).length} / ${rows.length}`, note: t("raport.kn2") },
     { label: t("raport.k3"), value: rows.filter((r) => r.points === 0).length, note: t("raport.kn3") },
-    { label: t("raport.k4"), value: rows.reduce((a, r) => a + r.complaints, 0), note: t("raport.kn4") },
+    { label: t("raport.k4"), value: sum.complaints, note: t("raport.kn4") },
   ];
   const boards = [
     { title: t("raport.sp1"), hint: t("raport.sp1h"), rows: spv.filter((s) => s.responsive !== null).sort((a, b) => b.responsive! - a.responsive!), v: (s: (typeof spv)[number]) => `${s.responsive}%` },
@@ -86,11 +91,11 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
             {canEdit ? <NotifyButton month={month} summaries={rows.map((r) => ({ branchId: r.id, text: `PSI ${dec(r.psi)} · ${r.points} ${t("raport.pts")}` }))} /> : null}
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1200px] border-collapse text-[13px]">
+            <table className="w-full min-w-[1020px] border-collapse text-[13px]">
               <thead>
                 <tr className="border-b border-line text-left text-xs text-muted">
-                  {["cBranch", "cTarget", "cLink", "cPat", "cPos", "cHandling", "cLinkS", "cPosS", "cHandS", "cPsi", "cStd", "cCompl"].map((k) => (
-                    <th key={k} className={cn("px-2 py-2 font-bold", k !== "cBranch" && "text-center")}>
+                  {["cBranch", "cTarget", "cLink", "cPat", "cCompl", "cPos", "cPosPct", "cHandling", "cLinkS", "cPosS", "cHandS", "cPsi", "cStd"].map((k) => (
+                    <th key={k} className={cn("px-1.5 py-2 font-bold", k !== "cBranch" && "text-center")}>
                       {t(`raport.${k}`)}
                     </th>
                   ))}
@@ -99,20 +104,19 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id} className="border-b border-[#EEF4F5]">
-                    <td className="px-2 py-2 font-bold">{r.name}</td>
-                    <td className="px-2 py-2 text-center">{dec(r.target)}</td>
-                    <td className="px-2 py-2 text-center">
+                    <td className="px-1.5 py-2 font-bold">{r.name}</td>
+                    <td className="px-1.5 py-2 text-center">{dec(r.target)}</td>
+                    <td className="px-1.5 py-2 text-center">
                       {r.link === null ? "—" : dec(r.link)} <span className="text-xs text-muted">· {Math.round(r.la * 100)}%</span>
                       <span className="block text-[11px] text-muted">{t("raport.answers", { n: r.answers })}</span>
                     </td>
-                    <td className="px-2 py-2 text-center">
+                    <td className="px-1.5 py-2 text-center">
                       {canEdit ? <PatientsInput key={`${month}-${r.patients}-${r.typed}`} branchId={r.id} month={month} value={r.patients} typed={r.typed} /> : r.patients}
                     </td>
-                    <td className="px-2 py-2 text-center">
-                      {r.positive} <span className="text-xs text-muted">· {Math.round(r.pa * 100)}%</span>
-                      <span className="block text-[11px] whitespace-nowrap text-muted">{t("raport.minus", { n: r.patients, c: r.complaints })}</span>
-                    </td>
-                    <td className="px-2 py-2 text-center">
+                    <td className="px-1.5 py-2 text-center">{r.complaints}</td>
+                    <td className="px-1.5 py-2 text-center">{r.positive}</td>
+                    <td className="px-1.5 py-2 text-center font-bold">{dec(r.pa * 100)}%</td>
+                    <td className="px-1.5 py-2 text-center">
                       {r.handling === null ? (
                         <>
                           100%<span className="block text-[11px] text-muted">{t("raport.noCase")}</span>
@@ -121,17 +125,30 @@ export default async function RaportPage({ searchParams }: { searchParams: Promi
                         `${dec(r.handling, 1)}%`
                       )}
                     </td>
-                    <td className="px-2 py-2 text-center">{dec(r.linkS)}</td>
-                    <td className="px-2 py-2 text-center">{dec(r.posS)}</td>
-                    <td className="px-2 py-2 text-center">{dec(r.handS)}</td>
-                    <td className="px-2 py-2 text-center font-extrabold">{dec(r.psi)}</td>
-                    <td className="px-2 py-2 text-center">
+                    <td className="px-1.5 py-2 text-center">{dec(r.linkS)}</td>
+                    <td className="px-1.5 py-2 text-center">{dec(r.posS)}</td>
+                    <td className="px-1.5 py-2 text-center">{dec(r.handS)}</td>
+                    <td className="px-1.5 py-2 text-center font-extrabold">{dec(r.psi)}</td>
+                    <td className="px-1.5 py-2 text-center">
                       <span className={cn("inline-block min-w-9 rounded-full px-2.5 py-0.5 text-xs font-extrabold", PT_CLS[r.points])}>{r.points}</span>
                     </td>
-                    <td className="px-2 py-2 text-center">{r.complaints}</td>
                   </tr>
                 ))}
               </tbody>
+              {rows.length > 1 ? (
+                <tfoot>
+                  <tr className="border-t border-line font-extrabold">
+                    <td className="px-1.5 py-2.5" colSpan={3}>
+                      {t("raport.total", { n: rows.length })}
+                    </td>
+                    <td className="px-1.5 py-2.5 text-center">{int(sum.patients)}</td>
+                    <td className="px-1.5 py-2.5 text-center">{int(sum.complaints)}</td>
+                    <td className="px-1.5 py-2.5 text-center">{int(total.satisfied)}</td>
+                    <td className="px-1.5 py-2.5 text-center">{dec(total.share * 100)}%</td>
+                    <td colSpan={6} />
+                  </tr>
+                </tfoot>
+              ) : null}
             </table>
           </div>
         </Card>
