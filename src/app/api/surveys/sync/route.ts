@@ -9,9 +9,9 @@ export const maxDuration = 120;
 /**
  * Reads the connected survey spreadsheets for up to 40 seconds. A route and not a server action,
  * because actions of one page run one after another: saving a label would have to wait for it.
- *  - `{}`: automatic, spreadsheets that are stale, recent months only.
- *  - `{ mode: "full" }`: started by hand, every month again.
- *  - `{ mode: "rest" }`: continues while the answer before had months `left`.
+ *  - `{}`: automatic, spreadsheets that are stale, recent answers only.
+ *  - `{ mode: "full" }`: started by hand, every answer again.
+ *  - `{ mode: "rest" }`: continues while the answer before had something `left`.
  */
 export async function POST(request: Request) {
   const perms = (await getCurrentUser())?.role.permissions;

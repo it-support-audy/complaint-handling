@@ -1,9 +1,10 @@
-import { headerKey, parseDateCell } from "./csv";
+import { dayOrder, headerKey, parseDateCell, type DayOrder } from "./csv";
 import { ASPECT_NAMES, SURVEY_UNITS, matchColumns, type SurveyTag, type SurveyUnit } from "./survey";
 
 /**
- * Reads the survey workbook of the Google Forms: one tab per branch and month, titled
- * "Kuningan (Desember 2026)", with the questions as column titles.
+ * Reads the survey workbook of the Google Forms, with the questions as column titles: one tab per
+ * branch and month, "Kuningan (Desember 2026)", or one per branch for a whole year, "Kuningan".
+ * The title tells the branch. The month of an answer is that of its timestamp, never of the tab.
  */
 
 /* ---------------- Tab titles ---------------- */
@@ -28,18 +29,30 @@ const monthNo = (word: string) => {
 };
 const yearOf = (digits: string | undefined) => (!digits ? null : digits.length === 4 ? Number(digits) : digits.length === 2 && Number(digits) >= 24 ? 2000 + Number(digits) : null);
 
+const SEP = "[\\s([_–-]+";
+const WHOLE_YEAR = new RegExp(`^(.*?)${SEP}(20\\d\\d)\\s*[)\\]]?$`);
+const SPAN = new RegExp(`^(.*?)${SEP}(\\p{L}{3,9})\\.?\\s*(?:-|–|s/d|sd|sampai)\\s*(\\p{L}{3,9})\\.?\\s*(20\\d\\d)?\\s*[)\\]]?$`, "u");
+
 /** "Kuningan (Desember 2026)" → branch name, month and year; what the title does not say is null. */
 export function tabTitle(title: string): { name: string; month: number | null; year: number | null } {
+  // "Kuningan (Jan - Des 2026)" and "Kuningan 2026": more than one month.
+  const span = title.trim().match(SPAN);
+  if (span && monthNo(span[2]) && monthNo(span[3])) return { name: span[1].trim(), month: null, year: yearOf(span[4]) };
+  const whole = title.trim().match(WHOLE_YEAR);
+  if (whole && !monthNo(whole[1].match(/\p{L}{3,9}$/u)?.[0] ?? "")) return { name: whole[1].trim(), month: null, year: Number(whole[2]) };
   const m = title.trim().match(/^(.*?)[\s([_–-]+(\p{L}{3,9})\.?\s*['’]?(\d{1,4})?\s*[)\]]?$/u);
   const month = m ? monthNo(m[2]) : 0;
   return m && month ? { name: m[1].trim(), month, year: yearOf(m[3]) } : { name: title.trim(), month: null, year: null };
 }
 
-/** YYYY-MM of a tab: from its own title, else from the title of the spreadsheet, else null. */
+/**
+ * YYYY-MM of a tab: from its own title, else from the title of the spreadsheet, else null. It only says
+ * which tabs can still get answers; a tab of more than one month is null.
+ */
 export function tabMonth(title: string, bookTitle: string): string | null {
   const t = tabTitle(title);
-  const words = bookTitle.match(/\p{L}{3,9}/gu) ?? [];
-  const month = t.month ?? (words.map(monthNo).find(Boolean) || null);
+  const named = [...new Set((bookTitle.match(/\p{L}{3,9}/gu) ?? []).map(monthNo).filter(Boolean))];
+  const month = t.month ?? (named.length === 1 ? named[0] : null);
   const year = t.year ?? (Number(bookTitle.match(/20\d\d/)?.[0]) || null);
   return month && year ? `${year}-${String(month).padStart(2, "0")}` : null;
 }
@@ -133,9 +146,9 @@ export function formColumns(header: unknown[]): Partial<Record<Col, number>> | n
 /* ---------------- Cells ---------------- */
 
 /** Google Sheets counts days since 30 December 1899, in the clock time shown in the sheet (WIB). */
-export function cellDate(v: unknown): Date | null {
+export function cellDate(v: unknown, order?: DayOrder): Date | null {
   if (typeof v === "number") return v > 40_000 && v < 80_000 ? new Date(Math.round((v - 25_569) * 86_400_000) - 7 * 3_600_000) : null;
-  return typeof v === "string" && v.trim() ? parseDateCell(v) : null;
+  return typeof v === "string" && v.trim() ? parseDateCell(v, order) : null;
 }
 
 /** "Budi Santoso 0812-3456-7890" (one free text field) → name and phone number. */
@@ -194,6 +207,7 @@ export function readTab(values: unknown[][]): { rows: TabRow[]; skipped: number 
   const cut = (v: unknown, n: number) => text(v).slice(0, n) || null;
   const rows: TabRow[] = [];
   let skipped = 0;
+  const order = dayOrder(values.slice(1).map((r) => cell(r, "timestamp")).filter((v) => typeof v === "string"));
   for (const r of values.slice(1)) {
     const scores: Record<string, number> = {};
     for (const u of SURVEY_UNITS) {
@@ -201,7 +215,7 @@ export function readTab(values: unknown[][]): { rows: TabRow[]; skipped: number 
       const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v.replace(",", ".")) : NaN;
       if (n >= 1 && n <= 5) scores[u] = Math.round(n * 100) / 100;
     }
-    const submittedAt = cellDate(cell(r, "timestamp"));
+    const submittedAt = cellDate(cell(r, "timestamp"), order);
     const any = Object.keys(scores).length > 0;
     if (!submittedAt || !any) {
       if (any || submittedAt) skipped++;
