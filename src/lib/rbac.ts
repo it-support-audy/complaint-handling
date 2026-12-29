@@ -184,5 +184,11 @@ export function approverFor(total: number): keyof typeof COMP_APPROVER_ROLE {
 /** Only this role may correct a handling score by hand. */
 export const SCORE_EDITOR_ROLE = "head";
 
+/**
+ * Only these roles see their reply times between branch and management on My cases. A role made in the
+ * app gets a key of its own (see saveRoleAction), so new roles do not see them.
+ */
+export const canSeeReplyFlows = (roleKey: string) => ["it", "patrel", "asman", "head", "spvp"].includes(roleKey);
+
 /** Only this role may delete a complaint. */
 export const COMPLAINT_DELETE_ROLE = "it";
