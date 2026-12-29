@@ -86,6 +86,7 @@ const en: Dict = {
     submit: "Sign in",
     invalid: "Wrong email or password, or the account is inactive.",
     locked: "Too many failed sign-in attempts. Try again in 15 minutes or contact the admin.",
+    idle: "You were signed out after {n} hours without activity. Please sign in again.",
   },
   enums: {
     rootCause: { people: "People", process: "Process", system: "System", communication: "Communication", environment: "Environment", clinical: "Clinical" },

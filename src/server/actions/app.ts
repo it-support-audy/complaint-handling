@@ -34,6 +34,11 @@ export async function logoutAction() {
   await signOut({ redirectTo: "/login" });
 }
 
+/** The same, called by IdleLogout; the login page then says why. */
+export async function idleLogoutAction() {
+  await signOut({ redirectTo: "/login?idle=1" });
+}
+
 export async function setLocaleAction(locale: Locale) {
   (await cookies()).set(LOCALE_COOKIE, locale === "en" ? "en" : "id", {
     path: "/",

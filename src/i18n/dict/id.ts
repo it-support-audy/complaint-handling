@@ -84,6 +84,7 @@ const id = {
     submit: "Masuk",
     invalid: "Email atau kata sandi salah, atau akun nonaktif.",
     locked: "Terlalu banyak percobaan masuk yang gagal. Coba lagi dalam 15 menit atau hubungi admin.",
+    idle: "Anda keluar otomatis karena {n} jam tidak ada aktivitas. Silakan masuk lagi.",
   },
   enums: {
     rootCause: { people: "People", process: "Process", system: "System", communication: "Komunikasi", environment: "Lingkungan", clinical: "Klinis" },

@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
+import { SESSION_SECONDS, SIGN_IN_MS } from "@/lib/idle";
 import { sessionStamp } from "@/server/session-stamp";
 import { clearFailures, clientIp, lockedMinutes, loginKeys, recordFailure } from "@/server/login-limit";
 
@@ -28,7 +29,7 @@ class LockedError extends CredentialsSignin {
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
-  session: { strategy: "jwt", maxAge: 60 * 60 * 12 },
+  session: { strategy: "jwt", maxAge: SESSION_SECONDS },
   pages: { signIn: "/login" },
   providers: [
     Credentials({
@@ -59,8 +60,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (user?.id) {
         token.sub = user.id;
         token.stamp = user.stamp;
+        token.since = Date.now();
       }
-      return token;
+      // Renewing the cookie (see IdleLogout) moves its own end, not the time of the sign-in.
+      if (typeof token.since !== "number") token.since = (token.iat ?? 0) * 1000;
+      return Date.now() - Number(token.since) < SIGN_IN_MS ? token : null;
     },
     session({ session, token }) {
       if (token.sub) session.user.id = token.sub;
