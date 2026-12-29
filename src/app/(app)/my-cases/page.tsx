@@ -9,7 +9,7 @@ import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { rupiah } from "@/lib/domain";
 import { dtf } from "@/lib/intl";
-import { can, hasCards, type ModuleKey } from "@/lib/rbac";
+import { can, canSeeReplyFlows, hasCards, type ModuleKey } from "@/lib/rbac";
 import { activeUsers, fetchComplaints, slaInfo, type ComplaintRow } from "@/server/queries";
 import { avg, frtStats, type FrtFlow } from "@/server/frt";
 import { compensationTodo } from "@/server/compensation";
@@ -31,6 +31,7 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
   const see = (card: ModuleKey) => can(perms, card, "V");
   const canOpen = can(perms, "case", "V");
   const canCallOut = can(perms, "caseMembers", "E");
+  const flows = canSeeReplyFlows(user.role.key);
   const caller = alias(users, "caller");
 
   const [mine, team, recent, calledRows, inbox, invites, people] = await Promise.all([
@@ -314,11 +315,15 @@ export default async function MyCasesPage({ searchParams }: { searchParams: Prom
             <h2 className="m-0 text-base font-extrabold">{t("mine.frtMineTitle")}</h2>
             <span className="text-[13px] text-muted">{t("mine.frtMineHint")}</span>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className={`grid gap-3 ${flows ? "sm:grid-cols-3" : ""}`}>
             {[
               { label: t("mine.myFrt"), v: dur(myFrt), note: t("mine.myCount", { n: mySamples.length, skip: mySkipped }) },
-              { label: t("mine.b2m"), v: dur(myFlow("b2m")), note: t("mine.b2mMine") },
-              { label: t("mine.m2b"), v: dur(myFlow("m2b")), note: t("mine.m2bMine") },
+              ...(flows
+                ? [
+                    { label: t("mine.b2m"), v: dur(myFlow("b2m")), note: t("mine.b2mMine") },
+                    { label: t("mine.m2b"), v: dur(myFlow("m2b")), note: t("mine.m2bMine") },
+                  ]
+                : []),
             ].map((c) => (
               <div key={c.label} className="flex flex-col gap-0.5 rounded-xl bg-canvas p-3">
                 <span className="text-[13px] font-bold">{c.label}</span>
