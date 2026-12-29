@@ -8,7 +8,11 @@ import { getCurrentUser } from "@/server/session";
 
 const { attachments } = schema;
 
-const bad = (error: string, status = 400) => Response.json({ error }, { status });
+// Streaming a chunk to Drive can take a while; give the function room instead of the platform default.
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const bad = (error: string, status = 400, detail?: string) => Response.json(detail ? { error, detail } : { error }, { status });
 
 async function caller() {
   const user = await getCurrentUser();
@@ -35,7 +39,8 @@ export async function POST(request: Request) {
   const session = await startVideoUpload({ name, mime, size, attachmentId: row.id });
   if (!session || "code" in session) {
     await db.delete(attachments).where(eq(attachments.id, row.id));
-    return bad(session ? "files.driveError" : "files.noDrive", session ? 502 : 409);
+    const detail = session ? `${session.code}: ${session.detail}`.slice(0, 180) : undefined;
+    return bad(session ? "files.driveError" : "files.noDrive", session ? 502 : 409, detail);
   }
   return Response.json({ id: row.id, uploadUrl: session.uploadUrl, chunkSize: VIDEO_CHUNK });
 }
@@ -69,7 +74,7 @@ export async function PATCH(request: Request) {
   }
 
   const r = await uploadVideoChunk(uploadUrl, contentRange, chunk);
-  if ("code" in r) return bad("files.driveError", 502);
+  if ("code" in r) return bad("files.driveError", 502, `${r.code}: ${r.detail}`.slice(0, 180));
   if (!r.done) return Response.json({ done: false });
 
   // The resumable session was opened by this server for this row; the file proves it carries that id.
