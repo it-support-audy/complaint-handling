@@ -17,13 +17,14 @@ let orm: typeof import("drizzle-orm");
 let userId = "";
 let caseId = "";
 
-type File = { id: string; name: string; mimeType?: string; parents?: string[]; owner: string; data?: Buffer; trashed?: boolean; drive?: string };
+type File = { id: string; name: string; mimeType?: string; parents?: string[]; owner: string; data?: Buffer; trashed?: boolean; drive?: string; appProperties?: Record<string, string> };
 type Role = "organizer" | "fileOrganizer" | "writer" | "reader";
 const google = {
   files: new Map<string, File>(),
   fail: null as null | ((method: string, url: URL, name: string) => Response | Promise<Response | null> | null),
   /** Who is in the shared drive, and as what. */
   members: {} as Record<string, Role>,
+  sessions: new Map<string, { meta: { name: string; parents: string[]; mimeType?: string; appProperties?: Record<string, string> }; owner: string; drive?: string; buf: Buffer }>(),
   tokens: 0,
   n: 0,
 };
@@ -40,6 +41,29 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const may = (f: File, ...roles: Role[]) => roles.includes(role(f)!);
   const noParent = () => err(403, "Insufficient permissions for the specified parent.", "insufficientParentPermissions");
   if (url.pathname.endsWith("/about")) return Response.json({ user: { emailAddress: `${owner}@audy.test` } });
+  if (url.pathname.startsWith("/upload/") && url.searchParams.get("uploadType") === "resumable" && method === "POST") {
+    const meta = JSON.parse(String(init!.body)) as { name: string; parents: string[]; mimeType?: string; appProperties?: Record<string, string> };
+    const failed = await google.fail?.(method, url, meta.name);
+    if (failed) return failed;
+    const into = google.files.get(meta.parents[0]);
+    if (!into || !role(into)) return err(404, "File not found: .");
+    if (may(into, "reader")) return noParent();
+    const sid = `s${++google.n}`;
+    google.sessions.set(sid, { meta, owner, drive: into.drive, buf: Buffer.alloc(0) });
+    return new Response(null, { status: 200, headers: { Location: `https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=${sid}` } });
+  }
+  if (url.pathname.startsWith("/upload/") && url.searchParams.has("upload_id") && method === "PUT") {
+    const s = google.sessions.get(url.searchParams.get("upload_id")!);
+    if (!s) return err(404, "no session");
+    const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String((init!.headers as Record<string, string>)["Content-Range"]))!;
+    const [, , endS, totalS] = cr;
+    s.buf = Buffer.concat([s.buf, Buffer.from(init!.body as Uint8Array)]);
+    if (Number(endS) + 1 < Number(totalS)) return new Response(null, { status: 308, headers: { Range: `bytes=0-${endS}` } });
+    const id = `f${++google.n}`;
+    google.files.set(id, { id, name: s.meta.name, parents: s.meta.parents, mimeType: s.meta.mimeType, appProperties: s.meta.appProperties, owner: s.owner, data: s.buf, drive: s.drive });
+    google.sessions.delete(url.searchParams.get("upload_id")!);
+    return Response.json({ id, size: String(s.buf.length), mimeType: s.meta.mimeType, md5Checksum: createHash("md5").update(s.buf).digest("hex"), appProperties: s.meta.appProperties });
+  }
   if (url.pathname.startsWith("/upload/")) {
     const raw = init!.body as Buffer;
     const text = raw.toString("latin1");
@@ -81,7 +105,18 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     if (to) Object.assign(f, { parents: [to.id], drive: to.drive });
     Object.assign(f, JSON.parse(String(init!.body)));
   }
-  if (url.searchParams.get("alt") === "media") return new Response(new Uint8Array(f.data!));
+  if (url.searchParams.get("alt") === "media") {
+    const data = new Uint8Array(f.data!);
+    const rangeHeader = (init?.headers as Record<string, string> | undefined)?.Range;
+    const mm = rangeHeader && /bytes=(\d+)-(\d*)/.exec(rangeHeader);
+    if (mm) {
+      const start = Number(mm[1]);
+      const end = mm[2] ? Number(mm[2]) : data.length - 1;
+      const part = data.subarray(start, end + 1);
+      return new Response(part, { status: 206, headers: { "Content-Range": `bytes ${start}-${end}/${data.length}`, "Content-Length": String(part.length) } });
+    }
+    return new Response(data);
+  }
   return Response.json({ id: f.id, name: f.name, mimeType: f.mimeType, trashed: f.trashed ?? false, driveId: f.drive, capabilities: { canAddChildren: !may(f, "reader") } });
 }) as typeof fetch;
 
@@ -137,7 +172,7 @@ test("a file of a case moves to Drive unchanged and can be read again; older and
   const r = await row(f.id);
   assert.equal(r.data, null);
   assert.match(google.files.get(r.driveId!)!.name, /^CMP-\d\d-\d{4} - foto "gigi" 😀\.png$/);
-  assert.deepEqual(Buffer.from(await new Response(await m.openFromDrive(r.driveId!)).arrayBuffer()), Buffer.from(f.data!));
+  assert.deepEqual(Buffer.from(await new Response((await m.openFromDrive(r.driveId!))!.stream).arrayBuffer()), Buffer.from(f.data!));
   assert.deepEqual(await m.driveFiles(), { moved: 1, waiting: 1, waitingBytes: old.size });
   assert.deepEqual(await m.moveFiles({ all: true }), { moved: 1, left: 0, error: null });
   assert.ok((await row(loose.id)).data, "not part of a case yet");
@@ -250,7 +285,7 @@ const FOLDER = "application/vnd.google-apps.folder";
 /** A folder someone made in a shared drive and picked on Google's screen. */
 const sharedFolder = (id = "bersama") => (google.files.set(id, { id, name: "Lampiran komplain", mimeType: FOLDER, owner: "-", drive: "SD" }), id);
 const drive = async () => (await integ.getIntegrations()).drive!;
-const read = async (id: string) => Buffer.from(await new Response(await m.openFromDrive((await row(id)).driveId!)).arrayBuffer()).toString();
+const read = async (id: string) => Buffer.from(await new Response((await m.openFromDrive((await row(id)).driveId!))!.stream).arrayBuffer()).toString();
 
 test("a picked folder in a shared drive takes the new files; earlier ones stay readable and come over with the same id", async () => {
   await connect();
@@ -349,4 +384,35 @@ test("the portal's own folder, dragged to a shared drive by hand, goes on workin
   assert.equal((await m.checkDrive())?.ok, true);
   const d = await drive();
   assert.deepEqual([d.folderId, d.sharedDriveId, google.files.get((await row(g.id)).driveId!)!.drive], [folder, "SD", "SD"]);
+});
+
+test("a video goes to Drive in chunks and is read back, whole and by range", async () => {
+  await connect();
+  const data = Buffer.from("video-" + "x".repeat(500));
+  const attachmentId = "11111111-1111-4111-8111-111111111111";
+  const started = await m.startVideoUpload({ name: "klip.mp4", mime: "video/mp4", size: data.length, attachmentId });
+  assert.ok(started && "uploadUrl" in started);
+  const url = (started as { uploadUrl: string }).uploadUrl;
+  const chunk = 64;
+  let last: Awaited<ReturnType<typeof m.uploadVideoChunk>> = { done: false };
+  for (let off = 0; off < data.length; off += chunk) {
+    const end = Math.min(off + chunk, data.length);
+    last = await m.uploadVideoChunk(url, `bytes ${off}-${end - 1}/${data.length}`, new Uint8Array(data.subarray(off, end)));
+    if (end < data.length) assert.deepEqual(last, { done: false });
+  }
+  assert.ok("done" in last && last.done === true);
+  const file = (last as { done: true; file: { id: string; appProperties?: Record<string, string> } }).file;
+  assert.equal(file.appProperties?.attachmentId, attachmentId);
+  assert.deepEqual(Buffer.from(await new Response((await m.openFromDrive(file.id))!.stream).arrayBuffer()), data);
+  const part = await m.openFromDrive(file.id, "bytes=5-9");
+  assert.ok(part);
+  assert.equal(part!.status, 206);
+  assert.equal(part!.contentRange, `bytes 5-9/${data.length}`);
+  assert.deepEqual(Buffer.from(await new Response(part!.stream).arrayBuffer()), data.subarray(5, 10));
+});
+
+test("a chunk may only ever be sent to a Google upload session", async () => {
+  await connect();
+  const r = await m.uploadVideoChunk("https://evil.example.com/upload/x", "bytes 0-9/10", new Uint8Array(10));
+  assert.ok("code" in r);
 });

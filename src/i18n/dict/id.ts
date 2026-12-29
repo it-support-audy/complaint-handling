@@ -532,8 +532,13 @@ const id = {
   files: {
     attach: "Lampirkan file",
     uploading: "Mengunggah…",
+    uploadingVideo: "Mengunggah video… {pct}%",
     tooBig: "File terlalu besar (maks. 4 MB).",
+    tooBigVideo: "Video terlalu besar (maks. 50 MB).",
     badType: "Hanya JPG, PNG, WEBP, atau PDF.",
+    badTypeVideo: "Video harus MP4, WEBM, atau MOV.",
+    noDrive: "Google Drive belum tersambung. Hubungkan dulu di Master data › Integrasi Google untuk mengunggah video.",
+    driveError: "Gagal mengunggah video ke Google Drive. Coba lagi.",
     title: "Lampiran",
   },
   ai: {

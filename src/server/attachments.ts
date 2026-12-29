@@ -1,11 +1,10 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES, VIDEO_CHUNK } from "@/lib/attach";
 
 const { attachments } = schema;
 
-/** 4 MB: requests to a Vercel function are capped at 4.5 MB. */
-export const MAX_FILE_BYTES = 4 * 1024 * 1024;
-export const MAX_FILES = 5;
+export { MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES, VIDEO_CHUNK };
 
 export type AttachmentInfo = { id: string; name: string; size: number; mime: string };
 

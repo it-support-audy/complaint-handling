@@ -534,8 +534,13 @@ const en: Dict = {
   files: {
     attach: "Attach file",
     uploading: "Uploading…",
+    uploadingVideo: "Uploading video… {pct}%",
     tooBig: "File too large (max. 4 MB).",
+    tooBigVideo: "Video too large (max. 50 MB).",
     badType: "Only JPG, PNG, WEBP or PDF.",
+    badTypeVideo: "Video must be MP4, WEBM or MOV.",
+    noDrive: "Google Drive is not connected. Connect it in Master data › Google integration to upload video.",
+    driveError: "Uploading the video to Google Drive failed. Try again.",
     title: "Attachments",
   },
   ai: {

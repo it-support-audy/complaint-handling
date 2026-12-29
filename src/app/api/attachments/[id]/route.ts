@@ -26,19 +26,36 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return new Response("Not found", { status: 404 });
   }
 
-  // Files in Drive are passed on through here, so they follow the same access rules and never get a public link.
-  const body = file.data ? new Uint8Array(file.data) : file.driveId ? await openFromDrive(file.driveId) : null;
-  if (!body) return new Response("The file could not be read from Google Drive", { status: 502, headers: { "Cache-Control": "no-store" } });
-
   // next.config.ts adds the security headers, with a stricter policy for files.
-  const inline = file.mime.startsWith("image/");
-  return new Response(body, {
-    headers: {
-      "Content-Type": file.mime,
-      "Content-Length": String(file.size),
-      "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, max-age=300",
-    },
-  });
+  const inline = file.mime.startsWith("image/") || file.mime.startsWith("video/");
+  const base: Record<string, string> = {
+    "Content-Type": file.mime,
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    "X-Content-Type-Options": "nosniff",
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, max-age=300",
+  };
+  const range = _request.headers.get("range");
+
+  // Small files (images, PDF) sit in the database; video and relocated files are streamed from Drive.
+  if (file.data) {
+    const buf = new Uint8Array(file.data);
+    const m = range && /^bytes=(\d+)-(\d*)$/.exec(range);
+    if (m) {
+      const start = Number(m[1]);
+      const end = m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1;
+      if (start > end) return new Response("Range Not Satisfiable", { status: 416, headers: { "Content-Range": `bytes */${buf.length}` } });
+      const part = buf.subarray(start, end + 1);
+      return new Response(part, { status: 206, headers: { ...base, "Content-Range": `bytes ${start}-${end}/${buf.length}`, "Content-Length": String(part.length) } });
+    }
+    return new Response(buf, { headers: { ...base, "Content-Length": String(file.size) } });
+  }
+
+  // Files in Drive are passed on through here, so they follow the same access rules and never get a public link.
+  const got = file.driveId ? await openFromDrive(file.driveId, range) : null;
+  if (!got) return new Response("The file could not be read from Google Drive", { status: 502, headers: { "Cache-Control": "no-store" } });
+  if (got.status === 206 && got.contentRange) {
+    return new Response(got.stream, { status: 206, headers: { ...base, "Content-Range": got.contentRange, ...(got.length != null ? { "Content-Length": String(got.length) } : {}) } });
+  }
+  return new Response(got.stream, { headers: { ...base, "Content-Length": String(got.length ?? file.size) } });
 }

@@ -14,3 +14,19 @@ export function fileType(b: Uint8Array): "image/jpeg" | "image/png" | "image/web
   if (new TextDecoder("latin1").decode(b.subarray(0, 1024)).includes("%PDF-")) return "application/pdf";
   return null;
 }
+
+export type VideoMime = "video/mp4" | "video/webm" | "video/quicktime";
+export const VIDEO_MIME: VideoMime[] = ["video/mp4", "video/webm", "video/quicktime"];
+export const isVideoMime = (mime: string): mime is VideoMime => (VIDEO_MIME as string[]).includes(mime);
+
+/**
+ * The video type by its first bytes, or null. Only the formats a browser can play inline:
+ *  - MP4 / M4V / MOV share the ISO base media format: "ftyp" at byte 4, then a brand. "qt" = QuickTime.
+ *  - WebM (Matroska) starts with the EBML marker.
+ * As with fileType(), this ignores the file name, which the browser can get wrong.
+ */
+export function videoType(b: Uint8Array): VideoMime | null {
+  if (starts(b, [0x1a, 0x45, 0xdf, 0xa3])) return "video/webm";
+  if (starts(b, [0x66, 0x74, 0x79, 0x70], 4)) return b[8] === 0x71 && b[9] === 0x74 ? "video/quicktime" : "video/mp4"; // "ftyp", brand "qt"
+  return null;
+}

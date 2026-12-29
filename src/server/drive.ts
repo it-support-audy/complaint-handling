@@ -186,6 +186,69 @@ async function upload(c: { refresh: string; folderId: string }, f: { name: strin
   return ask<{ id: string; md5Checksum?: string }>(c.refresh, `${UPLOAD}?uploadType=multipart&${ALL}&fields=id,md5Checksum`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body });
 }
 
+/** A resumable upload, for large files (video). Returns the session URL the bytes are sent to in chunks. */
+export async function startVideoUpload(meta: { name: string; mime: string; size: number; attachmentId: string }): Promise<{ uploadUrl: string } | TestState | null> {
+  const c = await connection();
+  if (!c) return null;
+  for (const retry of [false, true]) {
+    const t = await googleToken(c.refresh, retry);
+    if (!("token" in t)) return t;
+    let res: Response;
+    try {
+      res = await fetch(`${UPLOAD}?uploadType=resumable&${ALL}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${t.token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": meta.mime, "X-Upload-Content-Length": String(meta.size) },
+        body: JSON.stringify({ name: meta.name, parents: [c.folderId], mimeType: meta.mime, appProperties: { attachmentId: meta.attachmentId } }),
+        signal: AbortSignal.timeout(15_000),
+        cache: "no-store",
+      });
+    } catch {
+      return state(false, "http", "network");
+    }
+    const loc = res.headers.get("location");
+    await res.body?.cancel();
+    if (res.ok && loc) return { uploadUrl: loc };
+    if (res.status === 401 && !retry) continue;
+    return explain(res.status, {});
+  }
+  return null;
+}
+
+/** The session URL from startVideoUpload is a Google capability: a chunk may only ever be sent there. */
+const isUploadSession = (url: string) => {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && (u.hostname === "www.googleapis.com" || u.hostname.endsWith(".googleapis.com")) && u.pathname.startsWith("/upload/");
+  } catch {
+    return false;
+  }
+};
+
+export type ChunkResult = { done: false } | { done: true; file: { id: string; size?: string; mimeType?: string; md5Checksum?: string; appProperties?: Record<string, string> } } | TestState;
+
+/** Sends one chunk to the resumable session. 308 = more to come; a final 200 returns the file. */
+export async function uploadVideoChunk(uploadUrl: string, contentRange: string, chunk: Uint8Array): Promise<ChunkResult> {
+  if (!isUploadSession(uploadUrl)) return state(false, "http", "bad upload url");
+  if (!/^bytes \d+-\d+\/\d+$/.test(contentRange)) return state(false, "http", "bad range");
+  let res: Response;
+  try {
+    // The session URL carries its own credential; no Authorization header is sent.
+    res = await fetch(uploadUrl, { method: "PUT", headers: { "Content-Range": contentRange }, body: Buffer.from(chunk), signal: AbortSignal.timeout(60_000), cache: "no-store" });
+  } catch {
+    return state(false, "http", "network");
+  }
+  if (res.status === 308) {
+    await res.body?.cancel();
+    return { done: false };
+  }
+  if (res.ok) {
+    const file = await res.json().catch(() => null);
+    return file?.id ? { done: true, file } : state(false, "http", "no id");
+  }
+  const body = await res.json().catch(() => ({}));
+  return explain(res.status, body);
+}
+
 /** In a shared drive only a Manager may delete for good. A Content manager can bin it, and Google empties the bin after 30 days. */
 async function remove(refresh: string, driveId: string) {
   const r = await ask(refresh, file(driveId), { method: "DELETE" });
@@ -318,16 +381,21 @@ export async function relocateFiles(budgetMs = 25_000): Promise<{ moved: number;
   return { moved, left, error };
 }
 
-/** The content of a file in Drive, or null when it cannot be read. */
-export async function openFromDrive(driveId: string): Promise<ReadableStream<Uint8Array> | null> {
+export type DriveRead = { stream: ReadableStream<Uint8Array>; status: number; contentRange: string | null; length: number | null };
+
+/** The content of a file in Drive, or null when it cannot be read. With a Range, Google answers 206 for part of it (video seeking). */
+export async function openFromDrive(driveId: string, range?: string | null): Promise<DriveRead | null> {
   const c = await connection();
   if (!c) return null;
   for (const retry of [false, true]) {
     const t = await googleToken(c.refresh, retry);
     if (!("token" in t)) return null;
     try {
-      const res = await fetch(file(driveId, "alt=media"), { headers: { Authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(30_000), cache: "no-store" });
-      if (res.ok) return res.body;
+      const res = await fetch(file(driveId, "alt=media"), { headers: { Authorization: `Bearer ${t.token}`, ...(range ? { Range: range } : {}) }, signal: AbortSignal.timeout(60_000), cache: "no-store" });
+      if (res.ok && res.body) {
+        const len = res.headers.get("content-length");
+        return { stream: res.body, status: res.status, contentRange: res.headers.get("content-range"), length: len ? Number(len) : null };
+      }
       await res.body?.cancel();
       if (res.status === 401 && !retry) continue;
       console.error(`[drive] reading a file failed: HTTP ${res.status}`);
