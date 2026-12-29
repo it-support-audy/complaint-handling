@@ -176,9 +176,14 @@ export const DEFAULT_ROLES: RoleSeed[] = BASE_ROLES.map((r) => ({ ...r, permissi
 /** Role keys that act in the compensation flow. */
 export const COMP_APPROVER_ROLE = { area: "am", patrel: "head", ceo: "mgmt" } as const;
 export const COMP_HANDLER_ROLE = { refund: "fin", voucher: "mkt" } as const;
-/** Example mapping from the prototype: ≤ Rp 1 jt Manager Area · ≤ Rp 5 jt Manager Patrel · above CEO. */
+/** Lowest level that may approve this total: ≤ Rp 1 jt Area Manager · ≤ Rp 5 jt Head of Patrel · above Management. */
 export function approverFor(total: number): keyof typeof COMP_APPROVER_ROLE {
   return total <= 1_000_000 ? "area" : total <= 5_000_000 ? "patrel" : "ceo";
+}
+/** True when the role holds the level this total needs, or a higher one. */
+export function mayApprove(roleKey: string, total: number) {
+  const ladder: string[] = [COMP_APPROVER_ROLE.area, COMP_APPROVER_ROLE.patrel, COMP_APPROVER_ROLE.ceo];
+  return ladder.indexOf(roleKey) >= ladder.indexOf(COMP_APPROVER_ROLE[approverFor(total)]);
 }
 
 /** Only this role may correct a handling score by hand. */

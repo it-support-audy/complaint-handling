@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button, Card, ErrorNote, Field, Modal, Pill, cn, inputCls } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { VOUCHER_TYPES, rupiah, type VoucherType } from "@/lib/domain";
+import { mayApprove } from "@/lib/rbac";
 import { compensationApproversAction, decideCompensationAction, finishCompensationAction, requestCompensationAction } from "@/server/actions/compensation";
 
 export type CompItem = {
@@ -24,6 +25,8 @@ export type CompItem = {
   handledBy: string | null;
   doneAt: string | null;
   canDecide: boolean;
+  /** Set when this approver can only reject: their own request, or an amount above their level. */
+  approveBlock: "comp.errSelf" | "comp.errLevel" | null;
   canFinish: boolean;
 };
 
@@ -102,9 +105,10 @@ export function CompensationCard({ code, items, canRequest }: { code: string; it
                 </li>
               ))}
             </ol>
+            {c.canDecide && c.approveBlock ? <span className="text-xs text-muted">{t(c.approveBlock)}</span> : null}
             {c.canDecide ? (
               <div className="flex gap-2">
-                <Button size="sm" onClick={() => setDeciding({ id: c.id, approve: true })} disabled={pending}>
+                <Button size="sm" onClick={() => setDeciding({ id: c.id, approve: true })} disabled={pending || c.approveBlock !== null}>
                   {t("comp.approve")}
                 </Button>
                 <Button size="sm" variant="outline" className="!text-special" onClick={() => setDeciding({ id: c.id, approve: false })} disabled={pending}>
@@ -186,7 +190,10 @@ function RequestForm({ code, onClose }: { code: string; onClose: () => void }) {
 
   const num = (s: string) => Number(s.replace(/\D/g, "")) || 0;
   const total = type === "refund" ? num(refund) + num(deposit) : num(value);
-  const valid = reason.trim().length >= 5 && approverId && (type === "refund" ? invoiceNo.trim() && total > 0 : validUntil);
+  const eligible = approvers?.filter((a) => mayApprove(a.roleKey, total));
+  // A pick that no longer covers the amount counts as not picked.
+  const picked = eligible?.some((a) => a.id === approverId) ? approverId : "";
+  const valid = reason.trim().length >= 5 && picked && (type === "refund" ? invoiceNo.trim() && total > 0 : validUntil);
   const moneyInput = (v: string, set: (s: string) => void, label: string) => (
     <input className={inputCls} inputMode="numeric" aria-label={label} placeholder="0" value={v ? num(v).toLocaleString("id-ID") : ""} onChange={(e) => set(e.target.value)} />
   );
@@ -196,8 +203,8 @@ function RequestForm({ code, onClose }: { code: string; onClose: () => void }) {
       const res = await requestCompensationAction(
         code,
         type === "refund"
-          ? { type, invoiceNo, refundAmount: num(refund), depositAmount: num(deposit), reason, approverId }
-          : { type, voucherType, voucherValue: num(value), validUntil, reason, approverId },
+          ? { type, invoiceNo, refundAmount: num(refund), depositAmount: num(deposit), reason, approverId: picked }
+          : { type, voucherType, voucherValue: num(value), validUntil, reason, approverId: picked },
       );
       if (!res.ok) return setError(t(res.error));
       onClose();
@@ -254,9 +261,9 @@ function RequestForm({ code, onClose }: { code: string; onClose: () => void }) {
           <textarea className={cn(inputCls, "min-h-20 py-2")} value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
         </Field>
         <Field label={t("comp.approverPick")} hint={t("comp.approverHint")} required>
-          <select className={inputCls} value={approverId} disabled={!approvers} onChange={(e) => setApproverId(e.target.value)}>
+          <select className={inputCls} value={picked} disabled={!approvers} onChange={(e) => setApproverId(e.target.value)}>
             <option value="">{approvers ? t("common.pick") : t("common.loading")}</option>
-            {approvers?.map((a) => (
+            {eligible?.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name} · {a.roleName}
                 {a.suggested ? ` · ${t("comp.approverOwn")}` : ""}

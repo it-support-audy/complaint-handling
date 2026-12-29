@@ -52,11 +52,12 @@ export type IntegView = {
   branches: { id: string; name: string }[];
   chat: { hint: string; test: TestState | null } | null;
   chatFromEnv: boolean;
-  redirectUri: string;
+  /** Null while APP_URL is not set. */
+  redirectUri: string | null;
   oauthPossible: boolean;
-  notice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | null;
-  driveNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "account" | "shared" | null;
-  sheetsNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | null;
+  notice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "noappurl" | null;
+  driveNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "noappurl" | "account" | "shared" | null;
+  sheetsNotice: "connected" | "failed" | "denied" | "state" | "noclient" | "nohttps" | "noappurl" | null;
 };
 
 const PLAYGROUND = "https://developers.google.com/oauthplayground";
@@ -342,7 +343,7 @@ function GbpSection({ view }: { view: IntegView }) {
         <li>{t("integ.gbpS3")}</li>
         <li>
           {t("integ.gbpS4")}
-          <CopyField value={view.redirectUri} />
+          {view.redirectUri ? <CopyField value={view.redirectUri} /> : null}
           <CopyField value={PLAYGROUND} />
         </li>
         <li>{t("integ.gbpS5")}</li>
@@ -426,7 +427,7 @@ function GbpSection({ view }: { view: IntegView }) {
         ) : null}
         {g ? <RemoveButton which="gbp" /> : null}
       </div>
-      {!view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.noHttps")}</p> : null}
+      {!view.oauthPossible ? <p className="m-0 text-xs text-muted">{t(view.redirectUri ? "integ.noHttps" : "integ.notice.noappurl")}</p> : null}
       {g?.connected ? <GbpLocations locations={view.locations} branches={view.branches} /> : null}
     </Section>
   );
@@ -466,7 +467,7 @@ function DriveSection({ view, drive }: { view: IntegView; drive: NonNullable<Int
         <li>{t("integ.drive.s4")}</li>
         <li>
           {t("integ.drive.s5")}
-          <CopyField value={view.redirectUri} />
+          {view.redirectUri ? <CopyField value={view.redirectUri} /> : null}
         </li>
         <li>{t("integ.drive.s6")}</li>
       </Steps>
@@ -559,7 +560,7 @@ function DriveSection({ view, drive }: { view: IntegView; drive: NonNullable<Int
           </>
         ) : null}
       </div>
-      {!view.gbp ? <p className="m-0 text-xs text-muted">{t("integ.drive.needClient")}</p> : !view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.drive.needHttps")}</p> : null}
+      {!view.gbp ? <p className="m-0 text-xs text-muted">{t("integ.drive.needClient")}</p> : !view.oauthPossible ? <p className="m-0 text-xs text-muted">{t(view.redirectUri ? "integ.drive.needHttps" : "integ.notice.noappurl")}</p> : null}
     </Section>
   );
 }
@@ -580,7 +581,7 @@ function SheetsSection({ view, sheets }: { view: IntegView; sheets: NonNullable<
         <li>{t("integ.sheets.s4")}</li>
         <li>
           {t("integ.drive.s5")}
-          <CopyField value={view.redirectUri} />
+          {view.redirectUri ? <CopyField value={view.redirectUri} /> : null}
         </li>
         <li>{t("integ.sheets.s6")}</li>
         <li>{t("integ.sheets.s7")}</li>
@@ -631,7 +632,7 @@ function SheetsSection({ view, sheets }: { view: IntegView; sheets: NonNullable<
           </>
         ) : null}
       </div>
-      {!view.gbp ? <p className="m-0 text-xs text-muted">{t("integ.sheets.needClient")}</p> : !view.oauthPossible ? <p className="m-0 text-xs text-muted">{t("integ.sheets.needHttps")}</p> : null}
+      {!view.gbp ? <p className="m-0 text-xs text-muted">{t("integ.sheets.needClient")}</p> : !view.oauthPossible ? <p className="m-0 text-xs text-muted">{t(view.redirectUri ? "integ.sheets.needHttps" : "integ.notice.noappurl")}</p> : null}
     </Section>
   );
 }

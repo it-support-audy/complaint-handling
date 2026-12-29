@@ -73,7 +73,7 @@ export function LogForm({
   const [callback, setCallback] = useState("");
   const [extra, setExtra] = useState<string[]>([]);
 
-  /** MR number and phone; the phone number of another branch's patient comes masked. */
+  /** MR number and phone; both come masked for another branch's patient. */
   const ptInfo = (p: FoundPatient) => [p.mrNumber, p.phone, p.other ? t("log.ptOther") : ""].filter(Boolean).join(" · ");
 
   // Patient search, debounced.
@@ -102,7 +102,7 @@ export function LogForm({
 
   const choosePatient = (p: FoundPatient) => {
     setPatient(p);
-    setMr(p.mrNumber ?? "");
+    setMr(p.other ? "" : (p.mrNumber ?? ""));
     setResults(null);
     setQuery("");
   };
@@ -217,8 +217,12 @@ export function LogForm({
                     {t("common.edit")}
                   </Button>
                 </div>
-                <div className="max-w-[420px]">{mrField(mr, setMr)}</div>
-                <span className="text-xs text-muted">{t("log.mrHint")}</span>
+                {patient.other && patient.mrNumber ? null : (
+                  <>
+                    <div className="max-w-[420px]">{mrField(mr, setMr)}</div>
+                    <span className="text-xs text-muted">{t("log.mrHint")}</span>
+                  </>
+                )}
               </div>
             ) : (
               <div className="relative mt-1">

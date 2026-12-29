@@ -224,14 +224,8 @@ export async function testChat(webhook: string): Promise<TestState> {
 
 /* ---------------- OAuth redirect ---------------- */
 
-/** Public base address of the app: APP_URL, else the address the request came in on. */
-export function appBase(headers: Headers): string {
-  const env = (process.env.APP_URL ?? "").trim().replace(/\/+$/, "");
-  if (env) return env;
-  const proto = (headers.get("x-forwarded-proto") ?? "http").split(",")[0].trim();
-  const host = (headers.get("x-forwarded-host") ?? headers.get("host") ?? "localhost").split(",")[0].trim();
-  return `${proto}://${host}`;
-}
+/** Public base address of the app (APP_URL), "" when unset. Never taken from request headers: a caller can forge those. */
+export const appBase = () => (process.env.APP_URL ?? "").trim().replace(/\/+$/, "");
 
 export const gbpRedirectUri = (base: string) => `${base}/api/integrations/google/callback`;
 

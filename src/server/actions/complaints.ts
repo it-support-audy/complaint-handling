@@ -32,7 +32,7 @@ import type { PatientQuery } from "@/lib/patient-match";
 import { docImageIds, docToText, sanitizeDoc } from "@/lib/rich";
 import { linkAttachments } from "@/server/attachments";
 import { UNIDENTIFIED_NAME, findPatientCases, type MatchReason } from "@/server/patient-cases";
-import { searchPatients, type FoundPatient } from "@/server/patient-search";
+import { isOwnPatient, searchPatients, type FoundPatient } from "@/server/patient-search";
 import { moveFiles, removeFromDrive } from "@/server/drive";
 import { guarded } from "@/server/guard";
 import { autoJoinUserIds, createComplaintRecord, deleteComplaintRecord } from "@/server/complaint-service";
@@ -83,8 +83,11 @@ function storeFiles(...ids: string[][]) {
 export async function searchPatientsAction(q: string): Promise<FoundPatient[]> {
   const user = await userWith("log", "C");
   if (!user) return [];
-  return searchPatients(String(q ?? ""), user.role.scope === "all" ? null : (await branchesForUser(user)).map((b) => b.id));
+  return searchPatients(String(q ?? ""), await patientBranches(user));
 }
+
+/** Branches whose patients the user sees unmasked; null for all of them. */
+const patientBranches = async (user: CurrentUser) => (user.role.scope === "all" ? null : (await branchesForUser(user)).map((b) => b.id));
 
 const patientQuery = z.object({ id: uuid.optional(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), mrNumber: z.string().max(40).optional() });
 
@@ -259,7 +262,8 @@ async function createComplaint(input: z.input<typeof newComplaintSchema>): Promi
     if (!p) return fail("log.errRequired");
     // The MR number is typed in by hand (from CIS), also for a patient who registered after their first complaint.
     const mr = v.patient.mrNumber;
-    if (mr && mr !== p.mrNumber) mrChange = { id: p.id, before: p.mrNumber, after: mr };
+    // The number of another branch's patient is masked on the form, so it can be filled in but not replaced.
+    if (mr && mr !== p.mrNumber && (!p.mrNumber || (await isOwnPatient(p.id, await patientBranches(user))))) mrChange = { id: p.id, before: p.mrNumber, after: mr };
   }
   const extra = v.extraMemberIds.length
     ? await db.select({ id: users.id }).from(users).where(and(inArray(users.id, v.extraMemberIds), eq(users.active, true)))

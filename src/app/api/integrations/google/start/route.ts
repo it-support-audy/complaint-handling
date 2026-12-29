@@ -12,11 +12,12 @@ const SCOPES = { gbp: GBP_SCOPE, drive: DRIVE_SCOPE, sheets: SHEETS_SCOPE };
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "integGbp", "V")) return new Response("Forbidden", { status: 403 });
-  const base = appBase(request.headers);
+  const base = appBase();
   const asked = new URL(request.url).searchParams.get("for");
   const shared = asked === "shared";
   const what = shared ? "drive" : asked === "drive" || asked === "sheets" ? asked : "gbp";
-  const back = (q: string) => Response.redirect(`${base}/master/integrations?${what}=${q}`, 303);
+  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `/master/integrations?${what}=${q}` } });
+  if (!base) return back("noappurl");
   const s = await getIntegrations();
   if (!s.gbp?.clientId) return back("noclient");
   if (!oauthPossible(base)) return back("nohttps");

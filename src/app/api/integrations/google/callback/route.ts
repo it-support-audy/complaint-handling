@@ -17,17 +17,18 @@ const same = (a: string, b: string) => a.length > 0 && a.length === b.length && 
 
 /** Google sends the admin back here with a code, which becomes the stored refresh token. */
 export async function GET(request: Request) {
-  const base = appBase(request.headers);
+  const base = appBase();
   const clear = `${STATE_COOKIE}=; Path=/api/integrations/google; HttpOnly; SameSite=Lax; Max-Age=0`;
   const params = new URL(request.url).searchParams;
   const state = params.get("state") ?? "";
   const shared = state.startsWith("shared.");
   const drive = shared || state.startsWith("drive.");
   const sheets = state.startsWith("sheets.");
-  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `${base}/master/integrations?${drive ? "drive" : sheets ? "sheets" : "gbp"}=${q}`, "Set-Cookie": clear } });
+  const back = (q: string) => new Response(null, { status: 303, headers: { Location: `/master/integrations?${drive ? "drive" : sheets ? "sheets" : "gbp"}=${q}`, "Set-Cookie": clear } });
 
   const user = await getCurrentUser();
   if (!user || !can(user.role.permissions, "integGbp", "V")) return new Response("Forbidden", { status: 403 });
+  if (!base) return back("noappurl");
   if (!same(params.get("state") ?? "", cookie(request, STATE_COOKIE))) return back("state");
   if (params.get("error")) return back("denied");
   const code = params.get("code");

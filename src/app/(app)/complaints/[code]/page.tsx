@@ -8,7 +8,7 @@ import { Card, PRIORITY_TONE, Pill, SLA_TONE, HeaderToolsRow } from "@/component
 import { getI18n } from "@/i18n/server";
 import { fmtDate, fmtDuration, list } from "@/i18n/shared";
 import { SLA_DAYS, STAGE_CLOSED, awayReason, rupiah, slaState } from "@/lib/domain";
-import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, SCORE_EDITOR_ROLE, can, type ModuleKey } from "@/lib/rbac";
+import { COMP_APPROVER_ROLE, COMP_HANDLER_ROLE, SCORE_EDITOR_ROLE, can, mayApprove, type ModuleKey } from "@/lib/rbac";
 import { attachmentColumns } from "@/server/attachments";
 import { docImageIds, type RichNode } from "@/lib/rich";
 import { completionInput, doctorNames, activeUsers, branchesForUser } from "@/server/queries";
@@ -307,6 +307,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
     handledBy: x.handledBy?.name ?? null,
     doneAt: x.doneAt ? fmtDate(x.doneAt, locale, true) : null,
     canDecide: x.status === "pending" && (x.approverUserId ? x.approverUserId === user.id : user.role.key === COMP_APPROVER_ROLE[x.approver]),
+    approveBlock: x.requestedById === user.id ? "comp.errSelf" : mayApprove(user.role.key, x.total) ? null : "comp.errLevel",
     canFinish: x.status === "approved" && user.role.key === COMP_HANDLER_ROLE[x.type],
   }));
   const caseFiles = files.filter((f) => !f.postId && !inlineIds.has(f.id));

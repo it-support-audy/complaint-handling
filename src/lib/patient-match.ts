@@ -16,6 +16,13 @@ export function maskPhone(s: string | null | undefined): string | null {
   return digits.length < 9 ? "••••" : `${digits.slice(0, 4)}••••${digits.slice(-3)}`;
 }
 
+/** 00-38-11920 → •••920: enough to compare with CIS, not enough to look the patient up. */
+export function maskMr(s: string | null | undefined): string | null {
+  const k = (s ?? "").replace(/[^A-Za-z0-9]/g, "");
+  if (!k) return null;
+  return k.length < 6 ? "•••" : `•••${k.slice(-3)}`;
+}
+
 export function mrKey(s: string | null | undefined): string {
   const k = (s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   return k.length >= 4 && !/^0+$/.test(k) ? k : "";

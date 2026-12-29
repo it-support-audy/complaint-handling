@@ -4,7 +4,8 @@
  */
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
-import { maskPhone } from "@/lib/patient-match";
+import { maskMr, maskPhone } from "@/lib/patient-match";
+import { mayApprove } from "@/lib/rbac";
 import { logError } from "./log";
 import type { CurrentUser } from "./session";
 
@@ -40,9 +41,9 @@ before(async () => {
       code: mrNumber, summary: "x", source: "ots", category: "clinical", severity: "mild", priority: "medium", patientId: p.id, branchId, createdById: u.id, resolveDueAt: new Date(), stage: 0,
     });
   };
-  await add("Contoh Satu", "0812-1111-2222", "MR-1", one);
-  await add("Contoh Dua", "+62 813 3333 4444", "MR-2", two);
-  await add("Contoh Lepas", "0814-5555-6666", "MR-3", null);
+  await add("Contoh Satu", "0812-1111-2222", "MR-00001", one);
+  await add("Contoh Dua", "+62 813 3333 4444", "MR-00002", two);
+  await add("Contoh Lepas", "0814-5555-6666", "MR-00003", null);
 });
 
 test("branches follow the data scope; without a branch or area there are none", async () => {
@@ -55,10 +56,10 @@ test("branches follow the data scope; without a branch or area there are none", 
   }
 });
 
-test("patients of other branches are found, with a masked phone number", async () => {
+test("patients of other branches are found, with a masked phone and MR number", async () => {
   const found = async (q: string, ids: string[] | null) => (await searchPatients(q, ids)).map((p) => `${p.name}|${p.phone}|${p.mrNumber}|${p.other}`);
-  assert.deepEqual(await found("contoh", null), ["Contoh Dua|+62 813 3333 4444|MR-2|false", "Contoh Lepas|0814-5555-6666|MR-3|false", "Contoh Satu|0812-1111-2222|MR-1|false"]);
-  assert.deepEqual(await found("contoh", [one]), ["Contoh Dua|6281••••444|MR-2|true", "Contoh Lepas|0814••••666|MR-3|true", "Contoh Satu|0812-1111-2222|MR-1|false"]);
+  assert.deepEqual(await found("contoh", null), ["Contoh Dua|+62 813 3333 4444|MR-00002|false", "Contoh Lepas|0814-5555-6666|MR-00003|false", "Contoh Satu|0812-1111-2222|MR-00001|false"]);
+  assert.deepEqual(await found("contoh", [one]), ["Contoh Dua|6281••••444|•••002|true", "Contoh Lepas|0814••••666|•••003|true", "Contoh Satu|0812-1111-2222|MR-00001|false"]);
   assert.deepEqual((await searchPatients("contoh", [])).map((p) => p.other), [true, true, true]);
   assert.deepEqual(await found("c", null), []);
 });
@@ -70,6 +71,8 @@ test("a masked number is found by the whole number only", async () => {
   assert.deepEqual(await found("3333", null), ["Contoh Dua"]);
   assert.deepEqual(await found("0813 3333 4444", [one]), ["Contoh Dua"]);
   assert.deepEqual(await found("0813 3333 444", [one]), []);
+  assert.deepEqual(await found("MR-0000", [one]), ["Contoh Satu"]);
+  assert.deepEqual(await found("mr 00002", [one]), ["Contoh Dua"]);
 });
 
 test("masking keeps too little to call someone", () => {
@@ -77,6 +80,32 @@ test("masking keeps too little to call someone", () => {
   assert.equal(maskPhone("12345678"), "••••");
   assert.equal(maskPhone("-"), null);
   assert.equal(maskPhone(null), null);
+  assert.equal(maskMr("00-38-11920"), "•••920");
+  assert.equal(maskMr("MR-2"), "•••");
+  assert.equal(maskMr(null), null);
+});
+
+test("only a patient with a case in the user's branches counts as their own", async () => {
+  const { isOwnPatient } = await import("./patient-search");
+  const [p] = await searchPatients("Contoh Dua", null);
+  assert.equal(await isOwnPatient(p.id, [two]), true);
+  assert.equal(await isOwnPatient(p.id, [one]), false);
+  assert.equal(await isOwnPatient(p.id, []), false);
+  assert.equal(await isOwnPatient(p.id, null), true);
+});
+
+test("the approver's level must cover the amount; a higher level may approve too", () => {
+  assert.deepEqual(["am", "head", "mgmt", "patrel"].map((r) => mayApprove(r, 1_000_000)), [true, true, true, false]);
+  assert.deepEqual(["am", "head", "mgmt"].map((r) => mayApprove(r, 1_000_001)), [false, true, true]);
+  assert.deepEqual(["am", "head", "mgmt"].map((r) => mayApprove(r, 5_000_001)), [false, false, true]);
+});
+
+test("the address Google sends people back to comes from APP_URL only", async () => {
+  const { appBase } = await import("./integrations");
+  delete process.env.APP_URL;
+  assert.equal(appBase(), "");
+  process.env.APP_URL = "https://app.example.test/";
+  assert.equal(appBase(), "https://app.example.test");
 });
 
 test("a session belongs to one password", async () => {

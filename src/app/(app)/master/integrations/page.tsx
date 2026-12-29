@@ -1,4 +1,3 @@
-import { headers } from "next/headers";
 import { HeaderTools } from "@/components/header-tools";
 import { NoCards, PageHeader } from "@/components/ui";
 import { getI18n } from "@/i18n/server";
@@ -20,7 +19,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const { t } = await getI18n();
   const sp = await searchParams;
   const s = await getIntegrations();
-  const base = appBase(await headers());
+  const base = appBase();
   const [locations, branches] = show.gbp && s.gbp?.refreshToken ? await Promise.all([locationViews(), activeBranches()]) : [[], []];
   const files = show.gbp ? await driveFiles() : null;
   // Only what the page needs to show: never a secret, only its last four characters.
@@ -46,11 +45,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     branches: branches.map((b) => ({ id: b.id, name: b.name })),
     chat: show.chat && s.chat ? { hint: s.chat.hint, test: s.chat.test ?? null } : null,
     chatFromEnv: show.chat && !s.chat && isChatWebhook(process.env.GOOGLE_CHAT_WEBHOOK_URL ?? ""),
-    redirectUri: gbpRedirectUri(base),
+    redirectUri: base ? gbpRedirectUri(base) : null,
     oauthPossible: oauthPossible(base),
-    notice: ["connected", "failed", "denied", "state", "noclient", "nohttps"].includes(sp.gbp ?? "") ? (sp.gbp as IntegView["notice"]) : null,
-    driveNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "account", "shared"].includes(sp.drive ?? "") ? (sp.drive as IntegView["driveNotice"]) : null,
-    sheetsNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps"].includes(sp.sheets ?? "") ? (sp.sheets as IntegView["sheetsNotice"]) : null,
+    notice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "noappurl"].includes(sp.gbp ?? "") ? (sp.gbp as IntegView["notice"]) : null,
+    driveNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "noappurl", "account", "shared"].includes(sp.drive ?? "") ? (sp.drive as IntegView["driveNotice"]) : null,
+    sheetsNotice: ["connected", "failed", "denied", "state", "noclient", "nohttps", "noappurl"].includes(sp.sheets ?? "") ? (sp.sheets as IntegView["sheetsNotice"]) : null,
   };
   return (
     <>
