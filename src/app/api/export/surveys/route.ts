@@ -4,7 +4,7 @@ import { db, schema } from "@/db";
 import { getI18n } from "@/i18n/server";
 import { insightWindow, windowLabel } from "@/lib/period";
 import { readBranches } from "@/lib/branch-filter";
-import { can } from "@/lib/rbac";
+import { can, canSeePatrelScore } from "@/lib/rbac";
 import { SURVEY_UNITS } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
 import { getCurrentUser } from "@/server/session";
@@ -24,6 +24,8 @@ export async function GET(request: NextRequest) {
   // "User handling" of the branch; ignored when nobody holds that id, as on the page.
   const ids = names.some((b) => b.pic && b.pic === sp.pic) ? names.filter((b) => b.pic === sp.pic).map((b) => b.id) : picked;
   const full = can(user.role.permissions, "surveyAnswers", "E");
+  // Keep the Patient Relation score out of the export for roles that may not see it on the page.
+  const unitKeys = SURVEY_UNITS.filter((u) => canSeePatrelScore(user.role.key) || u !== "patrel");
   const rows = await surveyRows(win, ids, { doctor: sp.doctor?.trim() || undefined, spec: sp.spec || undefined });
   const nameOf = new Map(names.map((b) => [b.id, b.name]));
   const header = [
@@ -31,7 +33,7 @@ export async function GET(request: NextRequest) {
     t("common.branch"),
     t("history.thDoctor"),
     t("history.thSpec"),
-    ...SURVEY_UNITS.map((u) => t(`survey.unit.${u}`)),
+    ...unitKeys.map((u) => t(`survey.unit.${u}`)),
     t("survey.recommend"),
     t("survey.awareness"),
     t("survey.comment"),
@@ -46,7 +48,7 @@ export async function GET(request: NextRequest) {
       nameOf.get(r.branchId),
       r.doctorName,
       r.specialist,
-      ...SURVEY_UNITS.map((u) => r.scores[u]),
+      ...unitKeys.map((u) => r.scores[u]),
       r.recommend,
       r.awareness,
       r.comment,

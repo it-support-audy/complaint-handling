@@ -13,7 +13,7 @@ import { fmtDate } from "@/i18n/shared";
 import { queryOf, readBranches } from "@/lib/branch-filter";
 import { SPECIALISTS, specialistOf } from "@/lib/domain";
 import { dayKey, insightParams, insightWindow, monthLabel } from "@/lib/period";
-import { can, hasCards, type ModuleKey } from "@/lib/rbac";
+import { can, canSeePatrelScore, hasCards, type ModuleKey } from "@/lib/rbac";
 import { LUXURY_ONLY, SURVEY_LOW, SURVEY_MIN_AVG, SURVEY_UNITS, avgScore, fmtScore, isAppreciation, isInput, minScore, needsReview } from "@/lib/survey";
 import { branchesForUser } from "@/server/queries";
 import { requirePermission } from "@/server/session";
@@ -34,6 +34,8 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const perms = user.role.permissions;
   const see = (card: ModuleKey) => can(perms, card, "V");
+  // The Patient Relation score is shown only to Patrel leadership and IT; hidden from the survey tables otherwise.
+  const unitKeys = SURVEY_UNITS.filter((u) => canSeePatrelScore(user.role.key) || u !== "patrel");
   const canManage = can(perms, "surveyAnswers", "E");
   const canImport = can(perms, "surveySheet", "C");
   const { branches, users, surveyBatches } = schema;
@@ -102,7 +104,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     .map((m) => {
       const list = rows.filter((r) => r.branchId === m.id);
       const luxury = (m.tier ?? "").toLowerCase().startsWith("lux");
-      const units = SURVEY_UNITS.map((u) => (LUXURY_ONLY.includes(u) && !luxury ? null : avgOf(list, u)));
+      const units = unitKeys.map((u) => (LUXURY_ONLY.includes(u) && !luxury ? null : avgOf(list, u)));
       const all = list.map((r) => avgScore(r.scores)).filter((n): n is number => n !== null);
       return { ...m, units, luxury, total: all.length ? all.reduce((a, b) => a + b, 0) / all.length : null, n: list.length };
     })
@@ -221,7 +223,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                       <th className="px-2 py-2 font-bold">{t("common.branch")}</th>
                       <th className="px-2 py-2 font-bold">{t("survey.tier")}</th>
                       <th className="px-2 py-2 font-bold">{t("survey.fPic")}</th>
-                      {SURVEY_UNITS.map((u) => (
+                      {unitKeys.map((u) => (
                         <th key={u} className="px-2 py-2 text-center font-bold">
                           {t(`survey.unit.${u}`)}
                           {LUXURY_ONLY.includes(u) ? "*" : ""}
@@ -304,13 +306,13 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           {!canManage ? <span className="text-[13px] text-muted">{t("survey.privacy")}</span> : null}
           {shown.length ? (
             <ResponseTable
-              units={SURVEY_UNITS.map((u) => t(`survey.unit.${u}`))}
+              units={unitKeys.map((u) => t(`survey.unit.${u}`))}
               canManage={canManage}
               canRaise={canManage && can(perms, "log", "C")}
               items={shown.map((r) => ({
                 id: r.id,
                 when: fmtDate(r.submittedAt, locale, true),
-                scores: SURVEY_UNITS.map((u) => (typeof r.scores[u] === "number" ? r.scores[u] : null)),
+                scores: unitKeys.map((u) => (typeof r.scores[u] === "number" ? r.scores[u] : null)),
                 low: (minScore(r.scores) ?? 5) <= SURVEY_LOW,
                 doctor: r.doctorName ?? "",
                 comment: r.comment ?? "",

@@ -190,5 +190,8 @@ export const SCORE_EDITOR_ROLE = "head";
  */
 export const canSeeReplyFlows = (roleKey: string) => ["it", "patrel", "asman", "head", "spvp"].includes(roleKey);
 
+/** Who may see the Patient Relation survey score (its column in the survey tables): Patrel leadership and IT. */
+export const canSeePatrelScore = (roleKey: string) => ["it", "patrel", "asman", "head", "spvp"].includes(roleKey);
+
 /** Only this role may delete a complaint. */
 export const COMPLAINT_DELETE_ROLE = "it";
