@@ -49,13 +49,19 @@ export async function autoJoinUserIds(branchId: string, c: Pick<NewComplaintInpu
     : [];
   const inBranchSet = new Set(inBranch.map((r) => r.userId));
   const urgent = c.severity !== "mild" || c.priority === "critical" || c.priority === "high";
-  return rows
+  const roleIds = rows
     .filter((r) => urgent || (r.roleKey !== "head" && r.roleKey !== "asman"))
     .filter(
       (r) =>
         byBranch(r) ? inBranchSet.has(r.id) : r.scope === "all" || (r.scope === "area" && r.areaId && r.areaId === branch.areaId),
     )
     .map((r) => r.id);
+  // The SPV and Area Manager assigned to the branch always join its cases, whatever the severity.
+  const assigned = [branch.spvUserId, branch.amUserId].filter((id): id is string => Boolean(id));
+  const assignedActive = assigned.length
+    ? (await db.select({ id: users.id }).from(users).where(and(inArray(users.id, assigned), eq(users.active, true)))).map((r) => r.id)
+    : [];
+  return [...new Set([...roleIds, ...assignedActive])];
 }
 
 export async function createComplaintRecord(input: NewComplaintInput, inTx?: InTxHook) {

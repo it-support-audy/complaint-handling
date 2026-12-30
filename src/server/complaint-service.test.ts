@@ -74,6 +74,36 @@ test("Head of Patrel and Asisten Manajer join only Hard/Special or Critical/High
   assert.ok((await autoJoinUserIds(ids.kemang, { severity: "mild", priority: "low" })).includes(ids.spv), "other roles are unaffected");
 });
 
+test("the branch's assigned SPV and Area Manager always join its cases, active ones only", async () => {
+  const { db, schema } = await import("@/db");
+  const { eq } = await import("drizzle-orm");
+  const [spvRole, amRole] = await db
+    .insert(schema.roles)
+    .values([
+      { key: "spv", name: "SPV", scope: "branch", autoJoin: false, permissions: { case: "V" } },
+      { key: "am", name: "Area Manager", scope: "area", autoJoin: false, permissions: { case: "V" } },
+    ])
+    .returning();
+  const [spvU, amU, oldSpv] = await db
+    .insert(schema.users)
+    .values([
+      { name: "SPV Cabang", email: "spvc@test", passwordHash: "x", roleId: spvRole.id, team: "branch" },
+      { name: "Area Mgr", email: "am@test", passwordHash: "x", roleId: amRole.id, team: "branch" },
+      { name: "SPV Nonaktif", email: "spvold@test", passwordHash: "x", roleId: spvRole.id, team: "branch", active: false },
+    ])
+    .returning();
+  await db.update(schema.branches).set({ spvUserId: spvU.id, amUserId: amU.id }).where(eq(schema.branches.id, ids.kemang));
+  const mild = await autoJoinUserIds(ids.kemang, { severity: "mild", priority: "low" });
+  assert.ok(mild.includes(spvU.id), "assigned SPV joins even a mild case");
+  assert.ok(mild.includes(amU.id), "assigned Area Manager joins even a mild case");
+  const other = await autoJoinUserIds(ids.cipete, URGENT);
+  assert.ok(!other.includes(spvU.id) && !other.includes(amU.id), "they join only their own branch");
+  await db.update(schema.branches).set({ spvUserId: oldSpv.id }).where(eq(schema.branches.id, ids.kemang));
+  assert.ok(!(await autoJoinUserIds(ids.kemang, URGENT)).includes(oldSpv.id), "an inactive assigned SPV does not join");
+  // Leave Kemang as it was so the later tests are unaffected.
+  await db.update(schema.branches).set({ spvUserId: null, amUserId: null }).where(eq(schema.branches.id, ids.kemang));
+});
+
 test("a case renumbered by hand does not stop new cases, and does not count for the next number", async () => {
   const { db, schema } = await import("@/db");
   const { createComplaintRecord } = await import("./complaint-service");
