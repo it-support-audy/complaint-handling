@@ -451,7 +451,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               <AttachmentList files={caseFiles} />
             </Card>
           ) : null}
-          {see("caseThread") ? <Thread code={c.code!} posts={posts} members={joined.map((m) => m.user.name)} canPost={open} canTag={open && can(perms, "caseThread", "E")} /> : null}
+          {see("caseThread") ? <Thread code={c.code!} posts={posts} members={[...new Set(c.members.map((m) => m.user.name))]} canPost={open} canTag={open && can(perms, "caseThread", "E")} /> : null}
         </div>
 
         <div className="flex flex-col gap-4">

@@ -358,6 +358,15 @@ async function joinedMembers(complaintId: string) {
     .where(and(eq(complaintMembers.complaintId, complaintId), eq(complaintMembers.pending, false)));
 }
 
+/** Everyone attached to the case, call-outs not yet answered included: all of them may be @mentioned. */
+async function mentionableMembers(complaintId: string) {
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(complaintMembers)
+    .innerJoin(users, eq(users.id, complaintMembers.userId))
+    .where(eq(complaintMembers.complaintId, complaintId));
+}
+
 export async function addPostAction(input: z.input<typeof postSchema>): Promise<Result> {
   return guarded(() => addPost(input));
 }
@@ -376,6 +385,7 @@ async function addPost(input: z.input<typeof postSchema>): Promise<Result> {
   if (!c || c.status !== "open") return fail("common.forbidden");
 
   const members = await joinedMembers(c.id);
+  const everyone = await mentionableMembers(c.id);
   const contact = v.progress ? members.find((m) => m.id === v.progress!.contactedById && m.team !== "management") : null;
   if (v.progress) {
     // Only the Patrel team moves a case forward, and it records who contacted the patient.
@@ -408,7 +418,7 @@ async function addPost(input: z.input<typeof postSchema>): Promise<Result> {
       if (v.tag === "solution") await advanceForSolution(tx, c, user.id, now);
     }
     await tx.update(complaints).set({ updatedAt: now }).where(eq(complaints.id, c.id));
-    const mentioned = members.filter((m) => m.id !== user.id && v.body.includes(`@${m.name}`));
+    const mentioned = everyone.filter((m) => m.id !== user.id && v.body.includes(`@${m.name}`));
     if (mentioned.length) {
       await tx.insert(notifications).values(mentioned.map((m) => ({ userId: m.id, complaintId: c.id, kind: "mention" as const, actorId: user.id })));
     }
