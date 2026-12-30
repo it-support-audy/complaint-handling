@@ -24,7 +24,7 @@ const google = {
   fail: null as null | ((method: string, url: URL, name: string) => Response | Promise<Response | null> | null),
   /** Who is in the shared drive, and as what. */
   members: {} as Record<string, Role>,
-  sessions: new Map<string, { meta: { name: string; parents: string[]; mimeType?: string; appProperties?: Record<string, string> }; owner: string; drive?: string; buf: Buffer }>(),
+  sessions: new Map<string, { meta: { name: string; parents: string[]; mimeType?: string; appProperties?: Record<string, string> }; owner: string; drive?: string; buf: Buffer; fields?: string | null }>(),
   tokens: 0,
   n: 0,
 };
@@ -49,7 +49,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     if (!into || !role(into)) return err(404, "File not found: .");
     if (may(into, "reader")) return noParent();
     const sid = `s${++google.n}`;
-    google.sessions.set(sid, { meta, owner, drive: into.drive, buf: Buffer.alloc(0) });
+    google.sessions.set(sid, { meta, owner, drive: into.drive, buf: Buffer.alloc(0), fields: url.searchParams.get("fields") });
     return new Response(null, { status: 200, headers: { Location: `https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=${sid}` } });
   }
   if (url.pathname.startsWith("/upload/") && url.searchParams.has("upload_id") && method === "PUT") {
@@ -62,7 +62,10 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const id = `f${++google.n}`;
     google.files.set(id, { id, name: s.meta.name, parents: s.meta.parents, mimeType: s.meta.mimeType, appProperties: s.meta.appProperties, owner: s.owner, data: s.buf, drive: s.drive });
     google.sessions.delete(url.searchParams.get("upload_id")!);
-    return Response.json({ id, size: String(s.buf.length), mimeType: s.meta.mimeType, md5Checksum: createHash("md5").update(s.buf).digest("hex"), appProperties: s.meta.appProperties });
+    // Google's final response carries only the fields that were requested (minimal otherwise).
+    const whole: Record<string, unknown> = { id, size: String(s.buf.length), mimeType: s.meta.mimeType, md5Checksum: createHash("md5").update(s.buf).digest("hex"), appProperties: s.meta.appProperties };
+    if (!s.fields) return Response.json({ kind: "drive#file", id, name: s.meta.name, mimeType: s.meta.mimeType });
+    return Response.json(Object.fromEntries(s.fields.split(",").map((f) => [f.trim(), whole[f.trim()]])));
   }
   if (url.pathname.startsWith("/upload/")) {
     const raw = init!.body as Buffer;

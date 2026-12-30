@@ -195,7 +195,8 @@ export async function startVideoUpload(meta: { name: string; mime: string; size:
     if (!("token" in t)) return t;
     let res: Response;
     try {
-      res = await fetch(`${UPLOAD}?uploadType=resumable&${ALL}`, {
+      // Ask for the fields we verify on completion; Drive's final response is otherwise minimal.
+      res = await fetch(`${UPLOAD}?uploadType=resumable&${ALL}&fields=id,size,appProperties`, {
         method: "POST",
         headers: { Authorization: `Bearer ${t.token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": meta.mime, "X-Upload-Content-Length": String(meta.size) },
         body: JSON.stringify({ name: meta.name, parents: [c.folderId], mimeType: meta.mime, appProperties: { attachmentId: meta.attachmentId } }),

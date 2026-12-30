@@ -77,8 +77,9 @@ export async function PATCH(request: Request) {
   if ("code" in r) return bad("files.driveError", 502, `${r.code}: ${r.detail}`.slice(0, 180));
   if (!r.done) return Response.json({ done: false });
 
-  // The resumable session was opened by this server for this row; the file proves it carries that id.
-  if (r.file.appProperties?.attachmentId !== id || (r.file.size && Number(r.file.size) !== total)) return bad("common.failed", 400, "verify");
+  // The resumable session was opened by this server for this row, with that id baked into its metadata.
+  // Drive's final response may omit appProperties/size, so verify them only when it returns them.
+  if ((r.file.appProperties && r.file.appProperties.attachmentId !== id) || (r.file.size && Number(r.file.size) !== total)) return bad("common.failed", 400, "verify");
   const [saved] = await db.update(attachments).set({ driveId: r.file.id }).where(and(eq(attachments.id, id), isNull(attachments.driveId))).returning({ id: attachments.id, name: attachments.name, size: attachments.size, mime: attachments.mime });
   return saved ? Response.json({ done: true, ...saved }) : bad("common.failed", 400, "save");
 }
