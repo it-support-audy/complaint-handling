@@ -25,7 +25,12 @@ type Branch = {
   open: number;
 };
 type Draft = Omit<Branch, "id" | "open"> & { id?: string; newArea: string };
-type Person = { id: string; name: string; roleName: string };
+type Person = { id: string; name: string; roleName: string; roleKey: string };
+
+/** Which roles each branch assignment field may be filled from. */
+const PIC_ROLES = ["head", "patrel", "spvp", "asman"];
+const SPV_ROLES = ["spv"];
+const AM_ROLES = ["am"];
 
 export function BranchesClient({
   branches,
@@ -79,18 +84,23 @@ export function BranchesClient({
     });
   };
 
-  const personSelect = (key: "picUserId" | "spvUserId" | "amUserId", label: string) => (
-    <Field label={label}>
-      <select className={inputCls} value={draft?.[key] ?? ""} onChange={(e) => set(key, e.target.value)}>
-        <option value="">{t("common.none")}</option>
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name} · {p.roleName}
-          </option>
-        ))}
-      </select>
-    </Field>
-  );
+  const personSelect = (key: "picUserId" | "spvUserId" | "amUserId", label: string, roles: string[]) => {
+    const current = draft?.[key] ?? "";
+    // Only users whose role fits the field; keep an already-assigned person visible even if their role differs.
+    const options = people.filter((p) => roles.includes(p.roleKey) || p.id === current);
+    return (
+      <Field label={label}>
+        <select className={inputCls} value={current} onChange={(e) => set(key, e.target.value)}>
+          <option value="">{t("common.none")}</option>
+          {options.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} · {p.roleName}
+            </option>
+          ))}
+        </select>
+      </Field>
+    );
+  };
 
   return (
     <>
@@ -204,9 +214,9 @@ export function BranchesClient({
               <Field label={t("branches.fAddress")}>
                 <input className={inputCls} value={draft.address} onChange={(e) => set("address", e.target.value)} />
               </Field>
-              {personSelect("picUserId", t("branches.pic"))}
-              {personSelect("spvUserId", t("branches.spv"))}
-              {personSelect("amUserId", t("branches.am"))}
+              {personSelect("picUserId", t("branches.pic"), PIC_ROLES)}
+              {personSelect("spvUserId", t("branches.spv"), SPV_ROLES)}
+              {personSelect("amUserId", t("branches.am"), AM_ROLES)}
               <Field label={t("branches.fTier")} hint={t("branches.fTierHint")}>
                 <input className={inputCls} list="branch-tiers" value={draft.tier} onChange={(e) => set("tier", e.target.value)} />
                 <datalist id="branch-tiers">

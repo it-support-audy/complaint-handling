@@ -133,7 +133,7 @@ export async function branchesForUser(user: CurrentUser, onlyActive = false) {
 
 export async function activeUsers() {
   return db
-    .select({ id: users.id, name: users.name, roleName: schema.roles.name, team: users.team, leaveUntil: users.leaveUntil, weeklyOff: users.weeklyOff })
+    .select({ id: users.id, name: users.name, roleName: schema.roles.name, roleKey: schema.roles.key, team: users.team, leaveUntil: users.leaveUntil, weeklyOff: users.weeklyOff })
     .from(users)
     .innerJoin(schema.roles, eq(schema.roles.id, users.roleId))
     .where(eq(users.active, true))

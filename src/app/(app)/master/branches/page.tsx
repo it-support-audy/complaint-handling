@@ -30,7 +30,7 @@ export default async function BranchesPage() {
       <BranchesClient
         perms={{ create: can(p, "branches", "C"), edit: can(p, "branches", "E"), remove: can(p, "branches", "D"), export: can(p, "branches", "X") }}
         areas={areaRows}
-        people={people.map((u) => ({ id: u.id, name: u.name, roleName: u.roleName }))}
+        people={people.map((u) => ({ id: u.id, name: u.name, roleName: u.roleName, roleKey: u.roleKey }))}
         branches={rows.map((b) => ({
           id: b.id,
           code: b.code,
