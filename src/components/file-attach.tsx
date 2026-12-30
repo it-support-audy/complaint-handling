@@ -40,7 +40,7 @@ export function FileAttach({ value, onChange, className }: { value: Attachment[]
     if (file.size > MAX_VIDEO_BYTES) return (setError(t("files.tooBigVideo")), null);
     const begin = await fetch("/api/attachments/video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: file.name, size: file.size, mime: videoMime(file) }) }).catch(() => null);
     const s = begin ? await begin.json().catch(() => null) : null;
-    if (!begin?.ok || !s?.uploadUrl) return (setError(t(s?.error ?? "common.failed") + (s?.detail ? ` (${s.detail})` : "")), null);
+    if (!begin?.ok || !s?.uploadUrl) return (setError(t(s?.error ?? "common.failed") + (s?.detail ? ` (${s.detail})` : ` (HTTP ${begin?.status ?? "?"})`)), null);
     const step = s.chunkSize ?? VIDEO_CHUNK;
     setPct(0);
     for (let off = 0; off < file.size; off += step) {
@@ -48,7 +48,7 @@ export function FileAttach({ value, onChange, className }: { value: Attachment[]
       const slice = new Uint8Array(await file.slice(off, end).arrayBuffer());
       const res = await fetch("/api/attachments/video", { method: "PATCH", headers: { "X-Attachment-Id": s.id, "X-Upload-Url": s.uploadUrl, "Content-Range": `bytes ${off}-${end - 1}/${file.size}` }, body: slice }).catch(() => null);
       const j = res ? await res.json().catch(() => null) : null;
-      if (!res?.ok) return (setError(t(j?.error ?? "common.failed") + (j?.detail ? ` (${j.detail})` : "")), null);
+      if (!res?.ok) return (setError(t(j?.error ?? "common.failed") + (j?.detail ? ` (${j.detail})` : ` (HTTP ${res?.status ?? "?"})`)), null);
       setPct(Math.round((end / file.size) * 100));
       if (j?.done) return { id: j.id, name: j.name, size: j.size, mime: j.mime } as Attachment;
     }

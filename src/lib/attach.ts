@@ -6,5 +6,5 @@ export const MAX_FILES = 5;
 
 /** Video is bigger than one Vercel request allows, so it is sent to Drive in chunks of this size. */
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
-/** 3 MiB: under the 4.5 MB request cap and a multiple of 256 KiB, which Google requires for every chunk but the last. */
-export const VIDEO_CHUNK = 3 * 1024 * 1024;
+/** 1 MiB: well under the request cap so each chunk request stays fast, and a multiple of 256 KiB, which Google requires for every chunk but the last. */
+export const VIDEO_CHUNK = 1 * 1024 * 1024;

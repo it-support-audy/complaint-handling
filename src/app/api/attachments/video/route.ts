@@ -54,14 +54,14 @@ export async function PATCH(request: Request) {
   const uploadUrl = request.headers.get("x-upload-url") ?? "";
   const contentRange = request.headers.get("content-range") ?? "";
   const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange);
-  if (!/^[0-9a-f-]{36}$/i.test(id) || !m) return bad("common.failed");
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !m) return bad("common.failed", 400, "range");
   const [start, end, total] = [Number(m[1]), Number(m[2]), Number(m[3])];
 
   const [row] = await db.select().from(attachments).where(and(eq(attachments.id, id), eq(attachments.uploadedById, user.id), isNull(attachments.complaintId), isNull(attachments.driveId)));
-  if (!row || total !== row.size || end < start || end >= total) return bad("common.failed");
+  if (!row || total !== row.size || end < start || end >= total) return bad("common.failed", 400, "row");
 
   const chunk = new Uint8Array(await request.arrayBuffer());
-  if (chunk.length !== end - start + 1 || chunk.length > VIDEO_CHUNK + 1024) return bad("common.failed");
+  if (chunk.length !== end - start + 1 || chunk.length > VIDEO_CHUNK + 1024) return bad("common.failed", 400, "chunk");
 
   // The first chunk carries the file header: refuse anything that is not really a video.
   if (start === 0) {
@@ -78,7 +78,7 @@ export async function PATCH(request: Request) {
   if (!r.done) return Response.json({ done: false });
 
   // The resumable session was opened by this server for this row; the file proves it carries that id.
-  if (r.file.appProperties?.attachmentId !== id || (r.file.size && Number(r.file.size) !== total)) return bad("common.failed");
+  if (r.file.appProperties?.attachmentId !== id || (r.file.size && Number(r.file.size) !== total)) return bad("common.failed", 400, "verify");
   const [saved] = await db.update(attachments).set({ driveId: r.file.id }).where(and(eq(attachments.id, id), isNull(attachments.driveId))).returning({ id: attachments.id, name: attachments.name, size: attachments.size, mime: attachments.mime });
-  return saved ? Response.json({ done: true, ...saved }) : bad("common.failed");
+  return saved ? Response.json({ done: true, ...saved }) : bad("common.failed", 400, "save");
 }
